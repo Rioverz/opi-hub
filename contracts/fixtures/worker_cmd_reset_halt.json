@@ -1,0 +1,9 @@
+{
+  "body": {
+    "command": "reset_halt",
+    "timeout_ms": 500
+  },
+  "generation": 1,
+  "request_id": 8,
+  "version": 19
+}

@@ -1,0 +1,144 @@
+# Target-access boundary fixtures for tools/target_boundary.py
+#
+# Same format as tools/spawn-fixtures/cases.toml
+# rustc 1.95 reports a missing type as E0425 rather than E0412
+
+[[case]]
+slug = "catalog-api"
+name = "catalog operations compile through OPI-owned types"
+expect = "accept"
+deps = ["opi-target-catalog"]
+
+[[case]]
+slug = "hub-names-probe-rs"
+name = "a crate depending on opi-hub cannot name probe_rs"
+expect = "reject"
+codes = ["E0432", "E0433"]
+deps = ["opi-hub"]
+
+[[case]]
+slug = "catalog-probe-rs-reexport"
+name = "opi-target-catalog has no probe_rs re-export"
+expect = "reject"
+codes = ["E0432", "E0433"]
+deps = ["opi-target-catalog"]
+
+[[case]]
+slug = "catalog-glob-reexport"
+name = "opi-target-catalog glob exposes no ChipFamily or Registry"
+expect = "reject"
+codes = ["E0412", "E0425"]
+deps = ["opi-target-catalog"]
+
+[[case]]
+slug = "hub-glob-reexport"
+name = "opi-hub glob exposes no ChipFamily or Registry"
+expect = "reject"
+codes = ["E0412", "E0425"]
+deps = ["opi-hub"]
+
+[[case]]
+slug = "hub-probe-rs-reexport"
+name = "opi-hub has no probe_rs re-export"
+expect = "reject"
+codes = ["E0432", "E0433"]
+deps = ["opi-hub"]
+
+[[case]]
+slug = "catalog-private-fields"
+name = "OfflineCatalog cannot be built from its private fields"
+expect = "reject"
+codes = ["E0451"]
+# Naming layers also trips the rustc type-privacy check (no code)
+messages = ["type `opi_target_catalog::families::CatalogLayers` is private"]
+deps = ["opi-target-catalog"]
+
+[[case]]
+slug = "worker-production"
+name = "the production worker capability compiles"
+expect = "accept"
+deps = ["opi-spawn"]
+
+[[case]]
+slug = "worker-from-path"
+name = "WorkerProgram has no path constructor"
+expect = "reject"
+codes = ["E0599", "E0277", "E0308"]
+deps = ["opi-spawn"]
+
+[[case]]
+slug = "worker-struct-literal"
+name = "WorkerProgram cannot be built from its private fields"
+expect = "reject"
+codes = ["E0451"]
+deps = ["opi-spawn"]
+
+[[case]]
+slug = "worker-scripted-without-feature"
+name = "WorkerProgram::scripted is absent without test-support"
+expect = "reject"
+codes = ["E0599"]
+deps = ["opi-spawn"]
+
+[[case]]
+slug = "hub-scripted-discovery-without-feature"
+name = "opi_hub::ScriptedDiscoverySource is absent without test-support"
+expect = "reject"
+codes = ["E0412", "E0425"]
+deps = ["opi-hub"]
+
+[[case]]
+slug = "hub-scripted-worker-without-feature"
+name = "opi_hub::ScriptedWorker is absent without test-support"
+expect = "reject"
+codes = ["E0412", "E0425"]
+deps = ["opi-hub"]
+
+[[case]]
+slug = "hub-scripted-worker-factory-without-feature"
+name = "opi_hub::ScriptedWorkerFactory is absent without test-support"
+expect = "reject"
+codes = ["E0412", "E0425"]
+deps = ["opi-hub"]
+
+[[case]]
+slug = "hub-dispatch-for-fuzzing-without-feature"
+name = "opi_hub::dispatch_for_fuzzing is absent without test-support"
+expect = "reject"
+codes = ["E0425"]
+deps = ["opi-hub"]
+
+[[case]]
+slug = "hub-fuzz-hub-without-feature"
+name = "opi_hub::FuzzHub is absent without test-support"
+expect = "reject"
+codes = ["E0425"]
+deps = ["opi-hub"]
+
+[[case]]
+slug = "hub-panic-under-lock-without-feature"
+name = "RpcState::panic_under_lock is absent without test-support"
+expect = "reject"
+codes = ["E0599"]
+deps = ["opi-hub"]
+
+[[case]]
+slug = "hub-liveness-without-feature"
+name = "HubServer::liveness is absent without test-support"
+expect = "reject"
+codes = ["E0599"]
+deps = ["opi-hub"]
+
+[[case]]
+slug = "hub-send-buffer-without-feature"
+name = "HubServer::send_buffer is absent without test-support"
+expect = "reject"
+codes = ["E0599"]
+deps = ["opi-hub"]
+
+[[case]]
+slug = "spawn-rerun-test-without-feature"
+name = "opi_spawn::rerun_test is absent without test-support"
+expect = "reject"
+codes = ["E0425"]
+deps = ["opi-spawn"]

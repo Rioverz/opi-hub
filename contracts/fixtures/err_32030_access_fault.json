@@ -1,0 +1,17 @@
+{
+  "error": {
+    "code": -32030,
+    "data": {
+      "action": "fix_request",
+      "address": 536870912,
+      "code": "access_fault",
+      "completed_bytes": 256,
+      "detail": "scripted worker text",
+      "origin": "target",
+      "target_state_uncertain": false
+    },
+    "message": "The target refused the memory or register access."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

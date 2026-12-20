@@ -1,0 +1,15 @@
+{
+  "error": {
+    "code": -32018,
+    "data": {
+      "action": "replug_probe",
+      "code": "probe_needs_replug",
+      "detail": "scripted worker text",
+      "probe": "0483:374b:SCRIPTED",
+      "target_state_uncertain": true
+    },
+    "message": "Recovery failed; replug the probe, list probes, then attach."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

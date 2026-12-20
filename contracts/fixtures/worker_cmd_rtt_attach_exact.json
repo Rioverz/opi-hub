@@ -1,0 +1,12 @@
+{
+  "body": {
+    "command": "rtt_attach",
+    "scan": {
+      "address": 536871936,
+      "kind": "exact"
+    }
+  },
+  "generation": 1,
+  "request_id": 32,
+  "version": 19
+}

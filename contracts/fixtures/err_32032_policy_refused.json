@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": -32032,
+    "data": {
+      "action": "stop",
+      "code": "policy_refused",
+      "target_state_uncertain": false
+    },
+    "message": "The request was refused by an access policy."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

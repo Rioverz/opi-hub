@@ -1,0 +1,42 @@
+{
+  "jsonrpc": "2.0",
+  "method": "session.state_changed",
+  "params": {
+    "event_seq": 9,
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e",
+    "status": {
+      "controller": {
+        "client_id": "cli",
+        "connection_id": 7,
+        "kind": "rpc",
+        "role": "controller"
+      },
+      "gdb_address": null,
+      "gdb_port_fallback": false,
+      "observers": 1,
+      "probe": {
+        "capabilities": [
+          "swd",
+          "jtag"
+        ],
+        "connection_state": "in_use",
+        "firmware_version": "fw5",
+        "kind": "cmsis_dap",
+        "selector": "dap:0",
+        "serial": "DAP-XXXX",
+        "target_voltage_mv": 3300
+      },
+      "run_state": "recovering",
+      "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e",
+      "stop_reason": "user_halt",
+      "target": {
+        "identity_confidence": "resolved",
+        "probe_rs_target": "STM32F072RB",
+        "provenance": "builtin",
+        "transport": "swd"
+      },
+      "target_epoch": 1
+    },
+    "time_ms": 1710000001000
+  }
+}

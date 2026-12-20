@@ -1,0 +1,10 @@
+{
+  "body": {
+    "access": "write",
+    "address": 536870912,
+    "command": "watchpoint_set"
+  },
+  "generation": 1,
+  "request_id": 16,
+  "version": 19
+}

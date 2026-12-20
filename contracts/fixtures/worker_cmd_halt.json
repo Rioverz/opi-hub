@@ -1,0 +1,9 @@
+{
+  "body": {
+    "command": "halt",
+    "timeout_ms": 500
+  },
+  "generation": 1,
+  "request_id": 4,
+  "version": 19
+}

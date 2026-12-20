@@ -1,0 +1,294 @@
+//! Run and state folder checks of the built opi-hub on Windows
+//!
+//! A dropped hub is killed (no stop signal on Windows)
+#![cfg(windows)]
+
+use std::ffi::OsStr;
+use std::fs::{self, File, OpenOptions};
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+use common::{TestHome, data_args, entry_refusal};
+use opi_crash::private::{FolderKind, PrivateFolder};
+use opi_os_security::masks::{
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, READ_CONTROL,
+};
+use opi_os_security::{
+    AceKind, OpenAt, dacl_protected, grant_everyone, handle_facts, make_owner_only, open_at,
+    plant_junction, user_sid,
+};
+use opi_protocol::{OPERATOR_TOKEN_FILE, discovery_path_in};
+use opi_spawn::RunningHub;
+
+mod common;
+
+// Read data, the read right a planted entry grants
+const READ_DATA: u32 = 0x1;
+// Add file and add folder rights (names only)
+const ADD_NAMES: u32 = 0x2 | 0x4;
+// Delete and add file rights (a change right)
+const DELETE_AND_ADD: u32 = 0x1_0000 | 0x2;
+const LOCK_FILE: &str = "hub.lock";
+
+// LOCALAPPDATA of a test hub, in its scratch folder
+fn local_app_data(home: &TestHome) -> PathBuf {
+    home.path("local")
+}
+
+// Make folder name in the scratch folder
+fn folder(home: &TestHome, name: &str) -> PathBuf {
+    let path = home.path(name);
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+// Stderr of a hub start that must fail, with the scratch LOCALAPPDATA
+fn refused(home: &TestHome, args: &[&OsStr]) -> String {
+    let local = local_app_data(home);
+    home.refused(args, &[("LOCALAPPDATA", local.as_os_str())])
+}
+
+// opi-hub started with the scratch LOCALAPPDATA
+fn started(home: &TestHome, args: &[&OsStr]) -> RunningHub {
+    let local = local_app_data(home);
+    home.started(args, &[("LOCALAPPDATA", local.as_os_str())])
+}
+
+// Handle reading owner and access list of a path, not following it
+fn look(path: &Path) -> File {
+    OpenOptions::new()
+        .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .unwrap()
+}
+
+// Access list of a path as text, to compare before and after
+fn list(path: &Path) -> String {
+    format!("{:?}", handle_facts(&look(path)).unwrap().access_list)
+}
+
+// Allow entries only for the user, SYSTEM or Administrators, protected
+fn grants_only_the_user(path: &Path) -> bool {
+    let file = look(path);
+    let user = user_sid().unwrap();
+    let entries = handle_facts(&file).unwrap().access_list.unwrap();
+    let only = entries
+        .iter()
+        .filter(|entry| entry.kind != AceKind::Deny)
+        .all(|entry| {
+            entry
+                .sid
+                .as_ref()
+                .is_some_and(|sid| *sid == user || sid.is_system() || sid.is_administrators())
+        });
+    only && dacl_protected(&file).unwrap()
+}
+
+#[test]
+fn a_default_start_reaches_ready_and_the_run_folder_grants_only_the_user() {
+    let home = TestHome::create();
+    let hub = started(&home, &[]);
+    let run_dir = local_app_data(&home).join("OPI").join("Hub");
+    assert!(run_dir.join(LOCK_FILE).exists());
+    assert!(grants_only_the_user(&run_dir));
+    drop(hub);
+}
+
+#[test]
+fn an_open_data_folder_is_made_owner_only_and_protected() {
+    let home = TestHome::create();
+    let data_dir = folder(&home, "data");
+    grant_everyone(&data_dir, DELETE_AND_ADD | READ_DATA).unwrap();
+    assert!(!grants_only_the_user(&data_dir));
+    let hub = started(&home, &data_args(&data_dir));
+    assert!(grants_only_the_user(&data_dir));
+    drop(hub);
+}
+
+#[test]
+fn an_open_folder_is_made_owner_only_by_the_hubs_folder_check() {
+    let home = TestHome::create();
+    let data_dir = folder(&home, "data");
+    grant_everyone(&data_dir, DELETE_AND_ADD | READ_DATA).unwrap();
+    assert!(!grants_only_the_user(&data_dir));
+    PrivateFolder::check(&data_dir, FolderKind::Run).unwrap();
+    assert!(grants_only_the_user(&data_dir));
+}
+
+#[test]
+fn a_file_open_to_everyone_is_made_owner_only_through_a_read_handle() {
+    let home = TestHome::create();
+    let dir = folder(&home, "files");
+    let path = dir.join("entry");
+    fs::write(&path, b"x").unwrap();
+    grant_everyone(&path, DELETE_AND_ADD | READ_DATA).unwrap();
+    assert!(!grants_only_the_user(&path));
+    let file = open_at(&look(&dir), OsStr::new("entry"), OpenAt::Read).unwrap();
+    make_owner_only(&file).unwrap();
+    assert!(grants_only_the_user(&path));
+}
+
+#[test]
+fn a_data_folder_that_is_a_junction_stops_the_hub_and_its_target_is_unchanged() {
+    let home = TestHome::create();
+    let target = folder(&home, "target");
+    let data_dir = home.path("data");
+    plant_junction(&data_dir, &target).unwrap();
+    let before = list(&target);
+    let stderr = refused(&home, &data_args(&data_dir));
+    assert_eq!(stderr, entry_refusal(&data_dir, Some("run"), "a link"));
+    assert_eq!(list(&target), before);
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+}
+
+#[test]
+fn a_junction_above_the_data_folder_in_a_folder_only_the_user_may_change_is_followed() {
+    let home = TestHome::create();
+    let real = folder(&home, "real");
+    let link = home.path("link");
+    plant_junction(&link, &real).unwrap();
+    let hub = started(&home, &data_args(&link.join("data")));
+    assert!(real.join("data").join(LOCK_FILE).exists());
+    drop(hub);
+}
+
+#[test]
+fn a_junction_above_the_data_folder_in_a_folder_everyone_may_change_stops_the_hub() {
+    let home = TestHome::create();
+    let open = folder(&home, "open");
+    let real = folder(&home, "real");
+    let link = open.join("link");
+    plant_junction(&link, &real).unwrap();
+    // Names only, so the parent rule passes it as sticky, not the link
+    grant_everyone(&open, ADD_NAMES).unwrap();
+    let stderr = refused(&home, &data_args(&link.join("data")));
+    assert_eq!(stderr, entry_refusal(&link, Some("run"), "a link"));
+    assert!(!real.join("data").exists());
+}
+
+#[test]
+fn a_lock_with_a_second_hard_link_stops_the_hub() {
+    let home = TestHome::create();
+    let data_dir = folder(&home, "data");
+    let lock = data_dir.join(LOCK_FILE);
+    fs::write(&lock, b"").unwrap();
+    fs::hard_link(&lock, home.path("second")).unwrap();
+    let stderr = refused(&home, &data_args(&data_dir));
+    assert_eq!(
+        stderr,
+        entry_refusal(&lock, Some("run"), "a file with another hard link")
+    );
+}
+
+#[test]
+fn a_lock_open_to_everyone_stops_the_hub_and_its_list_is_unchanged() {
+    let home = TestHome::create();
+    let data_dir = folder(&home, "data");
+    let lock = data_dir.join(LOCK_FILE);
+    fs::write(&lock, b"").unwrap();
+    grant_everyone(&lock, READ_DATA).unwrap();
+    let before = list(&lock);
+    let stderr = refused(&home, &data_args(&data_dir));
+    assert_eq!(
+        stderr,
+        entry_refusal(&lock, Some("run"), "open to other accounts")
+    );
+    assert_eq!(list(&lock), before);
+}
+
+#[test]
+fn a_lock_planted_as_a_junction_stops_the_hub() {
+    let home = TestHome::create();
+    let target = folder(&home, "target");
+    let data_dir = folder(&home, "data");
+    let lock = data_dir.join(LOCK_FILE);
+    plant_junction(&lock, &target).unwrap();
+    let before = list(&target);
+    let stderr = refused(&home, &data_args(&data_dir));
+    assert_eq!(stderr, entry_refusal(&lock, Some("run"), "a link"));
+    assert_eq!(list(&target), before);
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+}
+
+#[test]
+fn the_hub_writes_its_operator_token_with_and_without_a_data_folder() {
+    let home = TestHome::create();
+    let data_dir = folder(&home, "data");
+    let with_data = data_args(&data_dir);
+    let default_run = local_app_data(&home).join("OPI").join("Hub");
+    for (args, run_dir) in [(&with_data[..], data_dir.clone()), (&[][..], default_run)] {
+        let hub = started(&home, args);
+        assert!(run_dir.join(OPERATOR_TOKEN_FILE).exists(), "{run_dir:?}");
+        drop(hub);
+    }
+}
+
+#[test]
+fn with_a_data_folder_the_hub_writes_an_owner_only_protected_token() {
+    let home = TestHome::create();
+    let data_dir = folder(&home, "data");
+    let hub = started(&home, &data_args(&data_dir));
+    let token = data_dir.join(OPERATOR_TOKEN_FILE);
+    assert!(token.exists());
+    assert!(grants_only_the_user(&token));
+    drop(hub);
+}
+
+#[test]
+fn the_discovery_file_grants_only_the_user() {
+    let home = TestHome::create();
+    let data_dir = folder(&home, "data");
+    let hub = started(&home, &data_args(&data_dir));
+    assert!(grants_only_the_user(&discovery_path_in(&data_dir)));
+    drop(hub);
+}
+
+#[test]
+fn the_token_file_is_owned_by_the_user() {
+    let home = TestHome::create();
+    let data_dir = folder(&home, "data");
+    let hub = started(&home, &data_args(&data_dir));
+    let token = look(&data_dir.join(OPERATOR_TOKEN_FILE));
+    assert_eq!(handle_facts(&token).unwrap().owner, user_sid().unwrap());
+    drop(hub);
+}
+
+#[test]
+fn a_token_temporary_planted_as_a_junction_is_removed_and_the_write_goes_on() {
+    let home = TestHome::create();
+    let target = folder(&home, "target");
+    let data_dir = folder(&home, "data");
+    let staged = data_dir.join(format!("{OPERATOR_TOKEN_FILE}.tmp"));
+    plant_junction(&staged, &target).unwrap();
+    let hub = started(&home, &data_args(&data_dir));
+    assert!(!staged.exists());
+    assert!(data_dir.join(OPERATOR_TOKEN_FILE).exists());
+    assert!(target.is_dir());
+    drop(hub);
+}
+
+#[test]
+fn a_data_folder_below_a_folder_everyone_may_change_stops_the_hub_and_its_list_is_unchanged() {
+    let home = TestHome::create();
+    let open = folder(&home, "open");
+    grant_everyone(&open, DELETE_AND_ADD).unwrap();
+    let before = list(&open);
+    let stderr = refused(&home, &data_args(&open.join("data")));
+    assert_eq!(
+        stderr,
+        entry_refusal(&open, Some("run"), "open to other accounts")
+    );
+    assert_eq!(list(&open), before);
+}
+
+// Folder others may only add names to reads as sticky
+#[test]
+fn a_middle_folder_everyone_may_only_add_names_to_passes_as_sticky() {
+    let home = TestHome::create();
+    let middle = folder(&home, "middle");
+    grant_everyone(&middle, ADD_NAMES).unwrap();
+    let hub = started(&home, &data_args(&middle.join("data")));
+    assert!(middle.join("data").join(LOCK_FILE).exists());
+    drop(hub);
+}

@@ -1,0 +1,12 @@
+{
+  "id": 25,
+  "jsonrpc": "2.0",
+  "result": {
+    "initial_state": "halted",
+    "ok": true,
+    "operation_id": 9,
+    "outcome": "released_halted",
+    "resulting_state": "halted",
+    "target_state_uncertain": false
+  }
+}

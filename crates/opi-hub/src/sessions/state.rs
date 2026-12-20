@@ -1,0 +1,364 @@
+//! Session wire and fact types, core execution state and status
+
+use opi_protocol::{
+    GdbDoorWithheld, HubBounds, MethodBudgets, ProbeKind, RamRegion, TransferClock,
+};
+
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionState {
+    Connected,
+    Recovering,
+    // Rebuild could not repeat and verify attach (only session.detach taken)
+    Detached,
+}
+
+/// Max client display label (UTF-8 bytes)
+///
+/// Longer client id is cut at a character boundary, never refused
+pub const MAX_CLIENT_LABEL_BYTES: usize = 64;
+
+/// Max `session.force_control` reason (UTF-8 bytes after trim)
+///
+/// Longer reason is refused, never cut
+pub(crate) const MAX_FORCE_REASON_BYTES: usize = 200;
+
+/// Known core execution (own command outcomes and status replies)
+///
+/// Lockup executes nothing (halt or reset takes core out)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "core", rename_all = "snake_case")]
+pub enum CoreExecution {
+    Running,
+    Halted { stop_reason: StopReason },
+    LockedUp,
+}
+
+impl CoreExecution {
+    /// Core state after attach
+    ///
+    /// Under reset: halted at reset vector, hot attach: running
+    /// No target attached: halted, reason unknown
+    pub(super) fn after_attach(attach: Option<&WorkerCommand>) -> Self {
+        match attach {
+            Some(WorkerCommand::Attach {
+                under_reset: true, ..
+            }) => Self::Halted {
+                stop_reason: StopReason::Reset,
+            },
+            Some(_) => Self::Running,
+            None => Self::Halted {
+                stop_reason: StopReason::Unknown,
+            },
+        }
+    }
+
+    /// Execution after status reply (report wins)
+    ///
+    /// Still halted keeps first reason (reading it clears it on target)
+    pub(crate) fn after_status(self, reported: CoreExecution) -> Self {
+        match (self, reported) {
+            (Self::Halted { .. }, Self::Halted { .. }) => self,
+            (Self::Halted { .. }, Self::Running | Self::LockedUp)
+            | (
+                Self::Running | Self::LockedUp,
+                Self::Running | Self::Halted { .. } | Self::LockedUp,
+            ) => reported,
+        }
+    }
+
+    /// Replace halt reason
+    ///
+    /// After non-restart flash the halt is the flash routine BKPT
+    pub(super) fn halted_for(self, stop_reason: StopReason) -> Self {
+        match self {
+            Self::Halted { .. } => Self::Halted { stop_reason },
+            Self::Running | Self::LockedUp => self,
+        }
+    }
+}
+
+/// Execution set by a successful reply (None when command leaves it)
+///
+/// Halt reply without reason means reason unknown
+/// Only an Ack sets execution
+pub(crate) fn execution_of(effect: ExecutionEffect, reply: &WorkerReply) -> Option<CoreExecution> {
+    match (effect, reply) {
+        (ExecutionEffect::Resumes, WorkerReply::Ack { .. }) => Some(CoreExecution::Running),
+        (ExecutionEffect::Halts, WorkerReply::Ack { stop_reason }) => Some(CoreExecution::Halted {
+            stop_reason: stop_reason.unwrap_or(StopReason::Unknown),
+        }),
+        (
+            ExecutionEffect::None
+            | ExecutionEffect::Resumes
+            | ExecutionEffect::Halts
+            | ExecutionEffect::Read,
+            _,
+        ) => None,
+    }
+}
+
+/// Status exchange result
+///
+///   return: Some on status reply, None on typed refusal (no change)
+///   return: Err on loss or non-status reply (malformed)
+pub(crate) fn status_of(
+    reply: Result<WorkerReply, WorkerError>,
+) -> Result<Option<CoreExecution>, WorkerError> {
+    status_report(reply).map(|report| report.map(|report| report.execution))
+}
+
+/// Status reply as opi-hub reads it
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StatusReport {
+    pub(crate) execution: CoreExecution,
+    /// Target reset since last status, not by the hub
+    pub(crate) reset_seen: bool,
+}
+
+/// Status exchange result with reset report of the worker
+///
+///   return: as [`status_of`]
+pub(crate) fn status_report(
+    reply: Result<WorkerReply, WorkerError>,
+) -> Result<Option<StatusReport>, WorkerError> {
+    let (execution, reset_seen) = match reply {
+        Ok(WorkerReply::Status {
+            run_state: WorkerRunState::Running,
+            reset_seen,
+            ..
+        }) => (CoreExecution::Running, reset_seen),
+        Ok(WorkerReply::Status {
+            run_state: WorkerRunState::Halted,
+            stop_reason,
+            reset_seen,
+        }) => (
+            CoreExecution::Halted {
+                stop_reason: stop_reason.unwrap_or(StopReason::Unknown),
+            },
+            reset_seen,
+        ),
+        Ok(WorkerReply::Status {
+            run_state: WorkerRunState::LockedUp,
+            reset_seen,
+            ..
+        }) => (CoreExecution::LockedUp, reset_seen),
+        Ok(other) => {
+            return Err(WorkerError::Malformed(format!(
+                "status: unexpected reply {other:?}"
+            )));
+        }
+        Err(error) if command_loss(&error).is_none() => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(Some(StatusReport {
+        execution,
+        reset_seen,
+    }))
+}
+
+pub use opi_protocol::SessionDetachedReason;
+
+/// Attaching worker report (frozen at attach)
+///
+/// Identity, comparator counts, memory limit, capabilities
+/// Source of executable capabilities and rebuild check
+/// Transient values (VTREF, run state) are not facts
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionFacts {
+    pub target: String,
+    pub transport: TargetTransport,
+    /// Core 0 is Cortex-M, so breakpoints drop the Thumb bit
+    pub cortex_m: bool,
+    pub under_reset: bool,
+    pub probe_serial: Option<String>,
+    pub capabilities: Option<WorkerCapabilities>,
+    pub hardware_breakpoint_count: Option<u32>,
+    pub watchpoint_count: Option<u32>,
+    pub max_memory_block_bytes: Option<u32>,
+    /// Longest non-alias NVM flash step in ms (flash idle adds a margin)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flash_step_ms: Option<u32>,
+    /// Non-alias RAM of core 0 a no-block RTT subscribe steps through
+    #[serde(default)]
+    pub ram_regions: Vec<RamRegion>,
+    /// Probe clock in kHz the driver reported with the session open
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_khz: Option<u32>,
+}
+
+impl SessionFacts {
+    /// Facts from an attached reply to an attach (None otherwise)
+    pub fn from_attached(attach: &WorkerCommand, reply: &WorkerReply) -> Option<Self> {
+        let WorkerCommand::Attach { under_reset, .. } = attach else {
+            return None;
+        };
+        // Transport attach used (reply), not one asked
+        let WorkerReply::Attached {
+            target,
+            transport,
+            cortex_m,
+            probe_serial,
+            capabilities,
+            hardware_breakpoint_count,
+            watchpoint_count,
+            max_memory_block_bytes,
+            flash_step_ms,
+            ram_regions,
+            speed_khz,
+        } = reply
+        else {
+            return None;
+        };
+        Some(Self {
+            target: target.clone(),
+            transport: *transport,
+            cortex_m: *cortex_m,
+            under_reset: *under_reset,
+            probe_serial: probe_serial.clone(),
+            capabilities: *capabilities,
+            hardware_breakpoint_count: *hardware_breakpoint_count,
+            watchpoint_count: *watchpoint_count,
+            max_memory_block_bytes: *max_memory_block_bytes,
+            flash_step_ms: *flash_step_ms,
+            ram_regions: ram_regions.clone(),
+            speed_khz: *speed_khz,
+        })
+    }
+
+    /// Probe clock and scan RAM of these facts (session transfer waits)
+    pub(crate) fn transfer_clock(&self) -> TransferClock {
+        TransferClock {
+            speed_khz: self.speed_khz,
+            scan_bytes: self.ram_regions.iter().map(|region| region.bytes()).sum(),
+        }
+    }
+}
+
+/// Session attachment (selected target, attach command, reply facts)
+///
+/// Target is None when attached without target selection
+#[derive(Debug, Clone, Default)]
+pub struct Attachment {
+    pub target: Option<TargetIdentity>,
+    pub command: Option<WorkerCommand>,
+    pub facts: Option<SessionFacts>,
+    /// Status reported right after attach
+    pub reported: Option<CoreExecution>,
+}
+
+/// Session status reported by `session.state_changed`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionStatus {
+    pub session_id: SessionId,
+    pub state: SessionState,
+    pub execution: CoreExecution,
+    pub controller: Option<ClientRef>,
+    pub observer_count: usize,
+    pub target: Option<TargetIdentity>,
+    pub probe_selector: String,
+    /// Probe held by a session or reservation (in use in the probe list)
+    #[serde(default)]
+    pub(crate) probe_in_use: bool,
+    pub probe_kind: ProbeKind,
+    pub probe_serial: Option<String>,
+    pub worker_generation: u64,
+    /// Rebuilds plus resets the hub did not command (never goes down)
+    pub target_epoch: u64,
+    pub detached_reason: Option<SessionDetachedReason>,
+    /// GDB endpoint address, while open
+    pub gdb_address: Option<SocketAddr>,
+    /// GDB port chosen by system, not probe fixed port (false when closed)
+    pub gdb_port_fallback: bool,
+    /// GDB door withheld for a fixed port another account holds
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gdb_door_withheld: Option<GdbDoorWithheld>,
+    /// opi-hub time uncertain flash marked session in Unix ms
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flash_uncertain_since_ms: Option<u64>,
+    /// Longest non-alias NVM flash step in ms reported at attach
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flash_step_ms: Option<u32>,
+    /// Probe clock in kHz the driver reported at attach
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_khz: Option<u32>,
+    /// Call budgets of this session at its probe clock (none before one)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_budgets: Option<MethodBudgets>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSnapshot {
+    pub session_id: SessionId,
+    /// Operation id of the attach itself
+    pub attach_operation_id: u64,
+    /// Detach reason, while detached
+    pub detached_reason: Option<SessionDetachedReason>,
+    /// Attaching worker report (None when attached without target)
+    pub facts: Option<SessionFacts>,
+    pub probe_selector: String,
+    /// Probe held by a session or reservation (in use in the probe list)
+    #[serde(default)]
+    pub(crate) probe_in_use: bool,
+    pub probe_kind: ProbeKind,
+    /// Target selected at attach (None without target selection)
+    pub target: Option<TargetIdentity>,
+    pub controller: Option<ClientRef>,
+    pub observers: Vec<u64>,
+    pub state: SessionState,
+    /// Core execution while connected
+    pub execution: CoreExecution,
+    /// Owned hardware breakpoints (ascending)
+    pub breakpoints: Vec<u64>,
+    pub worker_generation: u64,
+    /// Rebuilds plus resets the hub did not command (never goes down)
+    pub target_epoch: u64,
+    pub event_seq: u64,
+    /// GDB endpoint address, while open
+    pub gdb_address: Option<SocketAddr>,
+    /// GDB port chosen by system, not probe fixed port (false when closed)
+    pub gdb_port_fallback: bool,
+    /// GDB door withheld for a fixed port another account holds
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gdb_door_withheld: Option<GdbDoorWithheld>,
+    /// opi-hub time uncertain flash marked session in Unix ms
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flash_uncertain_since_ms: Option<u64>,
+}
+
+impl SessionSnapshot {
+    /// Status part of this snapshot
+    pub fn status(&self) -> SessionStatus {
+        SessionStatus {
+            session_id: self.session_id,
+            state: self.state,
+            execution: self.execution,
+            controller: self.controller.clone(),
+            observer_count: self.observers.len(),
+            target: self.target.clone(),
+            probe_selector: self.probe_selector.clone(),
+            probe_in_use: self.probe_in_use,
+            probe_kind: self.probe_kind.clone(),
+            probe_serial: self
+                .facts
+                .as_ref()
+                .and_then(|facts| facts.probe_serial.clone()),
+            worker_generation: self.worker_generation,
+            target_epoch: self.target_epoch,
+            detached_reason: self.detached_reason,
+            gdb_address: self.gdb_address,
+            gdb_port_fallback: self.gdb_port_fallback,
+            gdb_door_withheld: self.gdb_door_withheld.clone(),
+            flash_uncertain_since_ms: self.flash_uncertain_since_ms,
+            flash_step_ms: self.facts.as_ref().and_then(|facts| facts.flash_step_ms),
+            speed_khz: self.facts.as_ref().and_then(|facts| facts.speed_khz),
+            call_budgets: self
+                .facts
+                .as_ref()
+                .filter(|facts| facts.speed_khz.is_some())
+                .map(|facts| HubBounds::FROZEN.at_clock(facts.transfer_clock()).budgets()),
+        }
+    }
+}

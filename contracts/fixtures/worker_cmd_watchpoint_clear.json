@@ -1,0 +1,9 @@
+{
+  "body": {
+    "address": 536870912,
+    "command": "watchpoint_clear"
+  },
+  "generation": 1,
+  "request_id": 17,
+  "version": 19
+}

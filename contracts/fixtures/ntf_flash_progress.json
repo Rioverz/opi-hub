@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "method": "flash.progress",
+  "params": {
+    "bytes_done": 2048,
+    "event_seq": 50,
+    "operation_id": 11,
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e",
+    "stage": "program",
+    "time_ms": 1710000001000,
+    "total_bytes": 4096
+  }
+}

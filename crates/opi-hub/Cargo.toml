@@ -1,0 +1,71 @@
+[package]
+name = "opi-hub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+base64.workspace = true
+# Log folder free space (session log guard)
+fs4.workspace = true
+futures-util.workspace = true
+# GDB remote protocol (pinned version)
+gdbstub = "=0.7.8"
+getrandom.workspace = true
+opi-crash = { path = "../opi-crash" }
+opi-identity = { path = "../opi-identity" }
+opi-protocol = { path = "../opi-protocol" }
+opi-spawn = { path = "../opi-spawn" }
+opi-target-catalog = { path = "../opi-target-catalog" }
+opi-test-dial = { path = "../opi-test-dial", optional = true }
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+sha2.workspace = true
+# Flash images staged for the worker (private files, removed on drop)
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+
+# Door peer accounts (socket query and user names, Linux module)
+[target.'cfg(unix)'.dependencies]
+nix = { version = "=0.32.0", features = ["socket", "user"] }
+
+[dev-dependencies]
+opi-crash = { path = "../opi-crash", features = ["test-support"] }
+opi-spawn = { path = "../opi-spawn", features = ["test-support"] }
+opi-test-dial = { path = "../opi-test-dial" }
+# TLS 1.2 client for the refused-handshake test only
+rustls = { workspace = true, features = ["tls12"] }
+tokio = { workspace = true, features = ["test-util"] }
+
+# mkfifo for the pipe-lock test only
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "=0.32.0", features = ["fs"] }
+
+# Door peer accounts on Windows
+[target.'cfg(windows)'.dependencies]
+opi-os-security = { path = "../opi-os-security" }
+
+# Junctions and access lists planted by the Windows folder tests
+[target.'cfg(windows)'.dev-dependencies]
+opi-os-security = { path = "../opi-os-security", features = ["test-support"] }
+# Dual-stack client of the Windows door tests
+socket2 = "=0.6.5"
+
+[features]
+# Scripted doubles and test hooks (never in a shipped build)
+# Only dev-dependencies and the fuzz harness enable it
+test-support = ["dep:opi-test-dial"]
+
+[lints]
+workspace = true
+
+[package.metadata.dist]
+dist = true
+include = ["../../THIRD_PARTY_NOTICES.md"]

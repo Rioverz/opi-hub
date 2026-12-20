@@ -1,0 +1,822 @@
+"""The one opi-hub workspace host-test run per platform, parsed per test
+
+workspace-suite runs the validators as a precondition, builds the workspace
+in the controlled environment, runs the readiness smoke, the start order of a
+running hub and the catalog startup-failure cases, the adapter identity, and
+one cargo test --workspace
+Its result carries every `test ... ok|FAILED` line, so each mock assertion is
+decided from the tests it names
+
+linux-inner is the Linux run itself: the same sequence plus
+the spawn-boundary proof, printed as a protocol linux_suite parses:
+`HUB CASE <name>: PASS|FAIL <count>`, `HUB IDENTITY: <line>`, and
+`HUB MOCK LINUX INNER TESTS: <n>`
+"""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from . import evaluators as ev
+from .evaluators import Case, ExecutionResult, host_os
+from .guards import rust_source
+
+TOOLS = Path(__file__).resolve().parents[1]
+ROOT = TOOLS.parent
+sys.path.insert(0, str(TOOLS))
+
+import hub_ws  # noqa: E402
+import spawn_boundary  # noqa: E402
+
+CASE_LINE = re.compile(r"^HUB CASE ([a-z0-9-]+): (PASS|FAIL) ([0-9]+)(?: (.*))?$")
+IDENTITY_LINE = re.compile(r"^HUB IDENTITY: (.*)$")
+LISTED_TEST = re.compile(r"(?m)^(\S+): test$")
+# Refusal of a Linux suite asked for on a Windows host
+LINUX_SUITE_HOSTS = "the Linux suite runs on a Linux host or in CI (linux-suite workflow); nothing ran"
+# Whole-suite run extras besides cargo test
+# Focused run runs only what its assertions name (case:name, identity)
+SUITE_STEPS = frozenset({"readiness-smoke", "discovery-before-ready", "startup-failures", "identity",
+                         "sigint-stop", "sigterm-stop", "state-lock", "two-shutdowns"})
+# Running hub start order (READY wait, stop wait once asked)
+READY_TIMEOUT_S = 30
+STOP_TIMEOUT_S = 10
+ORDER_RULE = "endpoint.json must be published before READY is printed"
+PUBLISH_CALL = "guard.publish("
+READY_PRINT = 'println!("READY'
+
+
+def run(argv: list[str], *, env: dict[str, str] | None = None) -> str:
+    completed = subprocess.run(
+        argv,
+        cwd=ROOT,
+        env=env,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+    )
+    sys.stdout.write(completed.stdout)
+    if completed.returncode:
+        raise spawn_boundary.BoundaryError(f"{' '.join(argv)} exited {completed.returncode}", completed.stdout)
+    return completed.stdout
+
+
+def worker_path(target: Path) -> Path:
+    """The scripted worker cargo builds under target"""
+    return spawn_boundary.built_binary(target, "opi-scripted-worker")
+
+
+def catalog_startup_failures(hub: str, smoke_env: dict[str, str], smoke_dir: Path) -> int:
+    """Catalog startup refusals and skipped user family files
+
+    A refused start (the removed root flag, a relative or unfindable
+    user target directory) must exit 1 before it locks, publishes
+    discovery, or prints READY. A bad user family file is skipped with a
+    warning naming the file, on stderr and in hub.log, and the hub starts
+    Returns the number of cases run"""
+    bad_targets = smoke_dir / "bad-user-targets"
+    bad_targets.mkdir(parents=True)
+    (bad_targets / "malformed.yaml").write_bytes(b"name: [unterminated\n")
+    # Two families claiming one target (both files skipped, one warning)
+    family = (ROOT / "crates/opi-target-catalog/tests/fixtures/catalog/user-debug-only.yaml").read_bytes()
+    conflicting_targets = smoke_dir / "conflicting-user-targets"
+    conflicting_targets.mkdir(parents=True)
+    (conflicting_targets / "a-family.yaml").write_bytes(family)
+    (conflicting_targets / "b-family.yaml").write_bytes(
+        family.replace(b"OPI User Debug Family", b"OPI Other Family"))
+    # Each skip (environment changes, texts the warning must carry)
+    skips: dict[str, tuple[dict[str, str], tuple[str, ...]]] = {}
+    skips["malformed user yaml"] = ({"OPI_HUB_USER_TARGET_DIR": str(bad_targets)},
+                                    ("malformed.yaml", "is not valid YAML"))
+    skips["conflicting user families"] = ({"OPI_HUB_USER_TARGET_DIR": str(conflicting_targets)},
+                                          ("a-family.yaml", "b-family.yaml", "these files share target OPI-USER-DEBUG"))
+    # Each refusal (environment changes, extra args, texts it must print)
+    cases: dict[str, tuple[dict[str, str | None], list[str], tuple[str, ...]]] = {
+        "removed root flag": ({}, ["--target-data", str(smoke_dir)],
+                              ("opi-hub: unknown argument: --target-data",)),
+        "relative user targets": ({"OPI_HUB_USER_TARGET_DIR": "relative-user-targets"}, [],
+                                  ("must be an absolute path",)),
+        "no user target home": (dict.fromkeys(("OPI_HUB_USER_TARGET_DIR", "LOCALAPPDATA", "XDG_DATA_HOME", "HOME")),
+                                [], ("cannot find the user target directory", "--user-target-dir")),
+    }
+    for label, (changes, args, expected) in cases.items():
+        data_dir = smoke_dir / f"failed-{label.replace(' ', '-')}"
+        env = {**smoke_env, "OPI_HUB_DATA_DIR": str(data_dir)}
+        for name, value in changes.items():
+            if value is None:
+                env.pop(name, None)
+            else:
+                env[name] = value
+        completed = subprocess.run(
+            [hub, "--listen", "127.0.0.1:0", *args], cwd=ROOT, env=env, text=True,
+            encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, check=False,
+        )
+        leftovers = sorted(path.name for path in data_dir.glob("*")) if data_dir.exists() else []
+        missing = [text for text in expected if text not in completed.stdout]
+        if completed.returncode != 1 or "READY" in completed.stdout or missing or leftovers:
+            sys.stdout.write(completed.stdout)
+            raise RuntimeError(f"catalog startup failure '{label}' was not rejected before readiness "
+                               f"(exit {completed.returncode}, missing {missing}, leftovers {leftovers})")
+    for label, (changes, expected) in skips.items():
+        data_dir = smoke_dir / f"skipped-{label.replace(' ', '-')}"
+        env = {**smoke_env, "OPI_HUB_DATA_DIR": str(data_dir), **changes}
+        completed = subprocess.run(
+            [hub, "--listen", "127.0.0.1:0"], cwd=ROOT, env=env, text=True,
+            encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, check=False,
+        )
+        log = data_dir / "logs" / "hub.log"
+        logged = log.read_text(encoding="utf-8") if log.exists() else ""
+        missing = [f"stderr: {text}" for text in expected if text not in completed.stdout] \
+            + [f"hub.log: {text}" for text in expected if text not in logged]
+        if completed.returncode != 0 or "READY" not in completed.stdout or missing:
+            sys.stdout.write(completed.stdout)
+            raise RuntimeError(f"catalog startup case '{label}' was not skipped with a warning "
+                               f"(exit {completed.returncode}, missing {missing})")
+    # Refused start prints error message after program name
+    # Never the runtime Error Debug form
+    usage = subprocess.run(
+        [hub, "--bogus"], cwd=ROOT, env={**smoke_env, "OPI_HUB_DATA_DIR": str(smoke_dir / "failed-usage")},
+        text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        check=False,
+    )
+    if usage.returncode != 1 or "opi-hub: unknown argument: --bogus" not in usage.stdout \
+            or "Error:" in usage.stdout or "READY" in usage.stdout:
+        sys.stdout.write(usage.stdout)
+        raise RuntimeError(f"start error '--bogus' did not print 'opi-hub: unknown argument: --bogus' "
+                           f"and exit 1 (exit {usage.returncode})")
+    print(f"HUB CATALOG STARTUP FAILURES: {len(cases)} rejected before readiness, "
+          f"{len(skips)} skipped with a warning, 1 start error printed as its message")
+    return len(cases) + len(skips) + 1
+
+
+def _hub_log(data_dir: Path) -> tuple[Path, list[str]]:
+    """Hub log path and its lines, none when it is missing"""
+    log = data_dir / "logs" / "hub.log"
+    return log, log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+def clean_exit_errors(data_dir: Path) -> list[str]:
+    """What a hub that exited cleanly left wrong in its data directory: its
+    discovery file and lock are gone, and its log holds its start and stop"""
+    errors = [f"{name} left after a clean exit" for name in ("endpoint.json", "hub.lock")
+              if (data_dir / name).exists()]
+    log, lines = _hub_log(data_dir)
+    if not any(re.fullmatch(r"\d+ opi-hub: started \S+ pid \d+ wss://\S+", line) for line in lines):
+        errors.append(f"no start line in {log}")
+    if not any(re.fullmatch(r"\d+ opi-hub: stopped", line) for line in lines):
+        errors.append(f"no stop line in {log}")
+    return errors
+
+
+def order_errors(source: str) -> list[str]:
+    """Start order as main.rs writes it: one publish, then one READY print
+
+    A hub that printed READY first would publish within microseconds, too
+    soon for a reader of the running hub to tell"""
+    code = rust_source.strip_comments(source)
+    errors = [f"{ORDER_RULE}: main.rs has {code.count(call)} `{call}`, expected 1"
+              for call in (PUBLISH_CALL, READY_PRINT) if code.count(call) != 1]
+    if not errors and code.index(PUBLISH_CALL) > code.index(READY_PRINT):
+        errors.append(f"{ORDER_RULE}: main.rs prints READY before it publishes")
+    return errors
+
+
+def record_errors(path: Path, endpoint: str, pid: int) -> list[str]:
+    """What is wrong with the discovery record found when READY arrived"""
+    if not path.is_file():
+        return [f"{ORDER_RULE}: no {path.name} when READY arrived"]
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as failure:
+        return [f"{path.name} at READY does not parse: {failure}"]
+    errors = [f"{path.name} {key} is {record.get(key)!r}, READY gave {expected!r}"
+              for key, expected in (("endpoint", endpoint), ("pid", pid)) if record.get(key) != expected]
+    errors += [f"{path.name} has no {key}" for key in ("api_version", "started_at_ms") if key not in record]
+    return errors
+
+
+def _forward_lines(stream, lines: queue.Queue) -> None:
+    for line in stream:
+        lines.put(line.rstrip("\n"))
+    lines.put(None)
+
+
+def _shutdown_reply(client, timeout: float, deadline: float | None = None) -> dict:
+    """First frame after hub.stop that is not the hub.stopping notice
+    (the hub sends the notice before the reply)"""
+    while True:
+        frame = client.next_text(timeout, deadline)
+        if frame.get("method") != "hub.stopping":
+            return frame
+
+
+def shutdown_errors(endpoint: str, key_file: Path) -> list[str]:
+    """Ask the hub at endpoint to stop with hub.stop and check its answer
+
+    The request goes out as a raw frame, as the bench client's call sends
+    read-only methods only"""
+    try:
+        client = hub_ws.connect(endpoint, key_file)
+        try:
+            client.send_text(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "hub.stop"}))
+            reply = _shutdown_reply(client, STOP_TIMEOUT_S)
+        finally:
+            client.close()
+    except (OSError, ValueError, hub_ws.WsHilFailure) as failure:
+        return [f"hub.stop failed: {failure}"]
+    if reply.get("result") != {"sessions": 0}:
+        return [f"hub.stop answered {reply}, expected sessions 0"]
+    return []
+
+
+def discovery_before_ready(hub: str, smoke_env: dict[str, str]) -> list[str]:
+    """Run the hub until READY, read its discovery file at that moment, and
+    stop it with hub.stop, then check what the clean exit leaves"""
+    errors = order_errors((ROOT / "crates/opi-hub/src/main.rs").read_text(encoding="utf-8"))
+
+    def shut_down(hub_process, endpoint: str, data_dir: Path) -> list[str]:
+        return record_errors(data_dir / "endpoint.json", endpoint, hub_process.pid) + shutdown_errors(
+            endpoint, data_dir / hub_ws.ACCESS_KEY_FILE)
+    return errors + _stopped_case(hub, smoke_env, "order", shut_down)
+
+
+# Private root of the hub-start folders, set on linux-inner only
+hub_case_root: Path | None = None
+
+
+def _case_folder(name: str) -> Path:
+    """A hub-start case's folder: in the private root on linux-inner,
+    else beside the build"""
+    return (hub_case_root or spawn_boundary.TARGET) / name
+
+
+def _ready_hub(hub: str, smoke_env: dict[str, str], data_dir: Path):
+    """Start the hub on its own data directory and wait for READY
+
+    return: the process, its endpoint (None without READY), the lines it
+    printed and the thread reading them"""
+    shutil.rmtree(data_dir, ignore_errors=True)
+    env = {name: value for name, value in smoke_env.items() if name != "OPI_HUB_EXIT_AFTER_READY"}
+    env |= {"OPI_HUB_DATA_DIR": str(data_dir), "OPI_HUB_USER_TARGET_DIR": str(data_dir / "user-targets")}
+    return _start_until_ready(hub, env)
+
+
+def _start_until_ready(hub: str, env: dict[str, str]):
+    """Start the hub with env and wait for READY
+
+    return: the process, its endpoint (None without READY), the lines it
+    printed and the thread reading them"""
+    hub_process = subprocess.Popen([hub, "--listen", "127.0.0.1:0"], cwd=ROOT, env=env, text=True,
+                                   encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT)
+    lines: queue.Queue = queue.Queue()
+    reader = threading.Thread(target=_forward_lines, args=(hub_process.stdout, lines), daemon=True)
+    reader.start()
+    output: list[str] = []
+    deadline = time.monotonic() + READY_TIMEOUT_S
+    while True:
+        try:
+            line = lines.get(timeout=max(0.0, deadline - time.monotonic()))
+        except queue.Empty:
+            return hub_process, None, output, reader
+        if line is None:
+            return hub_process, None, output, reader
+        output.append(line)
+        match = re.fullmatch(r"READY (wss://\S+)", line.strip())
+        if match:
+            return hub_process, match.group(1), output, reader
+
+
+def _stopped_errors(hub_process, data_dir: Path, how: str, logged: str | None = None) -> list[str]:
+    """What is wrong once the hub was asked to stop: it must exit 0 within
+    STOP_TIMEOUT_S and leave the clean-exit state with one stop line, and
+    a line matching logged when that is given"""
+    try:
+        hub_process.wait(timeout=STOP_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return [f"the Hub did not stop within {STOP_TIMEOUT_S} s after {how}"]
+    errors = [] if hub_process.returncode == 0 else [
+        f"the Hub exited {hub_process.returncode} after {how}, expected 0"]
+    errors += clean_exit_errors(data_dir)
+    log, lines = _hub_log(data_dir)
+    stops = sum(1 for line in lines if re.fullmatch(r"\d+ opi-hub: stopped", line))
+    if stops > 1:
+        errors.append(f"{stops} stop lines in {log}, expected one")
+    if logged and not any(re.fullmatch(logged, line) for line in lines):
+        errors.append(f"no line matching {logged} in {log}")
+    return errors
+
+
+def _stopped_case(hub: str, smoke_env: dict[str, str], name: str, stop,
+                  logged: str | None = None) -> list[str]:
+    """Run a hub to READY, stop it with stop(process, endpoint, data_dir)
+    (which returns its own errors) and check the clean exit and logged"""
+    data_dir = _case_folder(f"hub-{name}")
+    hub_process, endpoint, output, reader = _ready_hub(hub, smoke_env, data_dir)
+    try:
+        if endpoint is None:
+            return [f"no READY within {READY_TIMEOUT_S} s: {' | '.join(output)[-300:]}"]
+        return stop(hub_process, endpoint, data_dir) + _stopped_errors(hub_process, data_dir, name, logged)
+    finally:
+        if hub_process.poll() is None:
+            hub_process.kill()
+            hub_process.wait()
+        reader.join(timeout=STOP_TIMEOUT_S)
+        shutil.rmtree(data_dir, ignore_errors=True)
+
+
+def _signal_stop(signum):
+    """A _stopped_case stop that sends the hub signal signum"""
+    def send(hub_process, _endpoint: str, _data_dir: Path) -> list[str]:
+        hub_process.send_signal(signum)
+        return []
+    return send
+
+
+def sigint_stop(hub: str, smoke_env: dict[str, str]) -> list[str]:
+    """Linux only: Ctrl-C (SIGINT) leaves the same end state as hub.stop
+
+    Exit 0, no discovery file or lock, a start and a stop line"""
+    return _stopped_case(hub, smoke_env, "sigint-stop", _signal_stop(signal.SIGINT))
+
+
+def sigterm_stop(hub: str, smoke_env: dict[str, str]) -> list[str]:
+    """Linux only: SIGTERM (a service manager stop) leaves the same end
+    state as Ctrl-C, and the hub log names the signal"""
+    return _stopped_case(hub, smoke_env, "sigterm-stop", _signal_stop(signal.SIGTERM),
+                         r"\d+ opi-hub: stop signal: SIGTERM")
+
+
+def state_lock(hub: str, smoke_env: dict[str, str]) -> list[str]:
+    """Linux only: two Hubs with one state folder and two runtime folders
+
+    No data dir is set. The second is refused before it sweeps the image
+    folder: no READY, a non-zero exit, the state folder error naming --data-dir"""
+    base = Path(os.path.abspath(_case_folder("hub-state-lock")))
+    shutil.rmtree(base, ignore_errors=True)
+    state_dir = base / "state" / "opi-hub"
+    env = {name: value for name, value in smoke_env.items()
+           if name not in ("OPI_HUB_DATA_DIR", "OPI_HUB_EXIT_AFTER_READY")}
+    env |= {"XDG_STATE_HOME": str(base / "state"), "OPI_HUB_USER_TARGET_DIR": str(base / "user-targets")}
+    started = []
+    try:
+        started.append(_start_until_ready(hub, env | {"XDG_RUNTIME_DIR": str(base / "run-1")}))
+        if started[0][1] is None:
+            return [f"first Hub: no READY within {READY_TIMEOUT_S} s: {' | '.join(started[0][2])[-300:]}"]
+        kept = state_dir / "images" / "kept.bin"
+        kept.write_bytes(b"kept")
+        started.append(_start_until_ready(hub, env | {"XDG_RUNTIME_DIR": str(base / "run-2")}))
+        second, endpoint, output, _reader = started[1]
+        errors = []
+        if endpoint is not None:
+            errors.append("the second Hub on the same state folder reached READY")
+        else:
+            try:
+                second.wait(timeout=READY_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                errors.append(f"the second Hub did not exit within {READY_TIMEOUT_S} s")
+            if second.returncode == 0:
+                errors.append("the second Hub exited 0, expected a refusal")
+        text = "\n".join(output)
+        for needed in ("uses the state folder", str(state_dir), "--data-dir"):
+            if needed not in text:
+                errors.append(f"second Hub output lacks {needed!r}: {text[-300:]}")
+        if not kept.exists():
+            errors.append(f"{kept} was swept")
+        return errors
+    finally:
+        for hub_process, _endpoint, _output, reader in started:
+            if hub_process.poll() is None:
+                hub_process.send_signal(signal.SIGINT)
+                try:
+                    hub_process.wait(timeout=STOP_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    hub_process.kill()
+                    hub_process.wait()
+            reader.join(timeout=STOP_TIMEOUT_S)
+        shutil.rmtree(base, ignore_errors=True)
+
+
+def _shutdown_outcome(client, deadline: float) -> str | None:
+    """The error in one hub.stop call's outcome: its reply with a
+    session count, or a closed connection, before the deadline"""
+    try:
+        reply = _shutdown_reply(client, STOP_TIMEOUT_S, deadline)
+    except TimeoutError:
+        return f"no reply and no close within {STOP_TIMEOUT_S} s"
+    except (OSError, hub_ws.WsHilFailure):
+        if time.monotonic() >= deadline:
+            return f"no reply and no close within {STOP_TIMEOUT_S} s"
+        return None
+    if not isinstance(reply.get("result"), dict) or not isinstance(reply["result"].get("sessions"), int):
+        return f"hub.stop answered {reply}"
+    return None
+
+
+def two_shutdowns(hub: str, smoke_env: dict[str, str]) -> list[str]:
+    """Two connections each send hub.stop back to back
+
+    Each gets the reply or a closed connection within STOP_TIMEOUT_S, and the
+    hub stops once: exit 0, the clean-exit state, one stop line"""
+    def both(_hub_process, endpoint: str, data_dir: Path) -> list[str]:
+        key_file = data_dir / hub_ws.ACCESS_KEY_FILE
+        clients = []
+        try:
+            clients = [hub_ws.connect(endpoint, key_file), hub_ws.connect(endpoint, key_file)]
+            for client in clients:
+                client.send_text(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "hub.stop"}))
+            deadline = time.monotonic() + STOP_TIMEOUT_S
+            outcomes = [_shutdown_outcome(client, deadline) for client in clients]
+            return [f"connection {n}: {error}" for n, error in enumerate(outcomes, 1) if error]
+        except (OSError, ValueError, hub_ws.WsHilFailure) as failure:
+            return [f"two hub.stop calls could not be sent: {failure}"]
+        finally:
+            for client in clients:
+                client.close()
+    return _stopped_case(hub, smoke_env, "two-shutdowns", both)
+
+
+def spawn_boundary_proof() -> tuple[int, int, int, int]:
+    """Workspace Clippy boundary plus every fixture and hostile-env scenario"""
+    errors = spawn_boundary.workspace_errors()
+    fixtures = spawn_boundary.fixture_results()
+    scenarios = spawn_boundary.scenario_results()
+    failures = spawn_boundary.report(fixtures, "SPAWN FIXTURE") + spawn_boundary.report(scenarios, "SPAWN SCENARIO")
+    if errors or failures:
+        raise RuntimeError("spawn boundary failed: " + "; ".join(errors + failures))
+    applicable = [result for result in fixtures if not result.outcome.startswith("N/A")]
+    rejected = sum(result.expect == "reject" for result in applicable)
+    accepted = len(applicable) - rejected
+    return rejected, accepted, len(scenarios), len(fixtures) - len(applicable)
+
+
+def describe(proof: tuple[int, int, int, int]) -> str:
+    rejected, accepted, scenarios, not_applicable = proof
+    return (
+        f"{rejected} fixtures rejected + {accepted} accepted + {scenarios} scenarios "
+        f"({not_applicable} not applicable on {spawn_boundary.PLATFORM})"
+    )
+
+
+def _steps(focus: list | None) -> frozenset[str]:
+    if focus is None:
+        return SUITE_STEPS
+    steps = set()
+    for assertion in focus:
+        for req in assertion.requires:
+            if req.startswith("case:"):
+                steps.add(req[len("case:"):].split(">=", 1)[0])
+            elif req.startswith("identity:"):
+                steps.add("identity")
+    return frozenset(steps)
+
+
+def _unit_targets(env: dict[str, str]) -> dict[str, list[str]]:
+    """Per package, the cargo flags that select its unit-test binaries"""
+    completed = spawn_boundary._run(["cargo", "metadata", "--no-deps", "--format-version", "1", "--frozen"],
+                                    env=env, cwd=ROOT)
+    if completed.returncode:
+        raise RuntimeError(f"cargo metadata exited {completed.returncode}")
+    out = {}
+    for package in json.loads(completed.stdout)["packages"]:
+        kinds = {kind for target in package["targets"] for kind in target["kind"]}
+        out[package["name"]] = ((["--lib"] if kinds & {"lib", "rlib"} else [])
+                                + (["--bins"] if "bin" in kinds else []))
+    return out
+
+
+def feature_target(feature: str) -> Path:
+    """Target dir of the builds with one cargo feature, beside TARGET"""
+    return spawn_boundary.TARGET.parent / f"target-{feature}"
+
+
+EXACT_BATCH_CHARS = 24_000  # Exact paths per run, under Windows 32,767 command line
+
+
+def exact_batches(paths: list[str]) -> list[list[str]]:
+    """Consecutive runs of paths, each within EXACT_BATCH_CHARS"""
+    batches: list[list[str]] = []
+    total = 0
+    for path in paths:
+        # A quote pair and a separator per path
+        cost = len(path) + 3
+        if batches and total + cost <= EXACT_BATCH_CHARS:
+            batches[-1].append(path)
+            total += cost
+        else:
+            batches.append([path])
+            total = cost
+    return batches
+
+
+def focused_tests(focus: list, worker: dict[str, str], *, ignored: bool = False,
+                  drop_feature_targets: bool = False) -> tuple[int, str, list[ev.TestOutcome]]:
+    """Only the tests the focused assertions name
+
+    Per package and test target, the named tests are found in the target's
+    --list by their full path and run with --exact, and a name that lists
+    nothing, or a run that executes nothing, fails. With ignored, only
+    ignored tests are listed and run. A group with a feature builds the
+    crate's library with it when it has one, else its own binary, in that
+    feature's target dir. With drop_feature_targets, a feature's target dir
+    is removed after the last group that builds with it"""
+    groups: dict[tuple[str, str, str], set[str]] = {}
+    for assertion in focus:
+        for req in assertion.requires:
+            if "::" in req:
+                package = req.split("::", 1)[0]
+                crate, _, test_binary = package.partition("/")
+                groups.setdefault((crate, test_binary, assertion.feature), set()).add(
+                    ev.split_reference(req)[1])
+    env = spawn_boundary.controlled_env(spawn_boundary.TARGET) | worker
+    units = _unit_targets(env)
+    outputs: list[str] = []
+    tests: list[ev.TestOutcome] = []
+    failed = False
+    ordered = sorted(groups.items())
+    last_of_feature = {feature: at for at, ((_, _, feature), _) in enumerate(ordered) if feature}
+    for at, ((crate, test_binary, feature), names) in enumerate(ordered):
+        if test_binary:
+            target = ["--test", test_binary]
+        elif feature:
+            target = ["--lib"] if "--lib" in units.get(crate, []) else ["--bin", crate]
+        else:
+            target = units.get(crate, [])
+        if not target:
+            raise RuntimeError(f"package {crate} has no unit-test target")
+        features = ["--features", feature] if feature else []
+        group_env = spawn_boundary.controlled_env(feature_target(feature)) | worker if feature else env
+        base = ["cargo", "test", "-p", crate, *target, *features, "--frozen", "--"]
+        only_ignored = ["--ignored"] if ignored else []
+        listing = spawn_boundary._run([*base, "--list", *only_ignored], env=group_env, cwd=ROOT)
+        if listing.returncode:
+            sys.stdout.write(listing.stdout)
+            raise RuntimeError(f"listing the tests of {crate} {' '.join(target)} failed")
+        paths = sorted({path for path in LISTED_TEST.findall(listing.stdout.replace("\r", ""))
+                        if path.rsplit("::", 1)[-1] in names})
+        unmatched = sorted(names - {path.rsplit("::", 1)[-1] for path in paths})
+        if unmatched:
+            raise RuntimeError(f"no test of {crate} {' '.join(target)} is named {', '.join(unmatched)}")
+        batches = exact_batches(paths)
+        for number, batch in enumerate(batches, 1):
+            of = f", batch {number}/{len(batches)}" if len(batches) > 1 else ""
+            print(f"HUB FOCUS RUN: -p {crate} {' '.join(target)}: {len(batch)} tests --exact{of}")
+            completed = spawn_boundary._run([*base, *only_ignored, "--test-threads=1", "--exact", *batch],
+                                            env=group_env, cwd=ROOT, stream=True)
+            ran = ev.parse_cargo_tests(completed.stdout)
+            if not ran:
+                raise RuntimeError(f"cargo test -p {crate} {' '.join(target)} ran no test{of}")
+            failed |= completed.returncode != 0
+            outputs.append(completed.stdout)
+            tests += ran
+        if drop_feature_targets and feature and last_of_feature[feature] == at:
+            # A feature dir is a whole dependency build, so free it now
+            spawn_boundary._remove_tree(feature_target(feature))
+    return (1 if failed else 0), "".join(outputs), tests
+
+
+def feature_suite(result: ExecutionResult, worker: dict[str, str], *, linux: bool) -> None:
+    """After the workspace suite, the named tests of the suite rows that
+    need a cargo feature: their outcomes join the result, and a red run
+    reds it"""
+    from . import registry
+    platform = "linux" if linux else "windows"
+    focus = [assertion for assertion in registry.ASSERTIONS
+             if assertion.feature and assertion.execution == "workspace-suite" and platform in assertion.platforms]
+    if not focus:
+        return
+    if linux:
+        # The main dir is not built again here, so drop its cache
+        spawn_boundary._remove_tree(spawn_boundary.TARGET / "debug" / "incremental")
+    returncode, output, tests = focused_tests(focus, worker, drop_feature_targets=linux)
+    result.output += output
+    result.tests += tests
+    if returncode:
+        result.returncode = 1
+
+
+def _print(line: str) -> None:
+    print(line)
+    sys.stdout.flush()
+
+
+def workspace_suite(*, linux: bool, focus: list | None = None) -> ExecutionResult:
+    """The whole suite, or with focus only the named tests of those
+    assertions and the suite steps they require"""
+    global hub_case_root
+    result = ExecutionResult()
+    steps = _steps(focus)
+    # On linux-inner the hub-start folders share one private temp root
+    # The hub refuses a folder another account owns, as a CI checkout
+    hub_case_root = Path(tempfile.mkdtemp(prefix="opi-hub-cases-")) if linux else None
+    try:
+        run([sys.executable, "tools/validate_contract.py"])
+        if linux:
+            spawn_boundary.print_toolchain()
+        spawn_boundary.cargo("build", "--workspace", "--frozen")
+        worker = {"OPI_SCRIPTED_WORKER": str(worker_path(spawn_boundary.TARGET))}
+        smoke_dir = _case_folder("hub-smoke")
+        shutil.rmtree(smoke_dir, ignore_errors=True)
+        smoke_env = os.environ | worker | {
+            "OPI_HUB_DATA_DIR": str(smoke_dir),
+            "OPI_HUB_EXIT_AFTER_READY": "1",
+            "OPI_HUB_USER_TARGET_DIR": str(smoke_dir / "user-targets"),
+        }
+        hub = str(spawn_boundary.built_binary(spawn_boundary.TARGET, "opi-hub"))
+        if "readiness-smoke" in steps:
+            try:
+                smoke = run([hub, "--listen", "127.0.0.1:0"], env=smoke_env)
+                errors = ([] if "READY" in smoke else ["hub exited without READY"]) \
+                    + clean_exit_errors(smoke_dir)
+                result.cases["readiness-smoke"] = Case(not errors, "; ".join(errors))
+            except RuntimeError as failure:
+                result.cases["readiness-smoke"] = Case(False, str(failure)[:300])
+        if "discovery-before-ready" in steps:
+            try:
+                errors = discovery_before_ready(hub, smoke_env)
+                result.cases["discovery-before-ready"] = Case(not errors, "; ".join(errors))
+            except (OSError, subprocess.SubprocessError) as failure:
+                result.cases["discovery-before-ready"] = Case(False, str(failure)[:300])
+        if "sigint-stop" in steps and host_os() != "windows":
+            try:
+                errors = sigint_stop(hub, smoke_env)
+                result.cases["sigint-stop"] = Case(not errors, "; ".join(errors))
+            except (OSError, subprocess.SubprocessError) as failure:
+                result.cases["sigint-stop"] = Case(False, str(failure)[:300])
+        if "sigterm-stop" in steps and host_os() != "windows":
+            try:
+                errors = sigterm_stop(hub, smoke_env)
+                result.cases["sigterm-stop"] = Case(not errors, "; ".join(errors))
+            except (OSError, subprocess.SubprocessError) as failure:
+                result.cases["sigterm-stop"] = Case(False, str(failure)[:300])
+        if "state-lock" in steps and host_os() != "windows":
+            try:
+                errors = state_lock(hub, smoke_env)
+                result.cases["state-lock"] = Case(not errors, "; ".join(errors))
+            except (OSError, subprocess.SubprocessError) as failure:
+                result.cases["state-lock"] = Case(False, str(failure)[:300])
+        if "two-shutdowns" in steps:
+            try:
+                errors = two_shutdowns(hub, smoke_env)
+                result.cases["two-shutdowns"] = Case(not errors, "; ".join(errors))
+            except (OSError, subprocess.SubprocessError) as failure:
+                result.cases["two-shutdowns"] = Case(False, str(failure)[:300])
+        if "startup-failures" in steps:
+            try:
+                count = catalog_startup_failures(hub, smoke_env, smoke_dir)
+                result.cases["startup-failures"] = Case(True, "", count)
+            except RuntimeError as failure:
+                result.cases["startup-failures"] = Case(False, str(failure)[:300], 0)
+        if "identity" in steps:
+            adapter = spawn_boundary.built_binary(spawn_boundary.TARGET, "opi-probe-rs-worker")
+            try:
+                result.identity = run([str(adapter), "--identity"])
+            except RuntimeError as failure:
+                result.identity = ""
+                result.cases["adapter-identity"] = Case(False, str(failure)[:300])
+        if focus is not None:
+            result.returncode, result.output, result.tests = focused_tests(focus, worker)
+            return result
+        try:
+            output = spawn_boundary.cargo("test", "--workspace", "--frozen", "--", "--test-threads=1", extra_env=worker)
+            result.returncode = 0
+        except spawn_boundary.BoundaryError as failure:
+            output = failure.output
+            result.returncode = 1
+        result.output = output
+        result.tests = ev.parse_cargo_tests(output)
+        feature_suite(result, worker, linux=linux)
+    except Exception as failure:  # noqa: BLE001 - reported on every assertion
+        result.error = f"workspace suite did not complete: {failure}"
+    finally:
+        if hub_case_root is not None:
+            shutil.rmtree(hub_case_root, ignore_errors=True)
+        hub_case_root = None
+    return result
+
+
+def linux_inner(focus: list | None = None) -> int:
+    """In the container (or natively on Linux): print the parity protocol,
+    or with focus only the named tests of those assertions"""
+    if focus is not None:
+        _print(f"HUB MOCK LINUX INNER FOCUSED: {', '.join(a.id for a in focus)}")
+    result = workspace_suite(linux=True, focus=focus)
+    if result.error:
+        _print(f"HUB MOCK LINUX INNER FAILED: {result.error}")
+        return 1
+    # Spawn-boundary proof belongs to Linux parity assertion
+    # Focused run never decides it
+    if focus is None:
+        try:
+            proof = spawn_boundary_proof()
+            result.cases["spawn-boundary"] = Case(True, describe(proof), sum(proof[:3]))
+        except RuntimeError as failure:
+            result.cases["spawn-boundary"] = Case(False, str(failure)[:300], 0)
+    for name, case in result.cases.items():
+        _print(f"HUB CASE {name}: {'PASS' if case.passed else 'FAIL'} {case.count} {case.detail}".rstrip())
+    for line in result.identity.replace("\r", "").split("\n"):
+        if line.strip():
+            _print(f"HUB IDENTITY: {line.strip()}")
+    for test in sorted(result.tests, key=lambda t: (t.binary, t.path)):
+        _print(f"HUB TEST {test.outcome} {test.binary} {test.path}")
+    passed = ev.passed_count(result.tests)
+    failed = ev.failed_tests(result.tests)
+    _print(f"HUB MOCK LINUX INNER TESTS: {passed}")
+    # Focused run passes only when each named assertion holds
+    # Its named tests, startup cases and identity it requires
+    verdicts = [(assertion.id, ev.evaluate(assertion, result)) for assertion in focus or []]
+    for assertion_id, verdict in verdicts:
+        _print(f"HUB PROOF {assertion_id}: {'PASS' if verdict.ok else 'FAIL ' + verdict.detail}")
+    ok = (result.returncode == 0 and not failed and passed > 0 and all(c.passed for c in result.cases.values())
+          and all(verdict.ok for _, verdict in verdicts))
+    _print("HUB MOCK LINUX INNER PASS" if ok else f"HUB MOCK LINUX INNER FAILED: exit {result.returncode}, failed {failed}")
+    return 0 if ok else 1
+
+
+def parse_inner(output: str) -> ExecutionResult:
+    """What the Windows side learns from one Linux run's log"""
+    result = ExecutionResult(output=output)
+    text = output.replace("\r", "")
+    result.tests = ev.parse_cargo_tests(text)
+    identity = []
+    for line in text.split("\n"):
+        case = CASE_LINE.match(line)
+        if case:
+            result.cases[case.group(1)] = Case(case.group(2) == "PASS", case.group(4) or "", int(case.group(3)))
+            continue
+        ident = IDENTITY_LINE.match(line)
+        if ident:
+            identity.append(ident.group(1))
+    result.identity = "\n".join(identity)
+    return result
+
+
+def linux_suite(focus: list | None = None) -> ExecutionResult:
+    """The Linux suite, run natively, or with focus only the named tests
+    of those assertions. A Windows host is refused and runs nothing"""
+    if host_os() == "windows":
+        return ExecutionResult(error=LINUX_SUITE_HOSTS)
+    argv = [sys.executable, "tools/hub_test.py", "mock", "--platform", "linux-inner",
+            *(arg for assertion in focus or () for arg in ("--assertion", assertion.id))]
+    try:
+        output = run(argv)
+        returncode = 0
+    except spawn_boundary.BoundaryError as failure:
+        output = failure.output
+        returncode = 1
+    result = parse_inner(output)
+    result.returncode = returncode
+    return result
+
+
+# Variable naming the GDB real-GDB tests drive (dev box only)
+# Only real-gdb execution runs them, suites ignore them
+REAL_GDB = "OPI_TEST_GDB"
+
+
+def real_gdb_suite() -> ExecutionResult:
+    """Ignored tests of the rows mock-real-gdb owns, run by name
+
+    They use the GDB that OPI_TEST_GDB names. Without that file the run fails
+    before cargo starts"""
+    from . import registry
+    result = ExecutionResult()
+    gdb = os.environ.get(REAL_GDB)
+    if not gdb or not Path(gdb).is_file():
+        result.error = f"{REAL_GDB} must name a GDB executable, not {gdb!r}"
+        return result
+    focus = registry.select("mock", owner="mock-real-gdb")
+    if not focus:
+        result.error = "no assertion is owned by mock-real-gdb"
+        return result
+    try:
+        spawn_boundary.cargo("build", "--workspace", "--frozen")
+        worker = {"OPI_SCRIPTED_WORKER": str(worker_path(spawn_boundary.TARGET))}
+        result.returncode, result.output, result.tests = focused_tests(focus, worker, ignored=True)
+    except Exception as failure:  # noqa: BLE001 - reported on every assertion
+        result.error = f"real-gdb suite did not complete: {failure}"
+    return result
+
+
+def execute(key: str, context) -> ExecutionResult:
+    if key == "workspace-suite":
+        return workspace_suite(linux=False, focus=getattr(context, "focus", None))
+    if key == "linux-suite":
+        return linux_suite(focus=getattr(context, "focus", None))
+    if key == "real-gdb":
+        return real_gdb_suite()
+    return ExecutionResult(error=f"no mock execution named {key!r}")

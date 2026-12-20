@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": -32021,
+    "data": {
+      "action": "stop",
+      "code": "software_breakpoints",
+      "target_state_uncertain": false
+    },
+    "message": "The requested capability is unavailable on this target/probe."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

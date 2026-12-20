@@ -1,0 +1,433 @@
+# Spawn-boundary fixtures for tools/spawn_boundary.py
+#
+# Each case is a Rust 2024 crate under cases/<slug>/ built with
+# the real workspace lints and clippy.toml
+
+# Reject case fails with one of its codes and no other error code
+# Default codes are the two disallowed_* lints
+
+# Accept case produces no errors
+# Off its platform a case is compiled out and reported as N/A
+
+[[case]]
+slug = "probe-rs-subprocess"
+name = "probe-rs subprocess outside worker"
+expect = "reject"
+
+[[case]]
+slug = "openocd-subprocess"
+name = "openocd subprocess outside worker"
+expect = "reject"
+
+[[case]]
+slug = "full-path-constructor"
+name = "extra fully qualified subprocess"
+expect = "reject"
+
+[[case]]
+slug = "unrelated-subprocess"
+name = "unrelated subprocess outside allowed sites"
+expect = "reject"
+
+[[case]]
+slug = "aliased-constructor"
+name = "aliased process constructor"
+expect = "reject"
+
+[[case]]
+slug = "module-alias-chain"
+name = "module alias followed by constructor alias"
+expect = "reject"
+
+[[case]]
+slug = "transitive-alias"
+name = "transitive process constructor alias"
+expect = "reject"
+
+[[case]]
+slug = "grouped-nested-alias"
+name = "grouped nested constructor alias"
+expect = "reject"
+
+[[case]]
+slug = "type-alias"
+name = "process constructor type alias"
+expect = "reject"
+
+[[case]]
+slug = "raw-string-before-constructor"
+name = "raw string before same-line constructor"
+expect = "reject"
+
+[[case]]
+slug = "leading-root"
+name = "leading-root constructor"
+expect = "reject"
+
+[[case]]
+slug = "qualified-self"
+name = "qualified-self constructor"
+expect = "reject"
+
+[[case]]
+slug = "turbofish"
+name = "turbofish constructor"
+expect = "reject"
+
+[[case]]
+slug = "parenthesized-item"
+name = "parenthesized constructor item"
+expect = "reject"
+
+[[case]]
+slug = "raw-identifier-alias"
+name = "raw-identifier constructor alias"
+expect = "reject"
+
+[[case]]
+slug = "extern-crate-alias"
+name = "extern-crate std alias"
+expect = "reject"
+
+[[case]]
+slug = "function-item"
+name = "stored constructor function item"
+expect = "reject"
+
+[[case]]
+slug = "process-glob"
+name = "std::process glob import"
+expect = "reject"
+
+[[case]]
+slug = "grouped-process-glob"
+name = "grouped std::process glob import"
+expect = "reject"
+
+[[case]]
+slug = "aliased-process-glob"
+name = "aliased std::process glob import"
+expect = "reject"
+
+[[case]]
+slug = "std-root-glob"
+name = "std root glob import"
+expect = "reject"
+
+[[case]]
+slug = "grouped-std-root-glob"
+name = "grouped std root glob import"
+expect = "reject"
+
+[[case]]
+slug = "aliased-std-root-glob"
+name = "aliased std root glob import"
+expect = "reject"
+
+[[case]]
+slug = "cross-file-root-glob"
+name = "cross-file public std root glob"
+expect = "reject"
+
+[[case]]
+slug = "cfg-test-module-before-constructor"
+name = "external cfg(test) module before constructor"
+expect = "reject"
+
+[[case]]
+slug = "raw-use-field"
+name = "raw `use` field before alias"
+expect = "reject"
+
+[[case]]
+slug = "raw-type-field"
+name = "raw `type` field before alias"
+expect = "reject"
+
+[[case]]
+slug = "const-generic-default"
+name = "type alias with default const expression"
+expect = "reject"
+
+[[case]]
+slug = "aliased-include"
+name = "aliased Rust source include"
+expect = "reject"
+
+[[case]]
+slug = "path-attribute-module"
+name = "path-attributed module"
+expect = "reject"
+
+[[case]]
+slug = "self-use-alias"
+name = "self-qualified transitive use alias"
+expect = "reject"
+
+[[case]]
+slug = "self-type-alias"
+name = "self-qualified type alias"
+expect = "reject"
+
+[[case]]
+slug = "crate-alias-chain"
+name = "crate-qualified alias chain"
+expect = "reject"
+
+[[case]]
+slug = "super-alias-chain"
+name = "super-qualified alias chain"
+expect = "reject"
+
+[[case]]
+slug = "local-reexport"
+name = "local module Command re-export"
+expect = "reject"
+
+[[case]]
+slug = "cross-file-reexport"
+name = "cross-file Command re-export"
+expect = "reject"
+
+[[case]]
+slug = "macro-mediated"
+name = "macro-mediated constructor"
+expect = "reject"
+
+[[case]]
+slug = "cross-file-type-alias"
+name = "cross-file public type alias"
+expect = "reject"
+
+[[case]]
+slug = "local-module-reexport"
+name = "local process module re-export"
+expect = "reject"
+
+[[case]]
+slug = "cross-file-module-reexport"
+name = "cross-file process module re-export"
+expect = "reject"
+
+[[case]]
+slug = "std-reexport"
+name = "public std module re-export"
+expect = "reject"
+
+[[case]]
+slug = "extern-crate-reexport"
+name = "public extern-crate std alias"
+expect = "reject"
+
+[[case]]
+slug = "macro-metavariable"
+name = "macro method-name metavariable"
+expect = "reject"
+
+[[case]]
+slug = "source-include"
+name = "Rust source include!"
+expect = "reject"
+
+[[case]]
+slug = "c-string-before-constructor"
+name = "raw C-string literal before constructor"
+expect = "reject"
+
+[[case]]
+slug = "cfg-attr-path"
+name = "cfg_attr path-attributed module"
+expect = "reject"
+
+[[case]]
+slug = "associated-type"
+name = "associated-type constructor"
+expect = "reject"
+
+[[case]]
+slug = "inferred-spawn"
+name = "Command returned by another crate, spawn"
+expect = "reject"
+deps = ["process-source"]
+
+[[case]]
+slug = "inferred-output"
+name = "Command returned by another crate, output"
+expect = "reject"
+deps = ["process-source"]
+
+[[case]]
+slug = "inferred-status"
+name = "Command returned by another crate, status"
+expect = "reject"
+deps = ["process-source"]
+
+[[case]]
+slug = "inferred-exec"
+name = "Command returned by another crate, Unix exec"
+expect = "reject"
+platform = "unix"
+deps = ["process-source"]
+
+[[case]]
+slug = "type-in-signature"
+name = "Command named only in a signature"
+expect = "reject"
+codes = ["clippy::disallowed_types"]
+
+[[case]]
+slug = "allow-attribute"
+name = "#[allow] on the call site"
+expect = "reject"
+codes = ["E0453"]
+
+[[case]]
+slug = "expect-attribute"
+name = "#[expect] on the call site"
+expect = "reject"
+codes = ["E0453"]
+
+[[case]]
+slug = "crate-allow-group"
+name = "crate-level allow of clippy::all"
+expect = "reject"
+codes = ["E0453"]
+
+[[case]]
+slug = "crate-warn-demotion"
+name = "crate-level demotion to warn"
+expect = "reject"
+codes = ["E0453"]
+
+[[case]]
+slug = "cfg-attr-allow"
+name = "cfg_attr-wrapped allow"
+expect = "reject"
+codes = ["E0453"]
+
+[[case]]
+slug = "external-declarative-macro"
+name = "external crate declarative macro"
+expect = "reject"
+deps = ["process-source"]
+
+[[case]]
+slug = "proc-macro"
+name = "proc-macro expansion"
+expect = "reject"
+deps = ["proc-source"]
+
+[[case]]
+slug = "build-script"
+name = "build script"
+expect = "reject"
+
+[[case]]
+slug = "example-target"
+name = "example target"
+expect = "reject"
+
+[[case]]
+slug = "test-target"
+name = "integration test target"
+expect = "reject"
+
+[[case]]
+slug = "bench-target"
+name = "bench target"
+expect = "reject"
+
+[[case]]
+slug = "cfg-test-constructor"
+name = "constructor inside a #[cfg(test)] module"
+expect = "reject"
+
+[[case]]
+slug = "cfg-windows"
+name = "cfg(windows) constructor"
+expect = "reject"
+platform = "windows"
+
+[[case]]
+slug = "cfg-unix"
+name = "cfg(unix) constructor"
+expect = "reject"
+platform = "unix"
+
+[[case]]
+slug = "api-no-command-export"
+name = "opi-spawn does not export Command"
+expect = "reject"
+codes = ["E0432", "E0603"]
+deps = ["opi-spawn"]
+
+[[case]]
+slug = "api-no-generic-launcher"
+name = "opi-spawn has no generic launcher"
+expect = "reject"
+codes = ["E0425"]
+deps = ["opi-spawn"]
+
+[[case]]
+slug = "api-private-child"
+name = "WorkerProcess hides its Child"
+expect = "reject"
+codes = ["E0616"]
+deps = ["opi-spawn"]
+
+[[case]]
+slug = "api-private-stdin"
+name = "WorkerProcess hides its stdin pipe"
+expect = "reject"
+codes = ["E0616"]
+deps = ["opi-spawn"]
+
+[[case]]
+slug = "api-private-stdout"
+name = "WorkerOutput hides its stdout pipe"
+expect = "reject"
+codes = ["E0616"]
+deps = ["opi-spawn"]
+
+[[case]]
+slug = "api-no-struct-literal"
+name = "WorkerProcess cannot be built from parts"
+expect = "reject"
+codes = ["E0451"]
+deps = ["opi-spawn"]
+
+[[case]]
+slug = "harmless-glob"
+name = "harmless unrelated glob import"
+expect = "accept"
+
+[[case]]
+slug = "harmless-reexport"
+name = "harmless unrelated re-export"
+expect = "accept"
+
+[[case]]
+slug = "non-source-include"
+name = "include_str! and include_bytes!"
+expect = "accept"
+
+[[case]]
+slug = "process-id-and-exit"
+name = "std::process::id and exit"
+expect = "accept"
+
+[[case]]
+slug = "unrelated-macro"
+name = "unrelated macro_rules definition"
+expect = "accept"
+
+[[case]]
+slug = "misleading-literals"
+name = "literals and comments that mention Command::new"
+expect = "accept"
+
+[[case]]
+slug = "spawn-capabilities"
+name = "opi-spawn capabilities"
+expect = "accept"
+deps = ["opi-spawn"]

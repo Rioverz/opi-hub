@@ -1,0 +1,309 @@
+//! Bodies of the long attached command arms (one per command)
+use std::ops::Range;
+
+use opi_protocol::TargetStateKnowledge::Known;
+use opi_protocol::{ResetAfterProgram, WorkerErrorCode, WorkerReply};
+use opi_worker_runtime::Running;
+use probe_rs::flashing::{EraseOptions, FlashProgress, erase_with_options};
+use probe_rs::{CoreStatus, Session};
+use probe_rs_debug::{DebugError, SteppingMode};
+
+use crate::adapter::{reset_after_program, send};
+use crate::core_state::{
+    ResetLatch, find_register, note_core_reset, restore_after_reset, status_reply, stop_reason,
+    with_core, with_core_read,
+};
+use crate::failure::{CoreCall, chain_message, classify_call, error, error_text};
+use crate::flash::{
+    OutsideMain, ProgramImage, chunk_warnings, erase_kept, erase_range_of, erase_ranges,
+    image_loader, outside_main, program_reply,
+};
+use crate::gdb_description::{build_target_description, gdb_memory_map};
+use crate::probe_time::probed;
+use crate::progress::reporting_options;
+
+pub(crate) fn flash_program(
+    session: &mut Session,
+    running: &Running<'_>,
+    image: &ProgramImage<'_>,
+    verify: bool,
+    reset: ResetAfterProgram,
+    skip_erase: bool,
+    last: Option<u64>,
+) -> WorkerReply {
+    let (loader, rtt_block) = match image_loader(session, image) {
+        Ok(loaded) => loaded,
+        Err(refused) => return *refused,
+    };
+    let chunks: Vec<_> = loader
+        .data()
+        .map(|(address, bytes)| address..address + bytes.len() as u64)
+        .collect();
+    let target = session.target();
+    match outside_main(
+        chunks.iter().cloned(),
+        &target.memory_map,
+        &target.flash_algorithms,
+    ) {
+        Some(OutsideMain::Outside { range, place }) => {
+            return error_text(
+                WorkerErrorCode::UnsupportedFlashRegion,
+                format!(
+                    "image bytes {:#010x}..{:#010x} are outside main flash ({place})",
+                    range.start, range.end
+                ),
+                Known,
+            );
+        }
+        Some(OutsideMain::NoAlgorithm { range, place }) => {
+            return error_text(
+                WorkerErrorCode::UnsupportedFlashRegion,
+                format!(
+                    "image bytes {:#010x}..{:#010x} are in {place}, which no flash algorithm covers",
+                    range.start, range.end
+                ),
+                Known,
+            );
+        }
+        None => {}
+    }
+    let lines = chunk_warnings(&chunks, &target.memory_map);
+    // Safe point (nothing written before commit, no stop once started)
+    if let Some(stopped) = running.safe_point() {
+        return stopped;
+    }
+    let options = reporting_options(verify, skip_erase, |report| send(running, report));
+    let written = loader.data().map(|(_, bytes)| bytes.len() as u64).sum();
+    // Reset after finished program (run as cargo flash, halt for GDB)
+    // Failure or verify mismatch leaves core as is (wrong bytes never run)
+    let mut reply = match probed(|| loader.commit(session, options)) {
+        Ok(()) => reset_after_program(
+            session,
+            reset,
+            rtt_block,
+            last,
+            program_reply(Ok(()), verify, written, rtt_block),
+        ),
+        failed => program_reply(failed, verify, written, None),
+    };
+    // Attach chunk warnings to any flash result, verify mismatch too
+    if let WorkerReply::FlashResult { warnings, .. } = &mut reply {
+        *warnings = lines;
+    }
+    reply
+}
+
+pub(crate) fn flash_erase(session: &mut Session, running: &Running<'_>) -> WorkerReply {
+    let ranges = match erase_ranges(&session.target().memory_map) {
+        Ok(ranges) => ranges,
+        Err(refused) => return *refused,
+    };
+    // Safe point before erase starts (as for program)
+    if let Some(stopped) = running.safe_point() {
+        return stopped;
+    }
+    erase_reported(session, running, &ranges)
+}
+
+/// GDB range erase of the boot flash sectors the range meets
+pub(crate) fn flash_erase_range(
+    session: &mut Session,
+    running: &Running<'_>,
+    address: u64,
+    length: u64,
+) -> WorkerReply {
+    let range = match erase_range_of(&session.target().memory_map, address, length) {
+        Ok(range) => range,
+        Err(refused) => return *refused,
+    };
+    // Safe point before erase starts (as for program)
+    if let Some(stopped) = running.safe_point() {
+        return stopped;
+    }
+    erase_reported(session, running, &[range])
+}
+
+// Erase each range with its progress and answer for the whole erase
+// Core kept unless the target refuses, then plain probe-rs
+fn erase_reported(
+    session: &mut Session,
+    running: &Running<'_>,
+    ranges: &[Range<u64>],
+) -> WorkerReply {
+    // One range erased by probe-rs with the options chosen
+    let erased_with =
+        |progress: &mut FlashProgress<'_>, range: &Range<u64>, options: EraseOptions| {
+            probed(|| erase_with_options(session, progress, range.start, range.end, options))
+        };
+    erase_kept(ranges, |report| send(running, report), erased_with)
+}
+
+// DHCSR via probe-rs (also reads and clears DFSR on halt)
+// Nothing on target runs or stops
+pub(crate) fn target_status(session: &mut Session, latch: &mut ResetLatch) -> WorkerReply {
+    let read = with_core_read(session, |mut core| {
+        note_core_reset(&mut core, latch)?;
+        Ok(status_reply(core.status()?))
+    });
+    if !latch.is_set() || !matches!(read, WorkerReply::Status { .. }) {
+        return read;
+    }
+    // Writes on target, so a failure leaves its state unknown
+    with_core(session, |mut core| {
+        let seen = restore_after_reset(&mut core, latch)?;
+        Ok(with_reset_seen(read, seen))
+    })
+}
+
+// Status reply with reset_seen set (any other reply unchanged)
+fn with_reset_seen(reply: WorkerReply, seen: bool) -> WorkerReply {
+    match reply {
+        WorkerReply::Status {
+            run_state,
+            stop_reason,
+            ..
+        } => WorkerReply::Status {
+            run_state,
+            stop_reason,
+            reset_seen: seen,
+        },
+        other => other,
+    }
+}
+
+// Register command refused on a core that runs or sleeps
+pub(crate) fn running_refusal(status: CoreStatus) -> Option<WorkerReply> {
+    match status {
+        CoreStatus::Running | CoreStatus::Sleeping => Some(error_text(
+            WorkerErrorCode::CoreNotHalted,
+            format!("core is {status:?}, register not accessed"),
+            Known,
+        )),
+        CoreStatus::Halted(_) | CoreStatus::LockedUp | CoreStatus::Unknown => None,
+    }
+}
+
+// Text of the probe-rs-debug step refusal (src/debug_step.rs)
+pub(crate) const STEP_NOT_HALTED: &str = "Core must be halted before stepping.";
+
+// One instruction step through the probe-rs debugger
+// It reads the status and steps only a halted core
+pub(crate) fn step_instruction(
+    core: &mut probe_rs::Core<'_>,
+) -> Result<WorkerReply, probe_rs::Error> {
+    step_reply(SteppingMode::StepInstruction.step(core, None))
+}
+
+// Debugger step answer as a worker reply
+// Only its not-halted text is a refusal, probe errors stay errors
+pub(crate) fn step_reply(
+    stepped: Result<(CoreStatus, u64), DebugError>,
+) -> Result<WorkerReply, probe_rs::Error> {
+    match stepped {
+        Ok((status, _)) => Ok(WorkerReply::Ack {
+            stop_reason: Some(stop_reason(status)),
+        }),
+        Err(DebugError::Other(text)) if text == STEP_NOT_HALTED => Ok(error_text(
+            WorkerErrorCode::CoreNotHalted,
+            "core is not halted, not stepped; halt it first",
+            Known,
+        )),
+        Err(DebugError::Probe(failure)) => Err(failure),
+        Err(other) => Err(probe_rs::Error::Other(chain_message(&other))),
+    }
+}
+
+// Read register after a status read (refreshes probe-rs core view)
+// Refuse core that runs or sleeps, keep halt reason for next status
+pub(crate) fn read_register(
+    session: &mut Session,
+    name: String,
+    latch: &mut ResetLatch,
+) -> WorkerReply {
+    with_core_read(session, |mut core| {
+        note_core_reset(&mut core, latch)?;
+        let status = core.status()?;
+        let register = find_register(core.registers(), &name);
+        let Some(register) = register else {
+            return Ok(WorkerReply::Register {
+                name,
+                value: 0,
+                available: false,
+            });
+        };
+        if let Some(refusal) = running_refusal(status) {
+            return Ok(refusal);
+        }
+        let value = core.read_core_reg::<u64>(register.id())?;
+        Ok(WorkerReply::Register {
+            name,
+            value,
+            available: true,
+        })
+    })
+}
+
+// A failed reset note or halt check is a read, nothing written yet
+// Halted asked first since a status read can clear pc_written
+pub(crate) fn write_register(
+    session: &mut Session,
+    name: &str,
+    value: u64,
+    latch: &mut ResetLatch,
+) -> WorkerReply {
+    with_core(session, |mut core| {
+        let read_failure = |failure: probe_rs::Error| {
+            let (code, knowledge) = classify_call(&failure, CoreCall::Read);
+            Ok(error(code, &failure, knowledge))
+        };
+        if let Err(failure) = note_core_reset(&mut core, latch) {
+            return read_failure(failure);
+        }
+        let register = find_register(core.registers(), name);
+        // Refuse unknown name like a watchpoint (nothing written, Known)
+        let Some(register) = register else {
+            return Ok(error_text(
+                WorkerErrorCode::UnsupportedOperation,
+                format!("unknown register {name}"),
+                Known,
+            ));
+        };
+        let id = register.id();
+        let status = match core.core_halted() {
+            Ok(true) => None,
+            Ok(false) => match core.status() {
+                Ok(status) => Some(status),
+                Err(failure) => return read_failure(failure),
+            },
+            Err(failure) => return read_failure(failure),
+        };
+        if let Some(refusal) = status.and_then(running_refusal) {
+            return Ok(refusal);
+        }
+        core.write_core_reg(id, value)?;
+        Ok(WorkerReply::Ack { stop_reason: None })
+    })
+}
+
+pub(crate) fn list_registers(session: &mut Session) -> WorkerReply {
+    with_core_read(session, |core| {
+        let registers = core
+            .registers()
+            .all_registers()
+            .map(|register| register.name().to_owned())
+            .collect();
+        Ok(WorkerReply::RegisterList { registers })
+    })
+}
+
+// Describe live core
+// probe-rs lists FPU registers only when it found FPU at attach
+pub(crate) fn describe_target(session: &mut Session) -> WorkerReply {
+    let target = session.target().clone();
+    with_core_read(session, |mut core| {
+        let (core_type, isa) = (core.core_type(), core.instruction_set()?);
+        let description = build_target_description(core.registers(), core_type, isa);
+        let memory_map_xml = gdb_memory_map(&target, core_type, isa);
+        Ok(description.into_reply(core.registers(), memory_map_xml))
+    })
+}

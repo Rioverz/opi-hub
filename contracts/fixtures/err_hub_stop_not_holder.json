@@ -1,0 +1,22 @@
+{
+  "error": {
+    "code": -32012,
+    "data": {
+      "action": "retry_later",
+      "cancelled": [],
+      "code": "flash_in_progress",
+      "force_refused": "not_holder",
+      "not_held": [
+        "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e"
+      ],
+      "origin": "hub",
+      "sessions": [
+        "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e"
+      ],
+      "target_state_uncertain": false
+    },
+    "message": "session sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e: flash in progress"
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

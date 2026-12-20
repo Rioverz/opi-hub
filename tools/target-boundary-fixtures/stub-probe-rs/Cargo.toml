@@ -1,0 +1,12 @@
+# Stand-in that redirects probe-rs in throwaway workspace copies
+# Never built
+[package]
+name = "probe-rs"
+version = "0.32.0"
+edition = "2024"
+publish = false
+
+[features]
+test = []
+
+[workspace]

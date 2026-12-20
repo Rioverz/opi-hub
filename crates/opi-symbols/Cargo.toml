@@ -1,0 +1,22 @@
+[package]
+name = "opi-symbols"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# ELF symbol table lookup (no DWARF, no probe, no opi-hub)
+[dependencies]
+object.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[features]
+# TestElf builder (only dev-dependencies turn this on)
+test-support = []
+
+[lints]
+workspace = true

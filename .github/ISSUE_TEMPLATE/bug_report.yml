@@ -1,0 +1,40 @@
+name: Bug report
+description: Something in opi-hub does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not attach `hub.log` or session files unless a maintainer asks for them. Never attach the key files (`operator.token`, `access.key`, `hub-identity.key`) or any folder or archive that holds them. See `docs/privacy.md` for the reasons.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands or actions, in order.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: opi-hub version
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Probe and target
+      description: The debug probe and the target board or chip, if the problem involves them.
+  - type: dropdown
+    id: host-os
+    attributes:
+      label: Host operating system
+      options:
+        - Linux x86_64
+        - Other (not supported in 0.9.0)

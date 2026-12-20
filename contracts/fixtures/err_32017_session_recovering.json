@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": -32017,
+    "data": {
+      "action": "retry_later",
+      "code": "session_recovering",
+      "origin": "hub",
+      "target_state_uncertain": false
+    },
+    "message": "Debug-link recovery is in progress."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

@@ -1,0 +1,24 @@
+{
+  "jsonrpc": "2.0",
+  "method": "session.operation",
+  "params": {
+    "event_seq": 15,
+    "operation": {
+      "kind": "flash.program",
+      "operation_id": 12
+    },
+    "origin": {
+      "client_id": "cli",
+      "connection_id": 7,
+      "kind": "rpc"
+    },
+    "phase": "issued",
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e",
+    "summary": {
+      "base_address": 134217728,
+      "format": "raw",
+      "image_bytes": 57344
+    },
+    "time_ms": 1710000001000
+  }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "opi-crash-resolve"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Maintainer tool, never shipped
+[dependencies]
+addr2line = { version = "=0.27.1", default-features = false, features = ["std"] }
+# Same version as addr2line's gimli, only for its endian-reader feature
+gimli = { version = "=0.34.0", default-features = false, features = ["endian-reader", "std"] }
+object.workspace = true
+opi-crash = { path = "../opi-crash" }
+# PDB line tables for Windows records
+pdb-addr2line = "=0.12.1"
+rustc-demangle = "=0.1.28"
+serde_json.workspace = true
+
+[dev-dependencies]
+object = { workspace = true, features = ["pe"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

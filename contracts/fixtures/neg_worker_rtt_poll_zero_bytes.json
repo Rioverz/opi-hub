@@ -1,0 +1,10 @@
+{
+  "body": {
+    "channel": 0,
+    "command": "rtt_poll",
+    "max_bytes": 0
+  },
+  "generation": 1,
+  "request_id": 45,
+  "version": 19
+}

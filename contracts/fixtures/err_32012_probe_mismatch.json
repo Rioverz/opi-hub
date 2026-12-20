@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": -32012,
+    "data": {
+      "action": "fix_request",
+      "code": "probe_mismatch",
+      "detail": "scripted worker text",
+      "target_state_uncertain": false
+    },
+    "message": "The operation is invalid in the current session state."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

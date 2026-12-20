@@ -1,0 +1,8 @@
+{
+  "id": 21,
+  "jsonrpc": "2.0",
+  "method": "probe.vtref",
+  "params": {
+    "probe": "dap:0"
+  }
+}

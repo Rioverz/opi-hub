@@ -1,0 +1,557 @@
+//! Session loss, reattach checks and rebuild after a lost worker
+
+use super::*;
+
+/// Why a rebuilt session is detached
+///
+/// Repeated attach of replacement worker did not match the session
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum ReattachFailure {
+    /// No attach to repeat, or none repeated
+    NotRepeated,
+    /// Replacement worker failed to start
+    WorkerStartFailed {
+        error: String,
+    },
+    /// Restart budget spent
+    ///
+    /// Worker crash after this many crash rebuilds starts no replacement
+    RestartBudgetSpent {
+        rebuilds: u32,
+    },
+    /// Repeated attach failed on replacement worker
+    WorkerFailed {
+        error: String,
+    },
+    /// Repeated attach was the recovery open after a kill and it failed
+    ///
+    /// The probe may need a replug (no open until a probe list)
+    ProbeNeedsReplug {
+        probe: String,
+        error: String,
+    },
+    WrongReply,
+    TargetMismatch {
+        requested: String,
+        attached: String,
+    },
+    ProbeMismatch {
+        selected: String,
+        opened: Option<String>,
+    },
+    /// Repeated attach came up on other transport
+    TransportChanged {
+        expected: TargetTransport,
+        attached: TargetTransport,
+    },
+    /// Same target and probe, other facts than at attach
+    ///
+    /// Comparator counts, limits or capabilities differ
+    CapabilityMismatch {
+        expected: Box<SessionFacts>,
+        reported: Box<SessionFacts>,
+    },
+}
+
+impl ReattachFailure {
+    pub fn code(&self) -> SessionDetachedReason {
+        match self {
+            Self::NotRepeated | Self::WorkerFailed { .. } | Self::WrongReply => {
+                SessionDetachedReason::ReattachFailed
+            }
+            Self::WorkerStartFailed { .. } | Self::RestartBudgetSpent { .. } => {
+                SessionDetachedReason::WorkerStartFailed
+            }
+            Self::TargetMismatch { .. }
+            | Self::ProbeMismatch { .. }
+            | Self::TransportChanged { .. } => SessionDetachedReason::IdentityMismatch,
+            Self::CapabilityMismatch { .. } => SessionDetachedReason::CapabilityMismatch,
+            Self::ProbeNeedsReplug { .. } => SessionDetachedReason::ProbeNeedsReplug,
+        }
+    }
+}
+
+/// Rebuild plan after a loss
+///
+/// Probe for replacement worker, attach to repeat (if any), flash lost
+/// Serial verdict for port of the rebuilt door
+/// Old worker to stop before the replacement opens the probe
+#[derive(Debug, Clone)]
+pub struct RebuildPlan<W> {
+    pub probe: ProbeRecord,
+    pub attach: Option<WorkerCommand>,
+    pub after_flash: bool,
+    pub old: W,
+    pub(crate) serial: ProbeSerial,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HubLoss {
+    ClientDisconnected,
+    ProbeDisconnected,
+    TargetLost,
+    WorkerCrashed,
+    OperationTimedOut,
+    OperationCancelled,
+    OutcomeUncertain,
+}
+
+/// Worker loss as seen by the exchange that found it
+///
+/// Generation at exchange start (loss found after a rebuild is stale)
+/// After flash: exchange was a flash or the status after it
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SessionLoss {
+    pub(super) generation: u64,
+    pub(super) cause: HubLoss,
+    pub(super) after_flash: bool,
+}
+
+impl SessionLoss {
+    pub(crate) fn cause(&self) -> HubLoss {
+        self.cause
+    }
+}
+
+// Check repeated attach against session attach, return its probe clock
+// Target name always compared (repeated command carries it)
+fn verify_reattach(
+    attach: Option<&WorkerCommand>,
+    probe: &ProbeRecord,
+    facts: Option<&SessionFacts>,
+    reattach: Option<Result<WorkerReply, WorkerError>>,
+) -> Result<Option<u32>, ReattachFailure> {
+    let Some(attach) = attach else {
+        return Ok(None);
+    };
+    let WorkerCommand::Attach {
+        target: requested, ..
+    } = attach
+    else {
+        return Err(ReattachFailure::NotRepeated);
+    };
+    let reply = reattach
+        .ok_or(ReattachFailure::NotRepeated)?
+        .map_err(|error| ReattachFailure::WorkerFailed {
+            error: error.to_string(),
+        })?;
+    let reported = SessionFacts::from_attached(attach, &reply);
+    let clock = reported.as_ref().and_then(|reported| reported.speed_khz);
+    let WorkerReply::Attached {
+        target: attached,
+        probe_serial,
+        ..
+    } = reply
+    else {
+        return Err(ReattachFailure::WrongReply);
+    };
+    if requested.as_deref() != Some(attached.as_str()) {
+        return Err(ReattachFailure::TargetMismatch {
+            requested: requested.clone().unwrap_or_default(),
+            attached,
+        });
+    }
+    // A serial-less probe record compares the serial first attach reported
+    let selected = probe
+        .serial
+        .as_ref()
+        .or_else(|| facts.and_then(|facts| facts.probe_serial.as_ref()));
+    if let Some(selected) = selected
+        && probe_serial.as_ref() != Some(selected)
+    {
+        return Err(ReattachFailure::ProbeMismatch {
+            selected: selected.clone(),
+            opened: probe_serial,
+        });
+    }
+    // Require attach facts again exactly
+    // Transport diff has own reason, other diff is capability mismatch
+    if let (Some(expected), Some(reported)) = (facts, reported) {
+        if reported.transport != expected.transport {
+            return Err(ReattachFailure::TransportChanged {
+                expected: expected.transport,
+                attached: reported.transport,
+            });
+        }
+        // Reported speed is not compared (probe-rs may lower it in a session)
+        let compared = SessionFacts {
+            speed_khz: expected.speed_khz,
+            ..reported.clone()
+        };
+        let equal = compared == *expected;
+        if !equal {
+            return Err(ReattachFailure::CapabilityMismatch {
+                expected: Box::new(expected.clone()),
+                reported: Box::new(reported),
+            });
+        }
+    }
+    Ok(clock)
+}
+
+/// Session loss caused by a failed command
+///
+/// None for a typed refusal (core not halted, access fault): session kept
+pub(crate) fn command_loss(error: &WorkerError) -> Option<HubLoss> {
+    match error {
+        WorkerError::Timeout => Some(HubLoss::OperationTimedOut),
+        WorkerError::Typed {
+            code,
+            target_state_uncertain,
+            ..
+        } => recovery_reason(*code, *target_state_uncertain),
+        // Write or read fault (typed failure with stop address)
+        WorkerError::WriteFault {
+            code,
+            message,
+            target_state_uncertain,
+            ..
+        }
+        | WorkerError::ReadFault {
+            code,
+            message,
+            target_state_uncertain,
+            ..
+        } => command_loss(&WorkerError::Typed {
+            code: *code,
+            message: message.clone(),
+            target_state_uncertain: *target_state_uncertain,
+        }),
+        // Stopped before any write, or cleanly at a stop point (worker kept)
+        WorkerError::ProbeMismatch { .. }
+        | WorkerError::Catalog { .. }
+        | WorkerError::Cancelled
+        | WorkerError::DeadlineStopped { .. }
+        | WorkerError::CancelledAfterWrite { .. }
+        | WorkerError::LineTooLong { .. }
+        | WorkerError::Expired => None,
+        WorkerError::QueueFull => Some(HubLoss::OperationCancelled),
+        WorkerError::Malformed(_)
+        | WorkerError::Crashed
+        | WorkerError::Ipc(_)
+        | WorkerError::Stopped
+        | WorkerError::Aborted => Some(HubLoss::WorkerCrashed),
+    }
+}
+
+// What a worker code says about the session, before knowledge
+// Every code listed, so a new code must be placed here to compile
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CodeClass {
+    Loss,
+    RttGone,
+    Unavailable,
+    Refusal,
+}
+
+pub(crate) fn code_class(code: WorkerErrorCode) -> CodeClass {
+    match code {
+        WorkerErrorCode::TargetLost
+        | WorkerErrorCode::ProbeFailed
+        | WorkerErrorCode::ProbeDisconnected => CodeClass::Loss,
+        WorkerErrorCode::RttNotAttached | WorkerErrorCode::RttCorrupted => CodeClass::RttGone,
+        WorkerErrorCode::UnsupportedAccessWidth => CodeClass::Unavailable,
+        WorkerErrorCode::AccessFault
+        | WorkerErrorCode::AlreadyAttached
+        | WorkerErrorCode::AmbiguousMainFlash
+        | WorkerErrorCode::BreakpointCleanupFailed
+        | WorkerErrorCode::CoreNotHalted
+        | WorkerErrorCode::CoreStateUnknown
+        | WorkerErrorCode::FlashEraseFailed
+        | WorkerErrorCode::FlashFailed
+        | WorkerErrorCode::FlashGateRejected
+        | WorkerErrorCode::ImageStagingFailed
+        | WorkerErrorCode::InvalidImageEncoding
+        | WorkerErrorCode::InvalidWorkerState
+        | WorkerErrorCode::NotAttached
+        | WorkerErrorCode::ProbeOpenFailed
+        | WorkerErrorCode::ProbeSelectionRequired
+        | WorkerErrorCode::ReadFailed
+        | WorkerErrorCode::RttAmbiguous
+        | WorkerErrorCode::RttChannelMissing
+        | WorkerErrorCode::RttNotFound
+        | WorkerErrorCode::TargetAttachFailed
+        | WorkerErrorCode::TargetLocked
+        | WorkerErrorCode::TargetNotDetected
+        | WorkerErrorCode::TargetOperationFailed
+        | WorkerErrorCode::TransportMismatch
+        | WorkerErrorCode::TransportSelectFailed
+        | WorkerErrorCode::TransportUnknown
+        | WorkerErrorCode::UnsupportedFlashRegion
+        | WorkerErrorCode::UnsupportedOperation
+        | WorkerErrorCode::UnsupportedSpeed
+        | WorkerErrorCode::WatchpointCleanupFailed
+        | WorkerErrorCode::WatchpointUnitsExhausted => CodeClass::Refusal,
+    }
+}
+
+/// What opi-hub does with the session after a typed worker fault
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Disposition {
+    Keep,
+    LinkLoss,
+    UnknownOutcome,
+}
+
+pub(crate) fn disposition(code: WorkerErrorCode, knowledge: TargetStateKnowledge) -> Disposition {
+    match (code_class(code), knowledge) {
+        (CodeClass::Loss, TargetStateKnowledge::Known | TargetStateKnowledge::Uncertain) => {
+            Disposition::LinkLoss
+        }
+        (
+            CodeClass::RttGone | CodeClass::Unavailable | CodeClass::Refusal,
+            TargetStateKnowledge::Uncertain,
+        ) => Disposition::UnknownOutcome,
+        (
+            CodeClass::RttGone | CodeClass::Unavailable | CodeClass::Refusal,
+            TargetStateKnowledge::Known,
+        ) => Disposition::Keep,
+    }
+}
+
+/// Recovery reason of a typed worker fault, uncertain wins
+///
+/// One table feeds the reply and the recovery reason
+pub(crate) fn recovery_reason(
+    code: WorkerErrorCode,
+    knowledge: TargetStateKnowledge,
+) -> Option<HubLoss> {
+    match (knowledge, disposition(code, knowledge)) {
+        (TargetStateKnowledge::Uncertain, Disposition::LinkLoss | Disposition::UnknownOutcome) => {
+            Some(HubLoss::OutcomeUncertain)
+        }
+        (TargetStateKnowledge::Known, Disposition::LinkLoss) => Some(HubLoss::TargetLost),
+        // Known never gives UnknownOutcome, its arm answers as Keep
+        (TargetStateKnowledge::Uncertain, Disposition::Keep)
+        | (TargetStateKnowledge::Known, Disposition::Keep | Disposition::UnknownOutcome) => None,
+    }
+}
+
+/// RTT handle is gone or garbage after this code, any knowledge
+pub(crate) fn ends_rtt_handle(code: WorkerErrorCode) -> bool {
+    code_class(code) == CodeClass::RttGone
+}
+
+impl<W: SessionWorker> SessionHub<W> {
+    /// Detach session whose replacement worker failed to start
+    ///
+    /// Never stays recovering with no worker
+    pub(crate) fn abandon_rebuild(
+        &mut self,
+        session: SessionId,
+        error: &WorkerError,
+    ) -> Result<ReattachFailure, SessionError> {
+        let runtime = self.runtime_mut(session)?;
+        runtime.generation = runtime.generation.saturating_add(1);
+        let reason = ReattachFailure::WorkerStartFailed {
+            error: error.to_string(),
+        };
+        runtime.phase = SessionPhase::Detached(reason.clone());
+        self.emit_state_change(session)?;
+        Ok(reason)
+    }
+
+    pub(crate) fn begin_loss(
+        &mut self,
+        session: SessionId,
+        loss: SessionLoss,
+    ) -> Result<Option<RebuildPlan<W>>, SessionError> {
+        let SessionLoss {
+            generation,
+            cause,
+            after_flash,
+        } = loss;
+        if self.runtime(session)?.generation != generation {
+            return Err(SessionError::StaleGeneration);
+        }
+        // Rebuild already running owns the outcome (no second one)
+        if matches!(self.runtime(session)?.phase, SessionPhase::Recovering) {
+            return Ok(None);
+        }
+        // Cancel queued and in-flight operations (none completes)
+        let mut taken = self.coordinator.clear_queue(session)?;
+        taken.extend(self.runtime_mut(session)?.slot.take_command());
+        for operation in taken {
+            self.leases.end_one_shot(session, operation.operation_id);
+            self.emit(
+                session,
+                SessionEventKind::OperationCancelled {
+                    operation_id: operation.operation_id,
+                    kind: operation.kind,
+                    origin: operation.origin,
+                    duration_ms: None,
+                    stop: None,
+                },
+            )?;
+        }
+        // Drop lease of this session only (owner keeps other sessions)
+        if let Some(owner) = self.leases.owner(session) {
+            self.leases.remove(session);
+            self.emit(
+                session,
+                SessionEventKind::ControlChanged {
+                    from: Some(self.client_ref(owner)),
+                    to: None,
+                    reason: None,
+                    how: opi_protocol::ControlHow::Loss,
+                },
+            )?;
+        }
+        // opi-hub stops, session closes next (no rebuild)
+        if self.stop_mark() == StopMark::Committed {
+            return Ok(None);
+        }
+        match cause {
+            HubLoss::ClientDisconnected | HubLoss::OperationCancelled => {
+                self.emit(session, SessionEventKind::Recovery { cause })?;
+                Ok(None)
+            }
+            _ => {
+                // Close GDB endpoint (kept when the worker is kept)
+                self.gdb_endpoints.remove(&session);
+                self.gdb_withheld.remove(&session);
+                if cause == HubLoss::WorkerCrashed
+                    && let Some(budget) = self.crash_rebuilds
+                {
+                    let runtime = self.runtime_mut(session)?;
+                    if runtime.crash_rebuilds >= budget {
+                        // Bump generation (in-flight command token goes stale)
+                        runtime.generation = runtime.generation.saturating_add(1);
+                        runtime.phase =
+                            SessionPhase::Detached(ReattachFailure::RestartBudgetSpent {
+                                rebuilds: runtime.crash_rebuilds,
+                            });
+                        self.emit(session, SessionEventKind::Recovery { cause })?;
+                        self.emit_state_change(session)?;
+                        return Ok(None);
+                    }
+                    runtime.crash_rebuilds += 1;
+                }
+                self.runtime_mut(session)?.phase = SessionPhase::Recovering;
+                self.emit(session, SessionEventKind::Recovery { cause })?;
+                self.emit_state_change(session)?;
+                let runtime = self.runtime(session)?;
+                Ok(Some(RebuildPlan {
+                    probe: runtime.probe.clone(),
+                    attach: runtime.attach.clone(),
+                    after_flash,
+                    old: runtime.worker.clone(),
+                    serial: runtime.probe_serial.clone(),
+                }))
+            }
+        }
+    }
+
+    /// Install replacement worker and connect or detach the session
+    ///
+    ///   reattach: repeated attach reply, None when nothing to repeat
+    ///   reported: status reply after it (connected only if both match)
+    ///   `after_flash`: lost flash, so a reported halt has unknown reason
+    ///   door: bound door address and fallback flag, recorded if connected
+    ///   withheld: door withheld for a held fixed port, recorded if connected
+    ///   return: detach reason (None when connected) and recorded door id
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each argument is one result of the rebuild the flow hands in"
+    )]
+    pub(crate) fn finish_rebuild(
+        &mut self,
+        session: SessionId,
+        replacement: W,
+        reattach: Option<Result<WorkerReply, WorkerError>>,
+        reported: Option<Result<WorkerReply, WorkerError>>,
+        after_flash: bool,
+        door: Option<(SocketAddr, bool)>,
+        withheld: Option<GdbDoorWithheld>,
+    ) -> Result<(Option<ReattachFailure>, Option<u64>), SessionError> {
+        let replacement_generation = replacement.generation();
+        let verified = {
+            let runtime = self.runtime_mut(session)?;
+            runtime.generation = runtime
+                .generation
+                .saturating_add(1)
+                .max(replacement_generation);
+            runtime.worker = replacement;
+            verify_reattach(
+                runtime.attach.as_ref(),
+                &runtime.probe,
+                runtime.facts.as_ref(),
+                reattach,
+            )
+        };
+        // Detach when status loses replacement (no second rebuild)
+        let (verified, reported) = match (verified, reported.map(status_of)) {
+            (Ok(_), Some(Err(error))) => (
+                Err(ReattachFailure::WorkerFailed {
+                    error: error.to_string(),
+                }),
+                None,
+            ),
+            (verified, status) => (verified, status.and_then(Result::ok).flatten()),
+        };
+        // Failed open of a probe a kill marked names the replug
+        let verified = match verified {
+            Err(ReattachFailure::WorkerFailed { .. }) => {
+                let probe = &self.runtime(session)?.probe.selector;
+                match self.probe_marks.needs_replug(probe) {
+                    Some(error) => Err(ReattachFailure::ProbeNeedsReplug {
+                        probe: probe.clone(),
+                        error,
+                    }),
+                    None => verified,
+                }
+            }
+            verified => verified,
+        };
+        let detached = verified.as_ref().err().cloned();
+        let (phase, clock) = match verified {
+            Ok(clock) => (SessionPhase::Connected, clock),
+            Err(reason) => (SessionPhase::Detached(reason), None),
+        };
+        let state = phase.state();
+        let runtime = self.runtime_mut(session)?;
+        runtime.phase = phase;
+        // Take clock of the rebuilt worker, as its supervisor read it
+        if state == SessionState::Connected
+            && let Some(facts) = runtime.facts.as_mut()
+        {
+            facts.speed_khz = clock;
+        }
+        // Set core state from attach or status
+        // Lost flash leaves halt reason unknown (probe-rs may reset first)
+        if state == SessionState::Connected {
+            let attached = CoreExecution::after_attach(runtime.attach.as_ref());
+            let reported = reported.map(|reported| {
+                if after_flash {
+                    reported.halted_for(StopReason::Unknown)
+                } else {
+                    reported
+                }
+            });
+            runtime.execution =
+                reported.map_or(attached, |reported| attached.after_status(reported));
+        }
+        // Reset poll and RTT run, clear comparators the new attach dropped
+        runtime.poll_due = false;
+        runtime.rtt.end_run();
+        runtime.watchpoints.clear();
+        runtime.breakpoints.clear();
+        // Door recorded last, so the one state change carries it
+        let recorded = door
+            .filter(|_| state == SessionState::Connected)
+            .map(|(address, fallback)| self.open_gdb_door(session, address, fallback));
+        if let Some(withheld) = withheld.filter(|_| state == SessionState::Connected) {
+            self.withhold_gdb_door(session, withheld);
+        }
+        if let Err(error) = self.emit_state_change(session) {
+            // Close endpoint nobody serves
+            if let Some(id) = recorded {
+                self.close_gdb_endpoint(session, id);
+            }
+            return Err(error);
+        }
+        Ok((detached, recorded))
+    }
+}

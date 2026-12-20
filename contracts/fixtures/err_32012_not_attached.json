@@ -1,0 +1,16 @@
+{
+  "error": {
+    "code": -32012,
+    "data": {
+      "action": "reattach",
+      "address": 536870912,
+      "code": "not_attached",
+      "completed_bytes": 256,
+      "detail": "scripted worker text",
+      "target_state_uncertain": false
+    },
+    "message": "The operation is invalid in the current session state."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

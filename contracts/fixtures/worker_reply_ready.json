@@ -1,0 +1,10 @@
+{
+  "body": {
+    "engine": "probe-rs",
+    "engine_version": "0.32.0",
+    "reply": "ready"
+  },
+  "generation": 1,
+  "request_id": 1,
+  "version": 19
+}

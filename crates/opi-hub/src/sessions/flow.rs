@@ -1,0 +1,1269 @@
+//! Sessions: attach, command, status, rebuild (worker calls opi-hub free)
+
+use opi_protocol::{FALLBACK_ERASE_WARNING, RttReadBytes};
+
+use super::*;
+
+/// opi-hub access for a flow (locked inside with only, workers free)
+pub(crate) trait HubAccess<W: SessionWorker> {
+    /// Run closure on opi-hub (under its lock, released on return)
+    fn with<R>(&mut self, f: impl FnOnce(&mut SessionHub<W>) -> R) -> R;
+    /// One discovery (no hub borrow held)
+    fn discover(&mut self) -> Result<Vec<ProbeRecord>, DiscoveryFailure>;
+    /// Reserve probe for attach (nothing else opens it)
+    ///
+    /// An access may do more in the same lock hold, and wait after it
+    fn reserve(&mut self, probe: &ProbeRecord) -> Result<ProbeReservation, SessionError> {
+        self.with(|h| h.reserve(probe))
+    }
+    /// Start worker (no hub borrow held)
+    fn start(&mut self, probe: &ProbeRecord) -> Result<W, WorkerError>;
+    /// Start the replacement of a crash rebuild (never the cold budget)
+    fn start_rebuild(&mut self, probe: &ProbeRecord) -> Result<W, WorkerError> {
+        self.start(probe)
+    }
+    /// Slot wait before refusal (status exchange or observer read)
+    fn wait_deadlines(&self) -> WaitDeadlines;
+    /// GDB door a rebuild binds (sessions never name the GDB server)
+    type Door: RebuildDoor;
+    /// Bind door of rebuilt session (no hub borrow held, None binds none)
+    fn bind_door(
+        &mut self,
+        _session: SessionId,
+        _probe: &ProbeRecord,
+        _serial: &ProbeSerial,
+    ) -> Option<Self::Door> {
+        None
+    }
+    /// Serve door after the rebuild hold (`recorded` is its endpoint id)
+    ///
+    /// Unrecorded door is dropped, its listener closes
+    fn serve_door(&mut self, _session: SessionId, _door: Self::Door, _recorded: Option<u64>) {}
+    /// Test hold before slot-freeing section of a flash (none by default)
+    #[cfg(test)]
+    fn hold_flash_section(&mut self) {}
+}
+
+/// Door bound for a rebuild
+pub(crate) trait RebuildDoor {
+    /// Bound address and port fallback flag (None when bind failed)
+    fn opened(&self) -> Option<(SocketAddr, bool)>;
+    /// Withheld door (fixed port held by another account)
+    fn withheld(&self) -> Option<opi_protocol::GdbDoorWithheld> {
+        None
+    }
+}
+
+/// No door (test access that binds none)
+#[cfg(test)]
+pub(crate) enum NoDoor {}
+
+#[cfg(test)]
+impl RebuildDoor for NoDoor {
+    fn opened(&self) -> Option<(SocketAddr, bool)> {
+        match *self {}
+    }
+}
+
+/// Worker slot wait (zero refuses at once)
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct WaitDeadlines {
+    pub(crate) status: Duration,
+    pub(crate) read: Duration,
+}
+
+// opi-hub time per session command besides worker
+// Blocking thread hand-off is timed apart as sched_us
+#[derive(Debug, Default)]
+pub(crate) struct CommandTiming {
+    // opi-hub lock before queueing
+    pub(crate) lock: Duration,
+    // Whole worker wait (queue, IPC, execution)
+    pub(crate) wait: Duration,
+    // Controller commands already waiting for slot on arrival
+    pub(crate) waiting: usize,
+    // Worker requests this command queued (its own thread)
+    pub(crate) exchanges: u64,
+}
+
+// Rebuild Outcome
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RebuildOutcome {
+    // Replacement reported (session took its report, connected)
+    Rebuilt,
+    // Replacement reported (session took its report, detached)
+    Detached,
+    // Session could not take replacement
+    Failed,
+    // No replacement worker started
+    StartFailed,
+    // Session closed during rebuild
+    Closed,
+}
+
+impl RebuildOutcome {
+    /// Outcome word of the rebuild and recover lines
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Rebuilt => "rebuilt",
+            Self::Detached => "detached",
+            Self::Failed => "failed",
+            Self::StartFailed => "start-failed",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+// Rebuild timing (replacement start, repeated attach)
+#[derive(Debug, Default)]
+pub(crate) struct RebuildTiming {
+    pub(crate) start: Duration,
+    pub(crate) reattach: Duration,
+}
+
+/// Flow step result (any rebuild it ran wrote its own lines)
+pub(crate) type Recovered = Result<(), SessionError>;
+
+/// Timing line per session rebuild (`OPI_HUB_TIMING=1`)
+///
+/// Cause, worker start time, reattach time and outcome
+pub(crate) fn rebuild_line(
+    at_unix_ms: u128,
+    cause: HubLoss,
+    timing: &RebuildTiming,
+    total: Duration,
+    outcome: RebuildOutcome,
+) -> String {
+    format!(
+        "TIMING hub-rebuild at_unix_ms={at_unix_ms} cause={cause:?} start_us={} reattach_us={} total_us={} outcome={}",
+        timing.start.as_micros(),
+        timing.reattach.as_micros(),
+        total.as_micros(),
+        outcome.word()
+    )
+}
+
+// Worker exchange whose failure lost a session
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum LossExchange {
+    Command,
+    PostFlashStatus,
+}
+
+impl LossExchange {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Command => "command",
+            Self::PostFlashStatus => "post-flash status",
+        }
+    }
+}
+
+// Loss line (timing on or off): session, exchange, worker error
+// Every variant named, so a new one must be placed here
+pub(crate) fn loss_line(session: SessionId, exchange: LossExchange, error: &WorkerError) -> String {
+    let detail = match error {
+        WorkerError::Timeout => "timeout".to_owned(),
+        WorkerError::Typed { code, message, .. }
+        | WorkerError::WriteFault { code, message, .. }
+        | WorkerError::ReadFault { code, message, .. } => {
+            format!("{}: {message}", code.as_str())
+        }
+        WorkerError::QueueFull
+        | WorkerError::Malformed(_)
+        | WorkerError::Crashed
+        | WorkerError::Ipc(_)
+        | WorkerError::Stopped
+        | WorkerError::Aborted
+        // Never a loss (command_loss), named to stay exhaustive
+        | WorkerError::ProbeMismatch { .. }
+        | WorkerError::Catalog { .. }
+        | WorkerError::Cancelled
+        | WorkerError::DeadlineStopped { .. }
+        | WorkerError::CancelledAfterWrite { .. }
+        | WorkerError::LineTooLong { .. }
+        | WorkerError::Expired => error.to_string(),
+    };
+    format!(
+        "loss: session {session}: {} failed: {detail}",
+        exchange.word()
+    )
+}
+
+// Recover line (timing on or off): rebuild outcome and its time
+pub(crate) fn recover_line(session: SessionId, outcome: RebuildOutcome, total: Duration) -> String {
+    format!(
+        "recover: session {session}: {} in {} ms",
+        outcome.word(),
+        total.as_millis()
+    )
+}
+
+/// Attach failure of a claimed probe
+#[derive(Debug)]
+pub(crate) enum AttachFailure {
+    /// No worker started or caller exchange failed
+    Worker(WorkerError),
+    /// Caller cancelled before install
+    Cancelled,
+    /// opi-hub refused install
+    Install(SessionError),
+}
+
+/// Claimed probe serial (unique within its discovery or not)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProbeSerial {
+    Unique(String),
+    Missing,
+    /// Another probe in same discovery reports this serial
+    Shared,
+}
+
+/// Select named probe from one discovery and reserve it
+pub(crate) fn claim_probe<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    name: &str,
+) -> Result<(ProbeRecord, ProbeReservation, ProbeSerial), SessionError> {
+    let (probe, serial) = select_with_serial(hub, name)?;
+    let reservation = hub.reserve(&probe)?;
+    Ok((probe, reservation, serial))
+}
+
+// Select named probe from one discovery (with its serial status)
+fn select_with_serial<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    name: &str,
+) -> Result<(ProbeRecord, ProbeSerial), SessionError> {
+    let probes = hub.discover()?;
+    let serials: Vec<Option<String>> = probes.iter().map(|probe| probe.serial.clone()).collect();
+    let probe = select_probe(probes, name)?;
+    let serial = serial_of(&serials, &probe);
+    Ok((probe, serial))
+}
+
+// Probe serial against the serials of its discovery
+fn serial_of(serials: &[Option<String>], probe: &ProbeRecord) -> ProbeSerial {
+    match &probe.serial {
+        None => ProbeSerial::Missing,
+        Some(serial)
+            if serials
+                .iter()
+                .flatten()
+                .filter(|other| *other == serial)
+                .count()
+                > 1 =>
+        {
+            ProbeSerial::Shared
+        }
+        Some(serial) => ProbeSerial::Unique(serial.clone()),
+    }
+}
+
+/// Watcher claim result (probe reserved, or its session joined)
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one value per claim, moved once into the attach"
+)]
+pub(crate) enum Claim<T> {
+    Reserved(ProbeRecord, ProbeReservation, ProbeSerial),
+    Joined(T),
+}
+
+/// Claim probe for attach without key (join existing session)
+///
+/// Join runs in one hold with the session instead of refusal
+/// Session closed between refusal and hold keeps the refusal
+pub(crate) fn claim_or_join<W: SessionWorker, T>(
+    hub: &mut impl HubAccess<W>,
+    name: &str,
+    join: impl FnOnce(&mut SessionHub<W>, SessionId) -> T,
+) -> Result<Claim<T>, SessionError> {
+    let (probe, serial) = select_with_serial(hub, name)?;
+    match hub.reserve(&probe) {
+        Ok(reservation) => Ok(Claim::Reserved(probe, reservation, serial)),
+        Err(SessionError::Coordination(CoordinationError::AlreadyAttached)) => hub
+            .with(|h| {
+                let session = h.coordinator.session_for_probe(&probe.selector)?;
+                Some(join(h, session))
+            })
+            .map(Claim::Joined)
+            .ok_or(CoordinationError::AlreadyAttached.into()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Attach claimed probe (start worker, exchange opi-hub free, install)
+///
+/// One hold: cancel check, install, caller result (e.g. GDB endpoint)
+/// Failure: worker shut down opi-hub free, then untaken reservation freed
+/// Credential controls when hold is set, else observes
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each argument is one step of the attach the two callers drive differently"
+)]
+pub(crate) fn attach_claimed<W: SessionWorker, T>(
+    hub: &mut impl HubAccess<W>,
+    reservation: &mut Option<ProbeReservation>,
+    probe: ProbeRecord,
+    credential: &ConnectionCredential,
+    exchange: impl FnOnce(&W) -> Result<Attachment, WorkerError>,
+    cancelled: impl FnOnce() -> bool,
+    installed: impl FnOnce(&mut SessionHub<W>, SessionId) -> T,
+    hold: bool,
+) -> Result<(SessionId, T), AttachFailure> {
+    // Detect open just failed recovery (no further open)
+    if let Some(refusal) = hub.with(|h| h.needs_replug(&probe.selector)) {
+        release(hub, reservation);
+        return Err(AttachFailure::Install(refusal));
+    }
+    let worker = match hub.start(&probe) {
+        Ok(worker) => worker,
+        Err(error) => {
+            release(hub, reservation);
+            return Err(AttachFailure::Worker(error));
+        }
+    };
+    let exchanged = exchange(&worker);
+    let tagged = worker.clone();
+    // Check, install, build result in one hold (no cancel or detach between)
+    let finished = hub.with(|h| {
+        if cancelled() {
+            return Err((AttachFailure::Cancelled, worker));
+        }
+        let attachment = match exchanged {
+            Ok(attachment) => attachment,
+            Err(error) => return Err((AttachFailure::Worker(error), worker)),
+        };
+        let taken = reservation.take().expect("held until installed");
+        match h.install_reserved(taken, probe, attachment, worker, credential, hold) {
+            Ok(session) => Ok((session, installed(h, session))),
+            Err((error, worker)) => Err((AttachFailure::Install(error), worker)),
+        }
+    });
+    let (session, built) = finished.map_err(|(failure, worker)| {
+        let _ = worker.shutdown();
+        release(hub, reservation);
+        failure
+    })?;
+    // Tag outside the hub lock (timing line write)
+    tagged.tag_session(session);
+    Ok((session, built))
+}
+
+// End reservation no install took
+fn release<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    reservation: &mut Option<ProbeReservation>,
+) {
+    if let Some(held) = reservation.take() {
+        hub.with(|h| h.release_probe(held));
+    }
+}
+
+// Slot recheck interval while waiting for status exchange
+pub(crate) const STATUS_WAIT_POLL: Duration = Duration::from_millis(5);
+
+// Busy waits per session (next refused queue_full)
+pub(crate) const BUSY_WAIT_CAP: usize = 16;
+
+// Begin command, waiting for busy slot up to status or read deadline
+// Wait on a running command only with start cutoff (BUSY_WAIT_CAP)
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mutation grant and image length go beside the command"
+)]
+pub(crate) fn begin_waiting<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    credential: &ConnectionCredential,
+    kind: Method,
+    command: &WorkerCommand,
+    grant: Option<&MutationGrant>,
+    image_bytes: Option<u64>,
+    timing: &mut CommandTiming,
+) -> Result<PendingCommand<W>, SessionError> {
+    begin_waiting_until(
+        hub,
+        session,
+        credential,
+        kind,
+        command,
+        grant,
+        image_bytes,
+        timing,
+        None,
+    )
+}
+
+// As begin_waiting, refused operation_in_flight once cutoff passes
+// Cutoff checked each turn, raised wait count then cleared
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mutation grant, image length and start cutoff go beside the command"
+)]
+pub(crate) fn begin_waiting_until<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    credential: &ConnectionCredential,
+    kind: Method,
+    command: &WorkerCommand,
+    grant: Option<&MutationGrant>,
+    image_bytes: Option<u64>,
+    timing: &mut CommandTiming,
+    cutoff: Option<std::time::Instant>,
+) -> Result<PendingCommand<W>, SessionError> {
+    let started = std::time::Instant::now();
+    let deadlines = hub.wait_deadlines();
+    let status_deadline = started + deadlines.status;
+    // Count this wait raised (controller or not, kept across lease change)
+    let mut raised: Option<bool> = None;
+    // Waiter holds busy wait
+    let mut busy = false;
+    let mut first = true;
+    loop {
+        let locking = std::time::Instant::now();
+        // One turn per lock hold (None means wait and retry)
+        let turn = hub.with(|h| {
+            timing.lock = locking.elapsed();
+            if std::mem::take(&mut first)
+                && let Ok(ahead) = h.commands_waiting(session)
+            {
+                timing.waiting = ahead;
+            }
+            let counted = !h.is_observer_read(session, credential, command);
+            // Read class of the session, at its probe clock once it has a worker
+            let read_deadline =
+                started + h.session_read_deadline(session).unwrap_or(deadlines.read);
+            if let Err(error) = wait_ended(h, cutoff, credential) {
+                leave_wait(h, session, raised, busy);
+                return Err(error);
+            }
+            let begun =
+                h.begin_authorized_command(session, credential, kind, command, grant, image_bytes);
+            let now = std::time::Instant::now();
+            let mut busy_wait = false;
+            let waits = match begun {
+                Err(SessionError::StatusInFlight) => now < status_deadline,
+                Err(SessionError::ObserverReadInFlight) => now < read_deadline,
+                // A scan step is a memory read: wait it out as one
+                Err(SessionError::OperationInFlight) => {
+                    let rtt = h.rtt_final_turn(session, kind, now)
+                        || counted && now < read_deadline && h.rtt_step_in_flight(session, now);
+                    // Wait behind running command only with cutoff
+                    busy_wait = !rtt && cutoff.is_some();
+                    rtt || busy_wait
+                }
+                Ok(_)
+                | Err(
+                    SessionError::Discovery(_)
+                    | SessionError::Coordination(_)
+                    | SessionError::Lease { .. }
+                    | SessionError::Worker(_)
+                    | SessionError::UnknownSession
+                    | SessionError::ObserverMutation(_)
+                    | SessionError::SnapshotRequired
+                    | SessionError::EventSequence
+                    | SessionError::NoOperationInFlight
+                    | SessionError::StaleGeneration
+                    | SessionError::SessionDetached
+                    | SessionError::TargetRecovering
+                    | SessionError::MutationRefused(_)
+                    | SessionError::UserFileCheckFailed(_)
+                    | SessionError::BreakpointRefused(_)
+                    | SessionError::WatchpointRefused(_)
+                    | SessionError::CapabilityRefused(_)
+                    | SessionError::NoFlashStep(_)
+                    | SessionError::RttBlockMismatch
+                    | SessionError::RttChannelMissing
+                    | SessionError::RttNotSubscribed
+                    | SessionError::HubStopping
+                    | SessionError::ConnectionClosed
+                    | SessionError::BusyWaitersFull
+                    | SessionError::ProbeNeedsReplug { .. },
+                ) => false,
+            };
+            if busy_wait && !busy {
+                if h.busy_waits(session)? >= BUSY_WAIT_CAP {
+                    leave_wait(h, session, raised, false);
+                    return Err(SessionError::BusyWaitersFull);
+                }
+                h.set_busy_waiting(session, true)?;
+                busy = true;
+            }
+            if waits {
+                if raised.is_none() {
+                    set_waiting(h, session, counted, true)?;
+                    raised = Some(counted);
+                }
+                return Ok(None);
+            }
+            leave_wait(h, session, raised, busy);
+            begun.map(Some)
+        });
+        log_if_closed(&turn, credential.connection_id(), kind);
+        match turn? {
+            Some(mut pending) => {
+                pending.waited = raised.is_some();
+                return due_drain(hub, session, pending);
+            }
+            None => std::thread::sleep(STATUS_WAIT_POLL),
+        }
+    }
+}
+
+// Step controller wait count (nothing overtakes) or observer count
+// Observer count apart: drains skip it, the tick yields once
+fn set_waiting<W: SessionWorker>(
+    h: &mut SessionHub<W>,
+    session: SessionId,
+    controller: bool,
+    waiting: bool,
+) -> Result<(), SessionError> {
+    if controller {
+        h.set_command_waiting(session, waiting)
+    } else {
+        h.set_observer_read_waiting(session, waiting)
+    }
+}
+
+// End wait on passed cutoff or closed caller
+fn wait_ended<W: SessionWorker>(
+    h: &SessionHub<W>,
+    cutoff: Option<std::time::Instant>,
+    credential: &ConnectionCredential,
+) -> Result<(), SessionError> {
+    if crate::worker::start_expired(cutoff, std::time::Instant::now()) {
+        return Err(SessionError::OperationInFlight);
+    }
+    h.refuse_closed(credential.connection_id())
+}
+
+// Clear counts this waiter raised (fails only for gone session)
+fn leave_wait<W: SessionWorker>(
+    h: &mut SessionHub<W>,
+    session: SessionId,
+    raised: Option<bool>,
+    busy: bool,
+) {
+    if let Some(counted) = raised {
+        let _ = set_waiting(h, session, counted, false);
+    }
+    if busy {
+        let _ = h.set_busy_waiting(session, false);
+    }
+}
+
+// Due RTT drain on claimed slot before its command
+// Skipped after slot wait (call bound), loss leaves command unsent
+fn due_drain<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    pending: PendingCommand<W>,
+) -> Result<PendingCommand<W>, SessionError> {
+    if !pending.rtt_due || pending.waited {
+        return Ok(pending);
+    }
+    let Some(drained) = rtt_drain(hub, session, &pending.worker, true) else {
+        return Ok(pending);
+    };
+    let generation = pending.generation;
+    match hub.with(|h| h.finish_rtt(session, generation, &drained, true))? {
+        Some(cause) => {
+            recover(hub, session, pending.loss(cause))?;
+            Err(SessionError::StaleGeneration)
+        }
+        None => Ok(pending),
+    }
+}
+
+// Plan and run one RTT drain on a held slot (None when nothing to drain)
+fn rtt_drain<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    worker: &W,
+    catch_up: bool,
+) -> Option<RttDrained> {
+    let plan = hub.with(|h| h.rtt_plan(session, catch_up)).ok()??;
+    Some(drain_rtt(worker, plan))
+}
+
+// Send drain commands outside opi-hub lock (bytes go to rings)
+// Polls stop at first error or spent byte budget
+fn drain_rtt<W: SessionWorker>(worker: &W, plan: RttDrainPlan) -> RttDrained {
+    let (epoch, feeds) = match plan {
+        RttDrainPlan::Attach { scan, pass } => {
+            let result = rtt_attach_reply(worker.execute(WorkerCommand::RttAttach { scan }));
+            return RttDrained::Attached { scan, pass, result };
+        }
+        RttDrainPlan::Poll { epoch, feeds } => (epoch, feeds),
+        RttDrainPlan::One {
+            epoch,
+            channel,
+            feed,
+        } => (epoch, vec![(channel, feed)]),
+    };
+    let mut left = RTT_DRAIN_BYTES_PER_TICK;
+    let (mut drained, mut dropped) = (0, 0);
+    for (channel, feed) in feeds {
+        // No budget left (worker refuses a 0-byte poll)
+        let Ok(max_bytes) = RttReadBytes::new(left) else {
+            break;
+        };
+        let error = match worker.execute(WorkerCommand::RttPoll { channel, max_bytes }) {
+            Ok(WorkerReply::RttData { data, lost, .. }) => {
+                left = left.saturating_sub(data.len());
+                drained += data.len() as u64;
+                dropped += feed.push(epoch, lost, &data);
+                continue;
+            }
+            Ok(other) => WorkerError::Malformed(format!("rtt_poll: unexpected reply {other:?}")),
+            Err(error) => error,
+        };
+        return RttDrained::Polled {
+            drained,
+            dropped,
+            error: Some(error),
+        };
+    }
+    RttDrained::Polled {
+        drained,
+        dropped,
+        error: None,
+    }
+}
+
+/// Whether a flash restarted the core (post-flash status meaning)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FlashRestart {
+    /// Not a flash or core stays as flash routine left it
+    NotRestarted,
+    /// Program finished and its run reset happened (status is new state)
+    Restarted,
+    /// Erase left core as it was (status is its state)
+    CoreKept,
+    /// Program asked to run, not restarted (status is its state)
+    RunMissed,
+}
+
+/// Whether a command is a program asked to run after its write
+pub(crate) fn asks_run(command: &WorkerCommand) -> bool {
+    matches!(
+        command,
+        WorkerCommand::FlashProgram {
+            reset: opi_protocol::ResetAfterProgram::Run,
+            ..
+        }
+    )
+}
+
+impl FlashRestart {
+    /// What the method and worker reply say
+    ///
+    /// Only a flash result can say restarted
+    /// An erase kept the core when its flash result has no fallback warning
+    /// A program asked to run that did not restart missed its run
+    pub(crate) fn of(
+        method: Method,
+        run_reset: bool,
+        replied: &Result<WorkerReply, WorkerError>,
+    ) -> Self {
+        let erase = method == Method::FlashErase;
+        match replied {
+            Ok(WorkerReply::FlashResult {
+                restarted: true, ..
+            }) => Self::Restarted,
+            Ok(WorkerReply::FlashResult {
+                restarted: false,
+                warnings,
+                ..
+            }) if erase && !warnings.iter().any(|line| line == FALLBACK_ERASE_WARNING) => {
+                Self::CoreKept
+            }
+            Ok(WorkerReply::FlashResult {
+                restarted: false, ..
+            }) if method == Method::FlashProgram && run_reset => Self::RunMissed,
+            Ok(
+                WorkerReply::FlashResult {
+                    restarted: false, ..
+                }
+                | WorkerReply::Ready { .. }
+                | WorkerReply::Attached { .. }
+                | WorkerReply::Detached { .. }
+                | WorkerReply::Memory { .. }
+                | WorkerReply::Ack { .. }
+                | WorkerReply::Register { .. }
+                | WorkerReply::RegisterList { .. }
+                | WorkerReply::TargetDescription { .. }
+                | WorkerReply::FlashProgress { .. }
+                | WorkerReply::Cancelled { .. }
+                | WorkerReply::CancelAck { .. }
+                | WorkerReply::Shutdown
+                | WorkerReply::Error { .. }
+                | WorkerReply::Detected { .. }
+                | WorkerReply::Status { .. }
+                | WorkerReply::WriteFault { .. }
+                | WorkerReply::ReadFault { .. }
+                | WorkerReply::RttAttached { .. }
+                | WorkerReply::RttData { .. }
+                | WorkerReply::RttWritten { .. },
+            )
+            | Err(_) => Self::NotRestarted,
+        }
+    }
+}
+
+/// RTT block of the ELF a flash command programmed (none clears)
+///
+/// Applied after any flash command, kept across worker rebuilds
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct FlashedBlock(pub(crate) Option<u64>);
+
+impl FlashedBlock {
+    /// What the worker reply says (only an ELF program result has one)
+    pub(crate) fn of(replied: &Result<WorkerReply, WorkerError>) -> Self {
+        if let Ok(WorkerReply::FlashResult {
+            rtt_control_block, ..
+        }) = replied
+        {
+            return Self(*rtt_control_block);
+        }
+        Self(None)
+    }
+}
+
+/// End command on worker result
+///
+/// Success records core state, refusal or cancel leaves session as was
+/// Loss recovers session
+/// Restart says whether a flash status is new firmware state
+/// Flashed sets or clears the ELF RTT block after a flash command
+pub(crate) fn end_command<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    pending: PendingCommand<W>,
+    result: Result<Option<CoreExecution>, &WorkerError>,
+    answer: Option<opi_protocol::OperationSummary>,
+    restart: FlashRestart,
+    flashed: FlashedBlock,
+) -> Recovered {
+    end_command_taking(
+        hub, session, pending, result, answer, restart, flashed, None, None,
+    )
+    .0
+}
+
+/// `end_command` that also takes the stop cause of flash `take`
+///
+/// Cause taken in the section that frees the slot, `raised` is hub error
+#[allow(
+    clippy::too_many_arguments,
+    reason = "end_command's seven steps plus the flash whose stop cause the section takes and opi-hub's error"
+)]
+pub(crate) fn end_command_taking<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    pending: PendingCommand<W>,
+    result: Result<Option<CoreExecution>, &WorkerError>,
+    answer: Option<opi_protocol::OperationSummary>,
+    restart: FlashRestart,
+    flashed: FlashedBlock,
+    take: Option<u64>,
+    raised: Option<Box<CodedError>>,
+) -> (Recovered, Option<HubStopCause>) {
+    // A flash refused at its start cutoff never ran (block and status kept)
+    let expired = matches!(result, Err(WorkerError::Expired));
+    // Flash sets or clears the ELF RTT block (also when worker is lost)
+    if pending.reads_status && !expired {
+        let _ = hub.with(|h| h.rtt_flashed(session, flashed));
+    }
+    let outcome = match result {
+        Ok(execution) => match raised {
+            Some(error) => CommandOutcome::FinishedWithError(execution, error),
+            None => CommandOutcome::Succeeded(execution),
+        },
+        Err(WorkerError::Cancelled) => CommandOutcome::Cancelled(None),
+        // Stopped at a stop point (worker and session kept)
+        Err(
+            error @ (WorkerError::DeadlineStopped { .. } | WorkerError::CancelledAfterWrite { .. }),
+        ) => CommandOutcome::Cancelled(Some(error.clone())),
+        Err(error) => match command_loss(error) {
+            Some(cause) => {
+                crate::lifecycle::hub_log(&loss_line(session, LossExchange::Command, error));
+                return recover_taking(hub, session, pending.loss(cause), take);
+            }
+            None => CommandOutcome::Refused(error.clone()),
+        },
+    };
+    // Read status on held slot after flash (nothing runs between)
+    // Reply stands regardless (status loss recovered after, as for poll)
+    let reported = (pending.reads_status && !expired)
+        .then(|| status_of(pending.worker.execute(WorkerCommand::Status)));
+    let status_loss = status_loss(session, &pending, reported.as_ref());
+    // One RTT drain on held slot after halt that ran (owed if it waited)
+    let catch_up =
+        pending.rtt_after == RttAfter::CatchUp && matches!(outcome, CommandOutcome::Succeeded(_));
+    let owes = catch_up && pending.waited;
+    let caught_up = (catch_up && !owes)
+        .then(|| rtt_drain(hub, session, &pending.worker, true))
+        .flatten();
+    // RTT write refusal that may end handle
+    let refused = match &outcome {
+        CommandOutcome::Refused(error) if pending.rtt_after == RttAfter::DropOnRefusal => {
+            Some(error.clone())
+        }
+        CommandOutcome::Succeeded(_)
+        | CommandOutcome::FinishedWithError(..)
+        | CommandOutcome::Refused(_)
+        | CommandOutcome::Cancelled(_) => None,
+    };
+    let generation = pending.generation;
+    let after_flash = pending.reads_status;
+    let (outcome, reported) = with_status(outcome, reported, restart);
+    let (completed, taken) = free_taking(hub, session, take, |h| {
+        if let Some(error) = &refused {
+            h.rtt_refused(session, generation, error);
+        }
+        h.complete_command_with(session, pending, outcome, answer)?;
+        if owes {
+            h.owe_catch_up(session)?;
+        }
+        if let Some(Ok(Some(reported))) = reported {
+            h.apply_status(session, reported)?;
+        }
+        match &caught_up {
+            Some(drained) => h.finish_rtt(session, generation, drained, true),
+            None => Ok(None),
+        }
+    });
+    let rtt_loss = completed
+        .as_ref()
+        .ok()
+        .copied()
+        .flatten()
+        .map(|cause| SessionLoss {
+            generation,
+            cause,
+            after_flash,
+        });
+    let completed = completed.map(|_| ());
+    // Status loss line only when its rebuild starts (RTT loss has none)
+    let loss = match (status_loss, rtt_loss) {
+        (Some((loss, line)), _) => Some((loss, Some(line))),
+        (None, rtt) => rtt.map(|loss| (loss, None)),
+    };
+    if let Some((loss, line)) = loss
+        && completed.is_ok()
+    {
+        if let Some(line) = line {
+            crate::lifecycle::hub_log(&line);
+        }
+        // Reply stands, the rebuild wrote its own lines
+        let _ = recover(hub, session, loss);
+    }
+    (completed, taken)
+}
+
+// Run body where a flash frees its slot, taking its stop cause
+// Waits with hub dropped while an open stop decision holds the flash
+fn free_taking<W: SessionWorker, R>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    take: Option<u64>,
+    body: impl FnOnce(&mut SessionHub<W>) -> R,
+) -> (R, Option<HubStopCause>) {
+    let Some(operation) = take else {
+        return (hub.with(body), None);
+    };
+    let mut body = Some(body);
+    loop {
+        #[cfg(test)]
+        hub.hold_flash_section();
+        let ran = hub.with(|h| {
+            if h.holds_for_stop(session, operation) {
+                return None;
+            }
+            let taken = h.take_stop_cause(session, operation);
+            body.take().map(|body| (body(h), taken))
+        });
+        if let Some(ran) = ran {
+            return ran;
+        }
+        std::thread::sleep(STATUS_WAIT_POLL);
+    }
+}
+
+// Loss of the post-flash status read and its loss line
+// Line built here, written only if the rebuild starts
+fn status_loss<W: SessionWorker>(
+    session: SessionId,
+    pending: &PendingCommand<W>,
+    reported: Option<&Result<Option<CoreExecution>, WorkerError>>,
+) -> Option<(SessionLoss, String)> {
+    let Some(Err(error)) = reported else {
+        return None;
+    };
+    let cause = command_loss(error)?;
+    Some((
+        pending.loss(cause),
+        loss_line(session, LossExchange::PostFlashStatus, error),
+    ))
+}
+
+// Recover from command or status loss, session connects or detaches
+// Replacement repeats attach and status outside opi-hub lock
+pub(crate) fn recover<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    loss: SessionLoss,
+) -> Recovered {
+    recover_taking(hub, session, loss, None).0
+}
+
+// Finished command state from status read, refusal or cancel kept
+// NotRestarted flash halted by reset (probe-rs resets and halts first)
+fn with_status(
+    outcome: CommandOutcome,
+    reported: Option<Result<Option<CoreExecution>, WorkerError>>,
+    restart: FlashRestart,
+) -> (
+    CommandOutcome,
+    Option<Result<Option<CoreExecution>, WorkerError>>,
+) {
+    let after = |reported: CoreExecution| match restart {
+        FlashRestart::Restarted | FlashRestart::CoreKept | FlashRestart::RunMissed => reported,
+        FlashRestart::NotRestarted => reported.halted_for(StopReason::Reset),
+    };
+    match (outcome, reported) {
+        (CommandOutcome::Succeeded(_), Some(Ok(Some(reported)))) => {
+            (CommandOutcome::Succeeded(Some(after(reported))), None)
+        }
+        (CommandOutcome::FinishedWithError(_, error), Some(Ok(Some(reported)))) => (
+            CommandOutcome::FinishedWithError(Some(after(reported)), error),
+            None,
+        ),
+        (
+            outcome @ (CommandOutcome::Succeeded(_)
+            | CommandOutcome::FinishedWithError(..)
+            | CommandOutcome::Refused(_)
+            | CommandOutcome::Cancelled(_)),
+            reported,
+        ) => (outcome, reported),
+    }
+}
+
+// Recover, taking stop cause of flash take as loss frees its slot
+fn recover_taking<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    loss: SessionLoss,
+    take: Option<u64>,
+) -> (Recovered, Option<HubStopCause>) {
+    // Detached session wakes its RTT reads
+    let ((plan, door_closed, spent), taken) = free_taking(hub, session, take, |h| {
+        let open = h.gdb_endpoint(session).is_some();
+        let was_detached = h.is_detached(session).unwrap_or(true);
+        let plan = h.begin_loss(session, loss);
+        h.rtt_end_if_detached(session);
+        // Spent budget detaches here with the live worker still running
+        let spent = (!was_detached && h.is_detached(session).unwrap_or(false))
+            .then(|| {
+                h.runtime(session)
+                    .ok()
+                    .map(|runtime| runtime.worker.clone())
+            })
+            .flatten();
+        (plan, open && h.gdb_endpoint(session).is_none(), spent)
+    });
+    if let Some(worker) = spent {
+        stop_then_release(hub, session, Some(worker));
+    }
+    if door_closed {
+        crate::lifecycle::hub_log(&format!(
+            "gdb: session {session}: door closed: {}",
+            wire_word(loss.cause())
+        ));
+    }
+    let plan = match plan {
+        Ok(Some(plan)) => plan,
+        Ok(None) => return (Ok(()), taken),
+        Err(error) => return (Err(error), taken),
+    };
+    let started = std::time::Instant::now();
+    let mut timing = RebuildTiming::default();
+    let (result, outcome) = rebuild(hub, session, plan, &mut timing);
+    hub.with(|h| h.rtt_end_if_detached(session));
+    let total = started.elapsed();
+    crate::lifecycle::hub_log(&recover_line(session, outcome, total));
+    if opi_protocol::timing_enabled() {
+        crate::lifecycle::hub_log(&rebuild_line(
+            opi_protocol::timing_clock_ms(),
+            loss.cause(),
+            &timing,
+            total,
+            outcome,
+        ));
+    }
+    (result, taken)
+}
+
+fn rebuild<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    plan: RebuildPlan<W>,
+    timing: &mut RebuildTiming,
+) -> (Result<(), SessionError>, RebuildOutcome) {
+    // Old worker releases the probe before the replacement opens it
+    // opi-hub lock free, session stays recovering, stop line says how
+    let _ = plan.old.shutdown();
+    // Detach during start ends rebuild quietly (command keeps its own loss)
+    let starting = std::time::Instant::now();
+    let started = hub.start_rebuild(&plan.probe);
+    timing.start = starting.elapsed();
+    let replacement = match started {
+        Ok(worker) => worker,
+        Err(failure) => {
+            let abandoned = hub.with(|h| {
+                if !h.session_exists(session) {
+                    return None;
+                }
+                Some(h.abandon_rebuild(session, &failure))
+            });
+            let Some(abandoned) = abandoned else {
+                return (Ok(()), RebuildOutcome::Closed);
+            };
+            let error = match abandoned {
+                Ok(reason) => {
+                    log_detached(session, &reason);
+                    // Old worker stopped above so only the claim goes
+                    stop_then_release(hub, session, None);
+                    failure.into()
+                }
+                Err(error) => error,
+            };
+            return (Err(error), RebuildOutcome::StartFailed);
+        }
+    };
+    let reattaching = std::time::Instant::now();
+    let (reattach, reported) = repeat_attach(&replacement, plan.attach);
+    let tagged = replacement.clone();
+    timing.reattach = reattaching.elapsed();
+    // Door bound opi-hub free, only after an attach answered
+    let door = matches!(reattach, Some(Ok(_)))
+        .then(|| hub.bind_door(session, &plan.probe, &plan.serial))
+        .flatten();
+    let opened = door.as_ref().and_then(RebuildDoor::opened);
+    let withheld = door.as_ref().and_then(RebuildDoor::withheld);
+    // Closed session returns replacement (stopped with opi-hub free)
+    // Door not served below is dropped unrecorded (listener closes)
+    let finished = hub.with(|h| {
+        if !h.session_exists(session) {
+            return Err(replacement);
+        }
+        Ok(h.finish_rebuild(
+            session,
+            replacement,
+            reattach,
+            reported,
+            plan.after_flash,
+            opened,
+            withheld,
+        ))
+    });
+    match finished {
+        Err(replacement) => {
+            let _ = replacement.shutdown();
+            (Ok(()), RebuildOutcome::Closed)
+        }
+        Ok(Ok((None, recorded))) => {
+            // Tag outside the hub lock (timing line write)
+            tagged.tag_session(session);
+            if let Some(door) = door {
+                hub.serve_door(session, door, recorded);
+            }
+            (Ok(()), RebuildOutcome::Rebuilt)
+        }
+        Ok(Ok((Some(reason), _))) => {
+            log_detached(session, &reason);
+            stop_then_release(hub, session, Some(tagged));
+            (Ok(()), RebuildOutcome::Detached)
+        }
+        Ok(Err(error)) => (Err(error), RebuildOutcome::Failed),
+    }
+}
+
+// Stop the worker of a detached session then free its probe claim
+// opi-hub lock free for the stop so the claim stays until it returns
+fn stop_then_release<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    worker: Option<W>,
+) {
+    if let Some(worker) = worker {
+        drop(worker.shutdown());
+    }
+    hub.with(|h| h.release_detached(session));
+}
+
+// Enum value as its wire word (loss causes, user file checks)
+pub(crate) fn wire_word<T: Serialize + Debug>(value: T) -> String {
+    serde_json::to_value(&value)
+        .ok()
+        .and_then(|word| word.as_str().map(str::to_owned))
+        .unwrap_or_else(|| format!("{value:?}"))
+}
+
+// Detached reason on the hub log (every rebuild that detaches)
+fn log_detached(session: SessionId, reason: &ReattachFailure) {
+    let reason = serde_json::to_string(reason)
+        .unwrap_or_else(|error| format!("unwritable reason ({error})"));
+    crate::lifecycle::hub_log(&format!("rebuild: session {session} detached {reason}"));
+}
+
+// Replacement repeated attach and (on success) status
+type Exchange = Option<Result<WorkerReply, WorkerError>>;
+fn repeat_attach<W: SessionWorker>(
+    worker: &W,
+    attach: Option<WorkerCommand>,
+) -> (Exchange, Exchange) {
+    let reattach = attach.map(|command| worker.execute(command));
+    let reported = reattach
+        .as_ref()
+        .filter(|reply| reply.is_ok())
+        .map(|_| worker.execute(WorkerCommand::Status));
+    (reattach, reported)
+}
+
+/// Status exchange (caller holds lease, worker slot free)
+pub(crate) fn exchange_status<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    credential: &ConnectionCredential,
+) -> Recovered {
+    match hub.with(|h| h.begin_status(session, credential))? {
+        Some(pending) => finish_exchange(hub, session, &pending, TickDrain::Skip),
+        None => Ok(()),
+    }
+}
+
+/// Poll a core (any controller, busy slot skipped)
+///
+/// Halted core drains only owed catch-up (halted core writes nothing new)
+pub(crate) fn exchange_poll<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+) -> Recovered {
+    let claimed = hub.with(|h| {
+        let pending = h.begin_poll(session)?;
+        Ok::<_, SessionError>((pending, h.halted(session)?, h.catch_up_owed(session)?))
+    })?;
+    let drain = match claimed {
+        (_, false, _) => TickDrain::Plan,
+        (_, true, true) => TickDrain::CatchUp,
+        (_, true, false) => TickDrain::Skip,
+    };
+    match claimed {
+        (Some(pending), ..) => finish_exchange(hub, session, &pending, drain),
+        (None, ..) => Ok(()),
+    }
+}
+
+// RTT drain after status (tick plan, owed catch-up or none)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TickDrain {
+    Plan,
+    CatchUp,
+    Skip,
+}
+
+// Set session comparators again on held slot, outside lock
+// Restores what was set (no lease, operation id or client policy)
+fn rearm<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    worker: &W,
+) -> Result<Rearmed, SessionError> {
+    let mut rearmed = Rearmed::default();
+    for (unit, address, command) in hub.with(|h| h.rearm_commands(session))? {
+        match worker.execute(command) {
+            Ok(_) => {}
+            Err(error) if command_loss(&error).is_some() => {
+                rearmed.lost = Some(error);
+                break;
+            }
+            Err(error) => rearmed.refused.push(Refused {
+                unit,
+                address,
+                error,
+            }),
+        }
+    }
+    Ok(rearmed)
+}
+
+/// Back-to-back RTT drain outcome (poll thread picks its next wait)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NextDrain {
+    /// One capped drain ran (worker loss recovered first)
+    Ran,
+    /// Slot held or waited for (run goes on)
+    Refused,
+    /// Poll kept due by an observer read (tick runs next)
+    TickDue,
+    /// No run, no subscriber, core not running or nothing to drain
+    Ended,
+}
+
+/// One capped RTT drain while the last one filled its budget
+///
+/// Worker loss recovers the session as the tick drain does
+pub(crate) fn exchange_next_drain<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+) -> Result<NextDrain, SessionError> {
+    let pending = match hub.with(|h| h.begin_next_drain(session))? {
+        Ok(pending) => pending,
+        Err(next) => return Ok(next),
+    };
+    let drained = rtt_drain(hub, session, &pending.worker, false);
+    let finished = hub.with(|h| h.finish_next_drain(session, &pending, drained.as_ref()))?;
+    match (finished, drained) {
+        (Some(cause), _) => recover(hub, session, pending.loss(cause)).map(|()| NextDrain::Ran),
+        (None, Some(_)) => Ok(NextDrain::Ran),
+        (None, None) => Ok(NextDrain::Ended),
+    }
+}
+
+// Status exchange on claimed slot outside lock (loss as command loss)
+// Tick drains RTT on same slot (holder status never), reset rearms
+fn finish_exchange<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    pending: &PendingStatus<W>,
+    drain: TickDrain,
+) -> Recovered {
+    let reported = status_report(pending.worker.execute(WorkerCommand::Status));
+    let lost = matches!(&reported, Err(error) if command_loss(error).is_some());
+    let reset = matches!(&reported, Ok(Some(report)) if report.reset_seen);
+    let rearmed = if reset {
+        rearm(hub, session, &pending.worker)?
+    } else {
+        Rearmed::default()
+    };
+    let catch_up = drain == TickDrain::CatchUp;
+    let drained = (drain != TickDrain::Skip && !lost && !reset)
+        .then(|| rtt_drain(hub, session, &pending.worker, catch_up))
+        .flatten();
+    let finished = hub.with(|h| {
+        let status = h.finish_status_report(session, pending, reported, &rearmed)?;
+        let rtt = match &drained {
+            Some(drained) => h.finish_rtt(session, pending.generation, drained, catch_up)?,
+            None => None,
+        };
+        Ok(status.or(rtt))
+    });
+    match finished {
+        Ok(Some(cause)) => recover(hub, session, pending.loss(cause)),
+        Ok(None) => Ok(()),
+        Err(error) => Err(error),
+    }
+}

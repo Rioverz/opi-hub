@@ -1,0 +1,24 @@
+{
+  "body": {
+    "control_block": 536871936,
+    "down_channels": [
+      {
+        "name": "Terminal",
+        "number": 0,
+        "size": 16
+      }
+    ],
+    "reply": "rtt_attached",
+    "up_channels": [
+      {
+        "mode": "skip",
+        "name": "Terminal",
+        "number": 0,
+        "size": 1024
+      }
+    ]
+  },
+  "generation": 1,
+  "request_id": 25,
+  "version": 19
+}

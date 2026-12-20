@@ -1,0 +1,9 @@
+{
+  "body": {
+    "address": 134217984,
+    "command": "breakpoint_clear"
+  },
+  "generation": 1,
+  "request_id": 15,
+  "version": 19
+}

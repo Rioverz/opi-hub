@@ -1,0 +1,549 @@
+//! Session handle (session calls, call with events)
+
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use opi_protocol::{
+    AccessWidth, Ack, BreakpointKind, Call, Capabilities, ControlOwner, DebugAddressParams,
+    DebugClearBreakpoint, DebugClearWatchpoint, DebugHalt, DebugHaltParams, DebugListRegisters,
+    DebugListRegistersResult, DebugReadMemory, DebugReadMemoryParams, DebugReadRegister,
+    DebugReadRegisterParams, DebugReset, DebugResetHalt, DebugRun, DebugSetBreakpoint,
+    DebugSetBreakpointParams, DebugSetWatchpoint, DebugSetWatchpointParams, DebugStep,
+    DebugWriteMemory, DebugWriteMemoryParams, DebugWriteRegister, DebugWriteRegisterParams,
+    EraseToken, FlashErase, FlashEraseParams, FlashProgram, FlashProgramParams, FlashRegion,
+    FlashResult, ForceApproval, GdbInfo, GdbInfoParams, GdbInfoResult, GetSessionStatus,
+    ImageFormat, MemoryBlock, Method, OperationPhase, RegisterValue, SessionAcquireControl,
+    SessionCapabilities, SessionDetach, SessionDetachResult, SessionForceControl,
+    SessionForceControlParams, SessionForceControlResult, SessionId, SessionOperationParams,
+    SessionParams, SessionReadParams, SessionReleaseControl, SessionReleaseControlResult,
+    SessionStatus, UserFileAcceptance, WatchAccess,
+};
+
+use crate::client::Bound;
+use crate::error::Fault;
+use crate::{Client, ClientError, Event, Events};
+
+tokio::task_local! {
+    // Active call with events (closure task only)
+    static WATCH: Watch;
+}
+
+// Watch context (client, session, watched mutating call)
+struct Watch {
+    client: u64,
+    session: SessionId,
+    method: Arc<OnceLock<Method>>,
+}
+
+// Mutating call action under watch mark
+enum Mark {
+    // No mark or other client (take read guard)
+    Free,
+    // Watched call (write guard already held)
+    Watched,
+    // Second call or other session (would self-wait or lose events)
+    Refused,
+}
+
+impl Watch {
+    fn mark(&self, client: &Client, session: SessionId, method: Method) -> Mark {
+        if self.client != client.id() {
+            Mark::Free
+        } else if self.session == session && self.method.set(method).is_ok() {
+            Mark::Watched
+        } else {
+            Mark::Refused
+        }
+    }
+}
+
+/// Session on one Client
+///
+/// Several may share a Client (drop sends nothing)
+#[derive(Debug, Clone, Copy)]
+pub struct Session<'client> {
+    client: &'client Client,
+    id: SessionId,
+}
+
+impl<'client> Session<'client> {
+    pub(crate) fn new(client: &'client Client, id: SessionId) -> Self {
+        Self { client, id }
+    }
+
+    pub fn id(&self) -> SessionId {
+        self.id
+    }
+
+    pub async fn detach(&self) -> Result<SessionDetachResult, ClientError> {
+        self.mutate::<SessionDetach>(self.params()).await
+    }
+
+    pub async fn status(&self) -> Result<SessionStatus, ClientError> {
+        self.client
+            .call::<GetSessionStatus>(self.read_params())
+            .await
+    }
+
+    pub async fn capabilities(&self) -> Result<Capabilities, ClientError> {
+        self.client
+            .call::<SessionCapabilities>(self.read_params())
+            .await
+    }
+
+    /// GDB server info for this session
+    ///
+    ///   label: name of next GDB client to connect
+    /// Any connection may ask (no key)
+    pub async fn gdb_info(&self, label: Option<&str>) -> Result<GdbInfoResult, ClientError> {
+        let params = GdbInfoParams {
+            session_id: self.id,
+            gdb_client_id: label.map(str::to_owned),
+            any_port: false,
+        };
+        self.client.call::<GdbInfo>(params).await
+    }
+
+    pub async fn acquire_control(&self) -> Result<ControlOwner, ClientError> {
+        let owner = self.mutate::<SessionAcquireControl>(self.params()).await?;
+        self.client.learned(owner.connection_id);
+        Ok(owner)
+    }
+
+    pub async fn release_control(&self) -> Result<SessionReleaseControlResult, ClientError> {
+        self.mutate::<SessionReleaseControl>(self.params()).await
+    }
+
+    /// Force control
+    ///
+    ///   reason: shown to every subscriber in control seized event
+    pub async fn force_control(
+        &self,
+        approval: ForceApproval,
+        reason: &str,
+    ) -> Result<SessionForceControlResult, ClientError> {
+        let params = SessionForceControlParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            approval,
+            reason: reason.to_owned(),
+        };
+        let reply = self.mutate::<SessionForceControl>(params).await?;
+        self.client.learned(reply.owner.connection_id);
+        Ok(reply)
+    }
+
+    /// Halt core
+    ///
+    ///   timeout: sent as given in ms (None for opi-hub default)
+    pub async fn halt(&self, timeout_ms: Option<u32>) -> Result<Ack, ClientError> {
+        self.mutate::<DebugHalt>(self.halt_params(timeout_ms)).await
+    }
+
+    pub async fn run(&self) -> Result<Ack, ClientError> {
+        self.mutate::<DebugRun>(self.params()).await
+    }
+
+    pub async fn step(&self) -> Result<Ack, ClientError> {
+        self.mutate::<DebugStep>(self.params()).await
+    }
+
+    pub async fn reset(&self) -> Result<Ack, ClientError> {
+        self.mutate::<DebugReset>(self.params()).await
+    }
+
+    /// Reset and halt (timeout as in halt)
+    pub async fn reset_halt(&self, timeout_ms: Option<u32>) -> Result<Ack, ClientError> {
+        self.mutate::<DebugResetHalt>(self.halt_params(timeout_ms))
+            .await
+    }
+
+    pub async fn list_registers(&self) -> Result<DebugListRegistersResult, ClientError> {
+        self.client
+            .call::<DebugListRegisters>(self.read_params())
+            .await
+    }
+
+    pub async fn read_register(&self, name: &str) -> Result<RegisterValue, ClientError> {
+        let params = DebugReadRegisterParams {
+            session_id: self.id,
+            name: name.to_owned(),
+        };
+        self.client.call::<DebugReadRegister>(params).await
+    }
+
+    pub async fn write_register(&self, name: &str, value: u64) -> Result<Ack, ClientError> {
+        let params = DebugWriteRegisterParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            name: name.to_owned(),
+            value,
+        };
+        self.mutate::<DebugWriteRegister>(params).await
+    }
+
+    pub async fn read_memory(
+        &self,
+        address: u64,
+        length: usize,
+        access_width: Option<AccessWidth>,
+    ) -> Result<MemoryBlock, ClientError> {
+        let params = DebugReadMemoryParams {
+            session_id: self.id,
+            address,
+            length,
+            access_width,
+        };
+        self.client.call::<DebugReadMemory>(params).await
+    }
+
+    pub async fn write_memory(
+        &self,
+        address: u64,
+        data: Vec<u8>,
+        access_width: Option<AccessWidth>,
+    ) -> Result<Ack, ClientError> {
+        let params = DebugWriteMemoryParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            address,
+            data,
+            access_width,
+        };
+        self.mutate::<DebugWriteMemory>(params).await
+    }
+
+    pub async fn set_breakpoint(
+        &self,
+        address: u64,
+        kind: BreakpointKind,
+    ) -> Result<Ack, ClientError> {
+        let params = DebugSetBreakpointParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            address,
+            kind,
+        };
+        self.mutate::<DebugSetBreakpoint>(params).await
+    }
+
+    pub async fn clear_breakpoint(&self, address: u64) -> Result<Ack, ClientError> {
+        self.mutate::<DebugClearBreakpoint>(self.address_params(address))
+            .await
+    }
+
+    pub async fn set_watchpoint(
+        &self,
+        address: u64,
+        access: WatchAccess,
+    ) -> Result<Ack, ClientError> {
+        let params = DebugSetWatchpointParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            address,
+            access,
+        };
+        self.mutate::<DebugSetWatchpoint>(params).await
+    }
+
+    pub async fn clear_watchpoint(&self, address: u64) -> Result<Ack, ClientError> {
+        self.mutate::<DebugClearWatchpoint>(self.address_params(address))
+            .await
+    }
+
+    /// Program flash image
+    ///
+    /// Base address and verify omitted when None (opi-hub defaults)
+    /// Subscribes first so flash progress restarts the call clock
+    /// Waits by the session flash step (one status read first)
+    /// Overflow (4096 events behind) stops progress, may time out
+    pub async fn program(
+        &self,
+        format: ImageFormat,
+        image: Vec<u8>,
+        base_address: Option<u64>,
+        verify: Option<bool>,
+    ) -> Result<FlashResult, ClientError> {
+        self.program_with(format, image, base_address, verify, None)
+            .await
+    }
+
+    /// As `program`, accepting the failed checks of the target's user file
+    pub async fn program_accepted(
+        &self,
+        format: ImageFormat,
+        image: Vec<u8>,
+        base_address: Option<u64>,
+        verify: Option<bool>,
+        acceptance: UserFileAcceptance,
+    ) -> Result<FlashResult, ClientError> {
+        self.program_with(format, image, base_address, verify, Some(acceptance))
+            .await
+    }
+
+    async fn program_with(
+        &self,
+        format: ImageFormat,
+        image: Vec<u8>,
+        base_address: Option<u64>,
+        verify: Option<bool>,
+        accept_failed_checks: Option<UserFileAcceptance>,
+    ) -> Result<FlashResult, ClientError> {
+        let params = FlashProgramParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            format,
+            image,
+            base_address,
+            verify,
+            accept_failed_checks,
+        };
+        self.client.ensure_subscribed().await?;
+        let step = self.flash_step().await?;
+        self.mutate_bound::<FlashProgram>(params, Bound::Flash(step))
+            .await
+    }
+
+    /// Erase flash (subscribes first, as program)
+    pub async fn erase(
+        &self,
+        region: FlashRegion,
+        erase_token: Option<EraseToken>,
+    ) -> Result<FlashResult, ClientError> {
+        self.erase_with(region, erase_token, None).await
+    }
+
+    /// As `erase`, accepting the failed checks of the target's user file
+    pub async fn erase_accepted(
+        &self,
+        region: FlashRegion,
+        erase_token: Option<EraseToken>,
+        acceptance: UserFileAcceptance,
+    ) -> Result<FlashResult, ClientError> {
+        self.erase_with(region, erase_token, Some(acceptance)).await
+    }
+
+    async fn erase_with(
+        &self,
+        region: FlashRegion,
+        erase_token: Option<EraseToken>,
+        accept_failed_checks: Option<UserFileAcceptance>,
+    ) -> Result<FlashResult, ClientError> {
+        let params = FlashEraseParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            region,
+            erase_token,
+            accept_failed_checks,
+        };
+        self.client.ensure_subscribed().await?;
+        let step = self.flash_step().await?;
+        self.mutate_bound::<FlashErase>(params, Bound::Flash(step))
+            .await
+    }
+
+    /// Run call and hand its events and an overflow before its result
+    ///
+    /// One mutating call on this session (second or nested fails unsent)
+    /// Awaiting a task spawned by call hangs (it waits for return)
+    /// Needs attach and control (else transport error)
+    pub async fn call_with_events<T>(
+        &self,
+        call: impl AsyncFnOnce(Session<'_>) -> Result<T, ClientError>,
+        mut on_event: impl FnMut(Event),
+    ) -> Result<T, ClientError> {
+        if WATCH.try_with(|_| ()).is_ok() {
+            return Err(ClientError::transport(Fault::InsideCallWithEvents));
+        }
+        let Some(connection_id) = self.client.connection_id() else {
+            return Err(ClientError::transport(Fault::NoControl));
+        };
+        let _guard = self.client.mutating().write().await;
+        self.client.ensure_subscribed().await?;
+        // Flush earlier call events (opi-hub publishes before next request)
+        self.status().await.ok();
+        let mut tap = self.client.tap()?;
+        let watch = Watch {
+            client: self.client.id(),
+            session: self.id,
+            method: Arc::default(),
+        };
+        let mut filter = Filter::new(self.id, connection_id, Arc::clone(&watch.method));
+        let answer = until(WATCH.scope(watch, call(*self)), &mut tap, &mut |event| {
+            filter.pass(event, &mut on_event);
+        })
+        .await;
+        // Drain rest (opi-hub records result before reply)
+        until(self.status(), &mut tap, &mut |event| {
+            filter.pass(event, &mut on_event);
+        })
+        .await
+        .ok();
+        while let Some(event) = tap.try_next() {
+            filter.pass(event, &mut on_event);
+        }
+        answer
+    }
+
+    // Mutating call (waits for call with events unless watched)
+    async fn mutate<C: Call>(&self, params: C::Params) -> Result<C::Result, ClientError> {
+        self.mutate_bound::<C>(params, Bound::Method).await
+    }
+
+    // Mutating call with the bound it waits by
+    async fn mutate_bound<C: Call>(
+        &self,
+        params: C::Params,
+        bound: Bound,
+    ) -> Result<C::Result, ClientError> {
+        let mark = WATCH
+            .try_with(|watch| watch.mark(self.client, self.id, C::METHOD))
+            .unwrap_or(Mark::Free);
+        match mark {
+            Mark::Free => {
+                let _guard = self.client.mutating().read().await;
+                self.client
+                    .call_for::<C>(params, Some(self.id), bound)
+                    .await
+            }
+            Mark::Watched => {
+                self.client
+                    .call_for::<C>(params, Some(self.id), bound)
+                    .await
+            }
+            Mark::Refused => Err(ClientError::transport(Fault::InsideCallWithEvents)),
+        }
+    }
+
+    // Flash step of this session (read fresh, never cached)
+    async fn flash_step(&self) -> Result<Option<Duration>, ClientError> {
+        let step = self.status().await?.flash_step_ms;
+        Ok(step.map(|ms| Duration::from_millis(u64::from(ms))))
+    }
+
+    fn params(&self) -> SessionParams {
+        SessionParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+        }
+    }
+
+    fn read_params(&self) -> SessionReadParams {
+        SessionReadParams {
+            session_id: self.id,
+        }
+    }
+
+    fn halt_params(&self, timeout_ms: Option<u32>) -> DebugHaltParams {
+        DebugHaltParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            timeout_ms,
+        }
+    }
+
+    fn address_params(&self, address: u64) -> DebugAddressParams {
+        DebugAddressParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            address,
+        }
+    }
+}
+
+// Await future, passing tap events so the tap never fills
+async fn until<F: Future>(future: F, tap: &mut Events, pass: &mut impl FnMut(Event)) -> F::Output {
+    tokio::pin!(future);
+    let mut open = true;
+    loop {
+        tokio::select! {
+            output = &mut future => return output,
+            event = tap.next(), if open => match event {
+                Some(event) => pass(event),
+                None => open = false,
+            },
+        }
+    }
+}
+
+// Watched call event filter
+pub(crate) struct Filter {
+    session: SessionId,
+    connection_id: u64,
+    method: Arc<OnceLock<Method>>,
+    // Own operation id (once issued seen)
+    own: Option<u64>,
+    // Result, cancel or overflow seen
+    done: bool,
+}
+
+impl Filter {
+    pub(crate) fn new(
+        session: SessionId,
+        connection_id: u64,
+        method: Arc<OnceLock<Method>>,
+    ) -> Self {
+        Self {
+            session,
+            connection_id,
+            method,
+            own: None,
+            done: false,
+        }
+    }
+
+    pub(crate) fn pass(&mut self, event: Event, on_event: &mut impl FnMut(Event)) {
+        if self.done {
+            return;
+        }
+        let handed = match &event {
+            Event::Operation(params) => match self.own {
+                None if self.is_own_issued(params) => {
+                    self.own = params.operation.operation_id;
+                    true
+                }
+                None => false,
+                Some(own) => {
+                    let mine = params.session_id == self.session
+                        && params.operation.operation_id == Some(own);
+                    self.done = mine
+                        && matches!(
+                            params.phase,
+                            OperationPhase::Result | OperationPhase::Cancelled
+                        );
+                    mine
+                }
+            },
+            Event::FlashProgress(params) => {
+                params.session_id == self.session && Some(params.operation_id) == self.own
+            }
+            Event::Overflowed(_) | Event::ClientOverflowed { .. } => {
+                self.done = true;
+                true
+            }
+            Event::StateChanged(_)
+            | Event::ControlChanged(_)
+            | Event::HubStopping(_)
+            | Event::TargetRecovered(_)
+            | Event::Unknown { .. }
+            | Event::Unreadable { .. } => false,
+        };
+        if handed {
+            on_event(event);
+        }
+    }
+
+    // First own issued (session, connection, method name as kind)
+    fn is_own_issued(&self, params: &SessionOperationParams) -> bool {
+        params.session_id == self.session
+            && params.phase == OperationPhase::Issued
+            && params
+                .origin
+                .as_ref()
+                .is_some_and(|origin| origin.connection_id == self.connection_id)
+            && self
+                .method
+                .get()
+                .is_some_and(|method| params.operation.kind.known() == Some(method))
+    }
+}

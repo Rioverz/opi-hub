@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": -32024,
+    "data": {
+      "action": "retry_later",
+      "code": "queue_full",
+      "origin": "hub",
+      "target_state_uncertain": false
+    },
+    "message": "Too many calls with a start deadline wait for the session's running command."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

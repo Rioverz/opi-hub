@@ -1,0 +1,11 @@
+{
+  "body": {
+    "reply": "status",
+    "reset_seen": false,
+    "run_state": "halted",
+    "stop_reason": "halted"
+  },
+  "generation": 1,
+  "request_id": 41,
+  "version": 19
+}

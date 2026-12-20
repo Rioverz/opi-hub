@@ -1,0 +1,22 @@
+{
+  "error": {
+    "code": -32011,
+    "data": {
+      "action": "acquire_control",
+      "code": "no_controller",
+      "hold": "one_shot",
+      "holder": {
+        "client_id": "cli",
+        "connection_id": 7,
+        "kind": "rpc",
+        "role": "controller"
+      },
+      "origin": "hub",
+      "since_ms": 1710000000000,
+      "target_state_uncertain": false
+    },
+    "message": "The control lease is not held by this client."
+  },
+  "id": 7,
+  "jsonrpc": "2.0"
+}

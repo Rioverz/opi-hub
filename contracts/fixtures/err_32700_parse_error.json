@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": -32700,
+    "data": {
+      "action": "fix_request",
+      "code": "parse_error",
+      "origin": "request",
+      "target_state_uncertain": false
+    },
+    "message": "Invalid JSON was received by the server."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

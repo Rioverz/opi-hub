@@ -1,0 +1,286 @@
+//! Session internals (phase, worker slot, pending commands)
+
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
+
+use super::*;
+
+// Session Phase (wire state and detached reason derive from it)
+#[derive(Debug)]
+pub(super) enum SessionPhase {
+    Connected,
+    Recovering,
+    Detached(ReattachFailure),
+}
+
+impl SessionPhase {
+    pub(super) fn state(&self) -> SessionState {
+        match self {
+            Self::Connected => SessionState::Connected,
+            Self::Recovering => SessionState::Recovering,
+            Self::Detached(_) => SessionState::Detached,
+        }
+    }
+
+    pub(super) fn failure(&self) -> Option<&ReattachFailure> {
+        match self {
+            Self::Detached(failure) => Some(failure),
+            Self::Connected | Self::Recovering => None,
+        }
+    }
+}
+
+// Worker Slot (idle, one command or one status exchange, never two)
+// Commands and observer reads wait for status, status claims only idle
+#[derive(Debug)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one slot per session, its command moved in and out once"
+)]
+pub(super) enum WorkerSlot {
+    Idle,
+    /// Command in flight, disconnect cancel flag (see long op), issue time
+    Command(QueuedOperation, Arc<AtomicBool>, Instant),
+    Status,
+}
+
+impl WorkerSlot {
+    pub(super) fn command(&self) -> Option<&QueuedOperation> {
+        match self {
+            Self::Command(operation, ..) => Some(operation),
+            Self::Idle | Self::Status => None,
+        }
+    }
+
+    pub(super) fn cancel_asked(&self) -> Option<&Arc<AtomicBool>> {
+        match self {
+            Self::Command(_, asked, _) => Some(asked),
+            Self::Idle | Self::Status => None,
+        }
+    }
+
+    pub(super) fn command_started(&self) -> Option<Instant> {
+        match self {
+            Self::Command(.., started) => Some(*started),
+            Self::Idle | Self::Status => None,
+        }
+    }
+
+    pub(super) fn holds_command(&self) -> bool {
+        self.command().is_some()
+    }
+
+    pub(super) fn holds_status(&self) -> bool {
+        match self {
+            Self::Status => true,
+            Self::Idle | Self::Command(..) => false,
+        }
+    }
+
+    // Take command, leave slot idle (status exchange stays)
+    pub(super) fn take_command(&mut self) -> Option<QueuedOperation> {
+        match std::mem::replace(self, Self::Idle) {
+            Self::Command(operation, ..) => Some(operation),
+            held @ (Self::Idle | Self::Status) => {
+                *self = held;
+                None
+            }
+        }
+    }
+
+    // Free status exchange slot (command stays)
+    pub(super) fn release_status(&mut self) {
+        match self {
+            Self::Status => *self = Self::Idle,
+            Self::Idle | Self::Command(..) => {}
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Runtime<W> {
+    pub(super) probe: ProbeRecord,
+    // Fixed at attach (kept by rebuilt worker)
+    pub(super) target: Option<TargetIdentity>,
+    // First worker attach (repeated by replacement, None if never attached)
+    pub(super) attach: Option<WorkerCommand>,
+    // Facts frozen at first attach (replacement must report same)
+    pub(super) facts: Option<SessionFacts>,
+    // Attach operation id (first operation, in attach result)
+    pub(super) attach_operation_id: u64,
+    pub(super) worker: W,
+    pub(super) generation: u64,
+    pub(super) phase: SessionPhase,
+    pub(super) execution: CoreExecution,
+    // Hardware breakpoints and watchpoints set by session (not by lease)
+    // Kept on takeover, none after rebuild (attach clears comparators)
+    pub(super) breakpoints: BTreeSet<u64>,
+    // Access kept so a reset can set each again
+    pub(super) watchpoints: BTreeMap<u64, WatchAccess>,
+    pub(super) observers: HashSet<ConnectionId>,
+    pub(super) slot: WorkerSlot,
+    // Waiting controller commands (block new status and observer reads)
+    pub(super) commands_waiting: usize,
+    // Waiting observer reads (block RTT drains, the tick yields once)
+    pub(super) observer_reads_waiting: usize,
+    // Requests with a start cutoff waiting behind a running command
+    pub(super) busy_waits: usize,
+    // Last tick yielded to a waiting observer read (next one claims)
+    pub(super) tick_yielded: bool,
+    // Poll found observer read in slot (observer reads wait until poll runs)
+    pub(super) poll_due: bool,
+    // Worker crash rebuilds (never reset, counts against restart budget)
+    pub(super) crash_rebuilds: u32,
+    // Resets opi-hub did not command (never reset)
+    pub(super) external_resets: u64,
+    // Last halted status poll (None while not halted)
+    pub(super) halted_polled_at: Option<Instant>,
+    // Serial verdict of the claim (rebuilt door takes the same port rule)
+    pub(super) probe_serial: ProbeSerial,
+    pub(super) rtt: RttSession,
+}
+
+/// Status exchange claimed on worker slot
+#[derive(Debug)]
+pub(crate) struct PendingStatus<W> {
+    pub(super) generation: u64,
+    pub(crate) worker: W,
+}
+
+impl<W> PendingStatus<W> {
+    /// Loss as this exchange found it
+    pub(crate) fn loss(&self, cause: HubLoss) -> SessionLoss {
+        SessionLoss {
+            generation: self.generation,
+            cause,
+            after_flash: false,
+        }
+    }
+}
+
+impl<W> Runtime<W> {
+    /// Target epoch (rebuilds plus resets the hub did not command)
+    pub(super) fn target_epoch(&self) -> u64 {
+        self.generation.saturating_add(self.external_resets)
+    }
+}
+
+impl<W: Clone> Runtime<W> {
+    /// Claim worker slot for status exchange
+    ///
+    /// Only when connected and nothing holds or waits for slot
+    pub(super) fn claim_status(&mut self) -> Option<PendingStatus<W>> {
+        if self.phase.state() != SessionState::Connected || self.slot_taken() {
+            return None;
+        }
+        self.slot = WorkerSlot::Status;
+        self.poll_due = false;
+        Some(self.pending_status())
+    }
+
+    /// Claim worker slot for back-to-back RTT drain
+    ///
+    /// Only in a run with a subscriber while connected core runs
+    /// Polls a live handle only (attach waits for the tick)
+    /// Never clears a due poll (tick goes first)
+    pub(super) fn claim_drain(&mut self) -> Result<PendingStatus<W>, NextDrain> {
+        if !self.rtt.in_run()
+            || !self.rtt.subscribed()
+            || !self.rtt.attached(self.generation)
+            || self.phase.state() != SessionState::Connected
+            || !matches!(
+                self.execution,
+                CoreExecution::Running | CoreExecution::LockedUp
+            )
+        {
+            return Err(NextDrain::Ended);
+        }
+        if self.poll_due {
+            return Err(NextDrain::TickDue);
+        }
+        if self.slot_taken() || self.observer_reads_waiting > 0 {
+            return Err(NextDrain::Refused);
+        }
+        self.slot = WorkerSlot::Status;
+        Ok(self.pending_status())
+    }
+
+    // Slot held or a controller command waits for it
+    fn slot_taken(&self) -> bool {
+        self.slot.holds_command() || self.slot.holds_status() || self.commands_waiting > 0
+    }
+
+    fn pending_status(&self) -> PendingStatus<W> {
+        PendingStatus {
+            generation: self.generation,
+            worker: self.worker.clone(),
+        }
+    }
+
+    // Due poll makes observer reads wait (only while poll would claim)
+    pub(super) fn poll_pending(&self) -> bool {
+        self.poll_due
+            && self.phase.state() == SessionState::Connected
+            && matches!(
+                self.execution,
+                CoreExecution::Running | CoreExecution::LockedUp
+            )
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct PendingCommand<W> {
+    pub(crate) operation_id: u64,
+    pub(super) generation: u64,
+    pub(crate) worker: W,
+    pub(super) owned: Option<OwnedChange>,
+    // Read effect with status after reply
+    pub(super) reads_status: bool,
+    // RTT step after command (halt drain or write handle drop)
+    pub(super) rtt_after: RttAfter,
+    // One RTT drain before command (due mark or owed catch-up)
+    pub(super) rtt_due: bool,
+    // Refused at least once before it began (no drain before or after)
+    pub(super) waited: bool,
+    // Set when disconnect asks to cancel
+    pub(super) cancel_asked: Arc<AtomicBool>,
+    // Non-alias NVM flash step from attach (flash idle adds a margin)
+    pub(super) flash_step: Option<Duration>,
+}
+
+impl<W> PendingCommand<W> {
+    /// Worker generation command was sent on
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Loss as this command found it
+    pub(crate) fn loss(&self, cause: HubLoss) -> SessionLoss {
+        SessionLoss {
+            generation: self.generation,
+            cause,
+            after_flash: self.reads_status,
+        }
+    }
+}
+
+/// Reply code and data from one reason row (hub or worker error)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CodedError {
+    pub(crate) code: i32,
+    pub(crate) data: opi_protocol::RpcErrorData,
+}
+
+/// Command outcome (success, opi-hub error, refusal or cancel)
+///
+/// Refusal and cancel apply nothing
+/// Refusal carries worker error (result event and reply use same value)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CommandOutcome {
+    Succeeded(Option<CoreExecution>),
+    /// Finished, then the hub failed the call (state as Succeeded)
+    FinishedWithError(Option<CoreExecution>, Box<CodedError>),
+    Refused(WorkerError),
+    /// Stopped at a safe or stop point (stop error, None for a flash)
+    Cancelled(Option<WorkerError>),
+}

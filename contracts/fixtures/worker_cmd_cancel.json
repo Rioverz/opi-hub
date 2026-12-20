@@ -1,0 +1,9 @@
+{
+  "body": {
+    "command": "cancel",
+    "target_request_id": 18
+  },
+  "generation": 1,
+  "request_id": 20,
+  "version": 19
+}

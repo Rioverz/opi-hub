@@ -1,0 +1,16 @@
+{
+  "id": 30,
+  "jsonrpc": "2.0",
+  "result": {
+    "channel": 0,
+    "channels": [
+      {
+        "mode": "skip",
+        "name": "Terminal",
+        "number": 0,
+        "size": 1024
+      }
+    ],
+    "epoch": 1
+  }
+}

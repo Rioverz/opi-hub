@@ -1,0 +1,22 @@
+{
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+    "api_version": "0.2.0",
+    "discovery_path": "C:\\Users\\dev\\AppData\\Local\\OPI\\Hub\\endpoint.json",
+    "endpoint": "wss://127.0.0.1:8391",
+    "hub_version": "0.1.0",
+    "log_dir": "C:\\Users\\dev\\AppData\\Local\\OPI\\Hub\\logs",
+    "logging": {
+      "state": "ok",
+      "stopped_sinks": [
+        {
+          "reason": "rotation_failed",
+          "sink": "hub"
+        }
+      ]
+    },
+    "pid": 4242,
+    "uptime_ms": 1500
+  }
+}

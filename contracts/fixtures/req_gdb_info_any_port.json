@@ -1,0 +1,9 @@
+{
+  "id": 24,
+  "jsonrpc": "2.0",
+  "method": "gdb.info",
+  "params": {
+    "any_port": true,
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": -32016,
+    "data": {
+      "action": "check_target",
+      "code": "stale_generation",
+      "target_state_uncertain": true
+    },
+    "message": "The call may have affected the target; the outcome is unverified."
+  },
+  "id": 9,
+  "jsonrpc": "2.0"
+}

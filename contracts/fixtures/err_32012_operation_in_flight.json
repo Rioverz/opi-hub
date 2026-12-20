@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": -32012,
+    "data": {
+      "action": "retry_later",
+      "code": "operation_in_flight",
+      "origin": "hub",
+      "target_state_uncertain": false
+    },
+    "message": "The operation is invalid in the current session state."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

@@ -1,0 +1,8 @@
+{
+  "id": 35,
+  "jsonrpc": "2.0",
+  "method": "probe.temperature",
+  "params": {
+    "probe": "dap:0"
+  }
+}

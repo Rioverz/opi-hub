@@ -1,0 +1,12 @@
+{
+  "body": {
+    "initial_state": "halted",
+    "reason": "release_not_observed",
+    "reply": "detached",
+    "resulting_state": "unknown",
+    "target_state_uncertain": true
+  },
+  "generation": 1,
+  "request_id": 43,
+  "version": 1
+}

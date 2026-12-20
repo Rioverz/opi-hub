@@ -1,0 +1,24 @@
+{
+  "jsonrpc": "2.0",
+  "method": "session.operation",
+  "params": {
+    "duration_ms": 6360,
+    "event_seq": 16,
+    "operation": {
+      "kind": "flash.program",
+      "operation_id": 12
+    },
+    "origin": {
+      "client_id": "cli",
+      "connection_id": 7,
+      "kind": "rpc"
+    },
+    "phase": "result",
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e",
+    "summary": {
+      "bytes_written": 57344,
+      "outcome": "verified"
+    },
+    "time_ms": 1710000001000
+  }
+}

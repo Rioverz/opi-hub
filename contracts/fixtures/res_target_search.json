@@ -1,0 +1,18 @@
+{
+  "id": 12,
+  "jsonrpc": "2.0",
+  "result": {
+    "targets": [
+      {
+        "family": "STM32F0 Series",
+        "provenance": "opi_correction",
+        "target": "STM32F030C8"
+      },
+      {
+        "family": "STM32F0 Series",
+        "provenance": "builtin",
+        "target": "STM32F072RB"
+      }
+    ]
+  }
+}

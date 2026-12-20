@@ -1,0 +1,29 @@
+[package]
+name = "opi-client-test"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+base64.workspace = true
+dhat = { workspace = true, optional = true }
+futures-util.workspace = true
+opi-protocol = { path = "../opi-protocol" }
+serde_json.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+
+[features]
+# Heap profile of the soak test (OPI_SOAK_HEAP_PROFILE names the file)
+heap-profile = ["dep:dhat"]
+
+[dev-dependencies]
+opi-crash = { path = "../opi-crash" }
+opi-hub = { path = "../opi-hub", features = ["test-support"] }
+opi-spawn = { path = "../opi-spawn", features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

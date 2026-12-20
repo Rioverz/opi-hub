@@ -1,0 +1,8 @@
+{
+  "body": {
+    "command": "describe_target"
+  },
+  "generation": 1,
+  "request_id": 24,
+  "version": 19
+}

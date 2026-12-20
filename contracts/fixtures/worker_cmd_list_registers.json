@@ -1,0 +1,8 @@
+{
+  "body": {
+    "command": "list_registers"
+  },
+  "generation": 1,
+  "request_id": 13,
+  "version": 19
+}

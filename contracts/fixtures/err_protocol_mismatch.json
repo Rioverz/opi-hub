@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": -32014,
+    "data": {
+      "action": "fix_request",
+      "code": "negotiation_required",
+      "origin": "hub",
+      "target_state_uncertain": false
+    },
+    "message": "Client and opi-hub API versions are incompatible."
+  },
+  "id": 99,
+  "jsonrpc": "2.0"
+}

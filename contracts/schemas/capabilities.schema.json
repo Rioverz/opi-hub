@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Stable opi-hub capability model. Never leaks probe-rs types. A capability is true only when the resolved target AND probe actually support it.",
+  "properties": {
+    "attach_under_reset": {
+      "type": "boolean"
+    },
+    "debug": {
+      "type": "boolean"
+    },
+    "flash": {
+      "type": "boolean"
+    },
+    "hardware_breakpoint_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "hardware_breakpoints": {
+      "type": "boolean"
+    },
+    "jtag": {
+      "type": "boolean"
+    },
+    "max_memory_block_bytes": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "software_breakpoints": {
+      "type": "boolean"
+    },
+    "swd": {
+      "type": "boolean"
+    },
+    "trace": {
+      "type": "boolean"
+    },
+    "watchpoint_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "watchpoints": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "debug",
+    "flash",
+    "hardware_breakpoints",
+    "software_breakpoints",
+    "watchpoints",
+    "trace",
+    "swd",
+    "jtag",
+    "attach_under_reset",
+    "hardware_breakpoint_count",
+    "max_memory_block_bytes"
+  ],
+  "title": "opi-hub capabilities",
+  "type": "object"
+}

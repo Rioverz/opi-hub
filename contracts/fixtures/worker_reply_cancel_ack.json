@@ -1,0 +1,10 @@
+{
+  "body": {
+    "reply": "cancel_ack",
+    "target_request_id": 18,
+    "will_stop": true
+  },
+  "generation": 1,
+  "request_id": 20,
+  "version": 19
+}

@@ -1,0 +1,21 @@
+{
+  "error": {
+    "code": -32025,
+    "data": {
+      "action": "check_target",
+      "code": "malformed_reply",
+      "detail": "scripted worker text",
+      "last_progress": {
+        "bytes_done": 256,
+        "stage": "program",
+        "total_bytes": 1024
+      },
+      "next_step": "flash.program",
+      "origin": "worker",
+      "target_state_uncertain": true
+    },
+    "message": "The supervised worker crashed; session was rebuilt."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

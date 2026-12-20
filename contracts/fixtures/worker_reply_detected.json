@@ -1,0 +1,10 @@
+{
+  "body": {
+    "reply": "detected",
+    "target": "STM32F072RB",
+    "transport": "swd"
+  },
+  "generation": 1,
+  "request_id": 22,
+  "version": 19
+}

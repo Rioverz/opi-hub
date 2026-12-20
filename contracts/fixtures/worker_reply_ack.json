@@ -1,0 +1,9 @@
+{
+  "body": {
+    "reply": "ack",
+    "stop_reason": "user_halt"
+  },
+  "generation": 1,
+  "request_id": 4,
+  "version": 19
+}

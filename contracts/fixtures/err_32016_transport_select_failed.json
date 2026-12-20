@@ -1,0 +1,22 @@
+{
+  "error": {
+    "code": -32016,
+    "data": {
+      "action": "check_target",
+      "address": 536870912,
+      "code": "transport_select_failed",
+      "completed_bytes": 256,
+      "detail": "scripted worker text",
+      "last_progress": {
+        "bytes_done": 256,
+        "stage": "program",
+        "total_bytes": 1024
+      },
+      "next_step": "flash.program",
+      "target_state_uncertain": true
+    },
+    "message": "The call may have affected the target; the outcome is unverified."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

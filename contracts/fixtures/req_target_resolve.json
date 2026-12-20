@@ -1,0 +1,9 @@
+{
+  "id": 11,
+  "jsonrpc": "2.0",
+  "method": "target.resolve",
+  "params": {
+    "probe": "dap:0",
+    "transport": "swd"
+  }
+}

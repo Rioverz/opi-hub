@@ -1,0 +1,4 @@
+# Only crate allowed to create child processes
+# Repeats every non-process root setting (tools/xtask enforces)
+disallowed-methods = []
+disallowed-types = []

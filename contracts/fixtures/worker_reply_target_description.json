@@ -1,0 +1,33 @@
+{
+  "body": {
+    "memory_map_xml": "<memory-map><memory type=\"ram\" start=\"0x20000000\" length=\"0x4000\"/></memory-map>",
+    "registers": [
+      {
+        "bits": 32,
+        "source": {
+          "kind": "single",
+          "name": "R0"
+        }
+      },
+      {
+        "bits": 64,
+        "source": {
+          "high": "S1",
+          "kind": "two_word",
+          "low": "S0"
+        }
+      },
+      {
+        "bits": 32,
+        "source": {
+          "kind": "unavailable"
+        }
+      }
+    ],
+    "reply": "target_description",
+    "target_xml": "<?xml version=\"1.0\"?><target version=\"1.0\"><architecture>armv6-m</architecture></target>"
+  },
+  "generation": 1,
+  "request_id": 24,
+  "version": 19
+}

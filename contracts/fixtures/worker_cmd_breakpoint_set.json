@@ -1,0 +1,10 @@
+{
+  "body": {
+    "address": 134217984,
+    "command": "breakpoint_set",
+    "kind": "hardware"
+  },
+  "generation": 1,
+  "request_id": 14,
+  "version": 19
+}

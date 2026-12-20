@@ -1,0 +1,531 @@
+# OPI probe-rs fork manifest and patch inventory
+
+This file records the engine baseline and the patch stack only OPI carries. It
+is the authoritative patch inventory and removal-condition record.
+Production uses probe-rs through a thin synchronized OPI fork pinned to an
+upstream release or an exact master commit the maintainers approve.
+The synchronized production fork is published; the catalog lock and binding
+are removed.
+
+## Engine baseline
+
+| Field | Value |
+| --- | --- |
+| probe-rs version | 0.32.0 |
+| upstream repo | `https://github.com/probe-rs/probe-rs` |
+| upstream commit | `92325c7a4ec8a9141ba00a03438b055608628135` (upstream `master`, an exact upstream master commit) |
+| OPI fork repo (production) | `https://github.com/Rioverz/opi-engine` |
+| OPI fork branch | `opi/main` |
+| OPI fork revision | `71b04b3cd3197fabd60ca6feb3883825d836f6b9` |
+| legacy vendored core (input) | `<legacy>/vendor/probe-rs-0.32.0-opi` in a local copy of the legacy OPI workspace (`.cargo_vcs_info` sha1 `48f5e4d5…`; historical input only, not the production fork) |
+
+The `origin` remote is OPI's own production fork; `upstream` names the
+official probe-rs repository. The fork branch tracks an upstream release or an exact
+master commit the maintainers approve and carries the OPI patch stack on top of it.
+The branch is named for its base: `opi/vX.Y.Z` for a release, and
+`opi/master-<first 12 hex of the commit>` for a master commit. The cleaned
+series on the approved base is `opi/main`.
+
+## Published production fork
+
+The synchronized OPI probe-rs fork exists and is published at
+`https://github.com/Rioverz/opi-engine`, branch `opi/main`, revision
+`71b04b3cd…`, with the local and remote branch tips synchronized. It carries the
+OPI patch stack directly on top of the pinned upstream base `92325c7a4…`, an exact
+upstream master commit (the workspace
+version there is still 0.32.0). The previous publication on this base was branch
+`opi/master-92325c7a4ec8` at `02a6b4874f5d76d164653222cbbe399ada8d6e7b`.
+The previous bases were the master commit `0da5ec5c…`
+(branch `opi/master-0da5ec5c5e3d`) and before it the release v0.32.0
+(`48f5e4d5…`, branch `opi/v0.32.0`). No upstream pull request, release, tag, or
+upstream merge is claimed. The upstream base stays
+pinned — it is not upgraded or rebased without a separate rebaseline decision.
+
+### Downstream commit stack
+
+The fork adds exactly eighteen OPI commits on top of the upstream base, in order:
+
+| Order | Commit | Patch ids | Upstream equivalent | Change |
+| --- | --- | --- | --- | --- |
+| base | `92325c7a4ec8a9141ba00a03438b055608628135` | — | — | upstream probe-rs master, an exact commit |
+| 1 | `b932eb366114c3edff3b0b6d7f8e65992307c2c9` | OPI-CLOCK-PRESERVE | — | an opt-in flag keeps a prepared target clock across flashing |
+| 2 | `ae1771398a919de6c372982de0dce3e3cf29d9a7` | OPI-GDB-LIB | — | the `probe-rs-gdb` fork crate, the GDB target description and memory map as a library |
+| 3 | `e63cc9fcf8eb26fb75187f52c9e06d752a473b20` | OPI-CMSISDAP-CLAIM-ERROR | — | a CMSIS-DAP v2 probe whose interface cannot be claimed reports the USB error instead of hiding it |
+| 4 | `0f866616635f58ddaa7711d325682615a1307eb4` | OPI-ARMV6M-WATCHPOINTS, OPI-ARMV7M-WATCHPOINTS | — | hardware data watchpoints on ARMv6-M and ARMv7-M cores through the shared DWT code |
+| 5 | `5e9e16a13431a631fa206700a4d33c18e0e28efe` | OPI-HWBP-CLEAR-ONCE | — | the hardware breakpoint clear-all lists the units once |
+| 6 | `1f407d3b3a106731fbd2bfa727617ec302840b42` | OPI-CMSISDAP-LATE-STALE-INFO | — | a late stale `DAP_Info` reply at open is not taken as the packet size or capabilities |
+| 7 | `6ce87ce6d98dabc1c00b94a5958b8b2d9550189f` | OPI-STLINK-CLAIM-ONCE | — | ST-LINK claims the USB endpoints once and refuses a transfer while one is pending |
+| 8 | `9f973bf57c387f901cfab77e003095cbc921e0dc` | OPI-PUB-TIMING-CONSTS | — | the probe and flash timing values are public constants, values unchanged |
+| 9 | `b6b463a28fb28a3063de195f754519290d40fb0e` | OPI-STLINK-WAIT-NO-LAST-SLEEP | — | the ST-LINK WAIT retry does not sleep after its last attempt |
+| 10 | `297c4080517f68ed5175121433e490173cc7c4a0` | OPI-CMSISDAP-LATE-STALE-INFO | — | tests only: replies from an earlier session are drained when the probe opens |
+| 11 | `d81340cae7715cda5882df80be048476e32b9d90` | OPI-CORTEXM-DFSR-TESTS | — | tests only: the DFSR clear with only C_STEP or only C_MASKINTS set |
+| 12 | `953f4aaa053ddb7b64635b69c06fd2edd7b1780c` | OPI-ERASE-KEEP-CORE | — | an erase can leave the core as it was, opt-in by `EraseOptions::keep_core` |
+| 13 | `75e306640f31c1766eb1019f88ec9084b93d8d71` | OPI-VERIFY-CHUNK-PROGRESS | — | the read-back verify reads in chunks and reports progress per chunk |
+| 14 | `f8bce8ab690febc692b333eb9d65147ac0979740` | OPI-RTT-SCAN-VALIDATE | — | an RTT scan validates every control block ID it finds in a region |
+| 15 | `09591851021721df0e8b3a394c4045bd232a1c15` | OPI-RTT-SCAN-VALIDATE | — | an RTT ID whose control block would run past its RAM region is skipped |
+| 16 | `91ff057874ce364cf742551487cb19ba462fcfb1` | OPI-RESET-HALT-TIMEOUT | — | Cortex-M reset and halt waits the timeout its caller gives |
+| 17 | `336f8f08d6acaa529461346e4356e95ceaccc51c` | OPI-STATUS-KEEPS-PC-WRITE | — | on RISC-V and Xtensa a status read keeps a PC write |
+| 18 | `71b04b3cd3197fabd60ca6feb3883825d836f6b9` | OPI-CMSISDAP-CLAIM-ERROR, OPI-STLINK-CLAIM-ONCE | — | tests restored (fork tip) |
+
+The table is read by `tools/probe_rs_update.py`: full SHAs only, and every patch
+id must have its section under "Patch inventory". An upstream equivalent is an
+upstream commit carrying the same change; when the update target contains it,
+the updater skips that row as already upstream.
+
+`92325c7a4…` is an ancestor of the fork tip `71b04b3cd…`. The root
+`Cargo.toml` pins the fork revision; no per-target hashes are kept (removed
+2026-12-01).
+
+### Cleaned series (2026-12-10)
+
+The twenty-seven commits of `opi/master-92325c7a4ec8` were rewritten into
+rows 1 to 17 above on the same base, with the same patches. The row numbers in the
+moves below are those of the earlier stacks. What a reviewer should know:
+- `CoreInterface::set_listed_hw_watchpoint` is gone, so `Core::set_hw_watchpoint`
+  reads DEMCR once more per set.
+- With the clock flag and `preverify` on, the verify before a download no longer
+  resets the core.
+- A keep-core erase with `restore`, or a sequence erase, is refused before any
+  core fact is read.
+- Two test files moved: `rtt/tests.rs` to `rtt/scan_tests.rs`, and
+  `flashing/erase_state_tests.rs` to `flashing/keep_core/tests.rs`.
+- Five fork unit tests were dropped: two `cmsisdap::tools` tests and
+  three `usb_interface` tests. Row 18 restores all five.
+
+Each new commit and the old commits it replaces, by their row in
+`92325c7a4..02a6b487` (old row 19, a `Cargo.lock` refresh, has no
+successor):
+
+| New | Old rows (commits) |
+|---|---|
+| `b932eb366` | 1 `a51bbfe6`, 3 `de015026`, 4 `06141ff2` |
+| `ae1771398` | 2 `79fd4553`, 3 `de015026`, 4 `06141ff2`, 8 `fbb480c6`, 12 `c7c869a1` |
+| `e63cc9fcf` | 5 `d0eb536e` |
+| `0f8666166` | 6 `68d13815`, 9 `4f820586`, 14 `2f7ad093` |
+| `5e9e16a13` | 14 `2f7ad093`, 16 `a2d612df` |
+| `1f407d3b3` | 7 `5b2b3107` |
+| `6ce87ce6d` | 10 `56603e66`, 11 `a735785a` |
+| `9f973bf57` | 13 `98476432` |
+| `b6b463a28` | 13 `98476432`, 15 `0509363f`, 16 `a2d612df` |
+| `297c40805` | 17 `da77b027` |
+| `d81340cae` | 18 `92e117f6` |
+| `953f4aaa0` | 20 `89424667`, 24 `26efbb8a` |
+| `75e306640` | 21 `a49dff96` |
+| `f8bce8ab6` | 22 `db76c62d` |
+| `095918510` | 25 `4565f2e9` |
+| `91ff05787` | 23 `423eb552` |
+| `336f8f08d` | 26 `e1c9465d`, 27 `02a6b487` |
+
+### Move to upstream `92325c7a4` (2026-11-26)
+
+The stack on `0da5ec5c…` was replayed onto `92325c7a4…` by hand: the updater stops
+at the first conflict, which was the clock-preservation commit's flash loader.
+Each resolution is inside its own commit. OPI-CORTEXM-DFSR-CLEAR dropped because
+upstream `e7d4ffca6…` carries it (see "Patch history" below);
+`git merge-base --is-ancestor e7d4ffca6 92325c7a4` exits 0. Three commits are new:
+the open-time stale reply tests the move to `0da5ec5c…` lost (row 17), the two
+DFSR test paths upstream's test lacks (row 18), and the `Cargo.lock` refresh (row 19).
+
+Behaviour that changes under opi-hub with the base:
+- A probe set to cJTAG is refused as unsupported: OPI drives SWD and JTAG only.
+- A TCP probe is never listed or selected: the hub selects USB probes only.
+
+### Move to upstream `0da5ec5c` (2026-11-09)
+
+The stack on v0.32.0 was replayed onto `0da5ec5c…` by hand: the updater stops
+at the first conflict, which was the workspace member list of the GDB library
+commit. Each resolution is inside its own commit, with a closing paragraph in
+its message that names it. Five patches dropped because upstream carries them
+(see "Patch history" below); `git merge-base --is-ancestor` of each named upstream
+commit against `0da5ec5c…` exits 0. Commit 4 no longer touches the CMSIS-DAP
+probe (upstream already words those test comments neutrally), so it is tagged
+OPI-CLOCK-PRESERVE and OPI-GDB-LIB only. Commit 8 is new.
+
+Behaviour that changes under opi-hub with the base:
+- An RTT buffer outside the core's RAM now ends in `RttCorrupted`: upstream
+  refuses a control block whose channel buffer lies outside the core's RAM.
+- BlackMagic reports no wire protocol and falls back to the requested
+  transport (not proven on hardware).
+
+### Legacy vendored core (historical input only)
+
+The tree at `<legacy>/vendor/probe-rs-0.32.0-opi` is the
+legacy vendored probe-rs core crate, kept only as a historical input:
+`.cargo_vcs_info` sha1 `48f5e4d5…`, the upstream v0.32.0 commit. It holds the
+core crate only, not `probe-rs-tools` or its GDB stub, so it can prove the
+`Session` API and the clock-preservation delta but never the GDB library. It is
+not the production fork; the published `origin` fork above is the controlled
+production engine source.
+
+## Clock-preservation delta vs matching upstream core
+
+The OPI-CLOCK-PRESERVE change (`ed25e7af…`) is four differing files, all under
+`src/flashing/`, and one logical change:
+
+- `download.rs` — adds `pub preserve_prepared_target_clock: bool` to
+  `DownloadOptions`.
+- `error.rs` — adds `FlashError::PreparedTargetNotHalted`.
+- `flasher.rs` — adds the field to `Flasher`; when set, skips the
+  `reset_and_halt` during flash setup and instead requires the core already
+  halted (else `PreparedTargetNotHalted`).
+- `loader.rs` — propagates the option to each flasher it builds into the
+  flash plan (`verify()` passes `false`).
+
+No other core file differs for this change; it is additive and defaults to
+`false`, preserving stock behavior.
+
+## Patch inventory
+
+### OPI-CLOCK-PRESERVE — preserve a prepared target clock
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `b932eb36…` |
+| Purpose | Let a flash flow that has reset+halted the target, set a safe elevated target clock, and raised SWD speed keep that prepared state while the flash algorithm loads into RAM. |
+| Files | `src/flashing/{download.rs, error.rs, flasher.rs, loader.rs}`; at base `92325c7a4…` the loader sets the flag where its flash plan builds a `Flasher` |
+| Shape | additive `DownloadOptions.preserve_prepared_target_clock` + `FlashError::PreparedTargetNotHalted`; default `false` preserves stock behavior |
+| Tests | published fork tests: the `probe-rs/src/flashing/flasher.rs` unit tests `preserve_off_calls_reset_and_halt`, `preserve_on_halted_core_skips_reset` and `failed_core_status_read_maps_to_flash_error_core`; `probe-rs/tests/clock_preserve_propagation.rs` holds the integration tests `preserve_on_propagates_from_download_options` (the flag propagates through the loader to the flasher) and `preverify_keeps_the_flag` (a verify before the download does not reset the core); it needs `--features test` (a `[[test]]` entry with `required-features = ["test"]`, as upstream's fake probe is behind that feature) |
+| Upstream issue/PR | none — propose upstream as an opt-in `DownloadOptions` flag |
+| Removal condition | remove when an equivalent flag ships in an upstream release or an exact master commit the maintainers approve, and the production pin adopts it |
+| Kind | A need of OPI's own: an opt-in flag for OPI's prepared flash flow, not a probe-rs defect (Purpose and Upstream issue/PR rows above) |
+| opi-hub workaround avoided | none: it adds a capability the hub could not build outside probe-rs's flash loader (Purpose row) |
+
+### OPI-GDB-LIB — the GDB target description as a fork library
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `ae1771398…` |
+| Purpose | One owner of the GDB target description and memory map: the OPI worker builds both with the fork's library, so no copy of probe-rs's GDB description code lives in opi-hub. |
+| Location | the `probe-rs-gdb` workspace crate in the fork on branch `opi/main`, `src/description.rs`. |
+| Shape | the crate holds the description module only (target XML, the registers in GDB order with their probe-rs source, and the memory map); it holds no GDB server engine. The deltas from upstream are listed in the fork's `probe-rs-gdb/EXTRACTION.md`. |
+| Licensing | the production fork root is licensed `MIT OR Apache-2.0` (`Copyright (c) 2019 probe-rs`). |
+| Spike proof | the worker's golden test (`crates/opi-probe-rs-worker/src/gdb_description_tests.rs`, `gdb_description_golden.txt`) holds the description and memory-map bytes of every probe-rs register set and builtin target; it passed with the worker's own copy before the switch and passes with the fork crate after it. |
+| Maintenance | rebased with the fork. The code is hand-maintained: no test compares it with upstream, and upstream fixes to the described files reach the crate only by hand. The golden test fails on any change of the description or memory-map bytes of every probe-rs register set and builtin target. |
+| Upstream issue/PR | none — propose upstream a GDB target description builder |
+| Removal condition | drop the crate when an upstream release or an exact master commit the maintainers approve exposes a GDB target description builder the production pin can depend on directly. |
+| Kind | A need of OPI's own: the worker builds the GDB target description itself, which upstream keeps inside its CLI-only GDB server (Purpose and Upstream issue/PR rows above) |
+| opi-hub workaround avoided | a copy of probe-rs's GDB description code in the worker (Purpose row) |
+
+### OPI-CMSISDAP-CLAIM-ERROR — report a failed CMSIS-DAP v2 interface claim
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `e63cc9fc…`; tests `71b04b3c…` |
+| Purpose | A CMSIS-DAP v2 probe whose interface cannot be claimed (held by another program) reports the USB error with its OS cause instead of "could not be opened"; HID v1 is still tried first, as before. |
+| Files | `probe-rs/src/probe/cmsisdap/tools.rs`, `changelog/fixed-cmsisdap-claim-error-hidden.md` |
+| Tests | `a_kept_claim_error_is_reported_and_none_means_not_found`, `the_os_cause_of_a_failed_claim_is_the_error_source` |
+| Upstream issue/PR | none (not offered upstream; the hiding code is unchanged on upstream master `89186be5`, `tools.rs:374-380`, and at `0da5ec5c`, where the v1 HID path moved to `tools/v1.rs`) |
+| Removal condition | remove when the production base reports a failed v2 interface claim |
+| Kind | probe-rs bug (found by OPI): triaged on hardware before the fork fix |
+
+### OPI-ARMV6M-WATCHPOINTS — hardware data watchpoints on ARMv6-M cores
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `0f866616…` |
+| Purpose | `Core` sets and clears word-sized hardware data watchpoints (read, write or access) through the DWT comparators on ARMv6-M cores, and a dropped session clears them. The comparator count sets DEMCR.DWTENA first, as a set does; a set through `Core` reads DEMCR in the listing and again before the comparator write; clearing all disables every comparator with no listing. |
+| Files | `probe-rs/src/{core.rs, session.rs, error.rs, lib.rs}`, `probe-rs/src/architecture/arm/core/{armv6m.rs, mod.rs}`, `probe-rs/src/architecture/arm/core/dwt_watchpoint.rs` (the DWT code shared with ARMv7-M), `probe-rs/src/architecture/arm/component/mod.rs` (the DWT module made crate-visible) and `changelog/added-armv6m-armv7m-hw-watchpoints.md` |
+| Tests | the four `armv6m` unit tests: `a_watchpoint_watches_one_aligned_word_for_its_access`, `watchpoint_set_through_core_lists_then_sets_a_free_unit`, `watchpoint_clear_all_through_core_sets_dwtena_and_disables_every_unit`, `watchpoint_set_with_dwtena_clear_enables_the_dwt_first` |
+| Register values | the ARMv6-M Architecture Reference Manual DWT values (C1.8); unit count read on a Cortex-M0 target |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base sets ARMv6-M data watchpoints |
+| Kind | missing probe-rs feature (generic): the pinned base has no hardware data watchpoint API on any core |
+| opi-hub workaround avoided | the worker programming the DWT registers by memory writes |
+
+### OPI-ARMV7M-WATCHPOINTS — hardware data watchpoints on ARMv7-M cores
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `0f866616…` |
+| Purpose | `Core` sets and clears word-sized hardware data watchpoints (read, write or access on one aligned word) through the DWT comparators on ARMv7-M cores (Cortex-M3, M4, M7); a dropped session clears every comparator in use, trace ones included. A watchpoint count read or set sets DEMCR.TRCENA and leaves it set until the session detaches; a set through `Core` reads DEMCR in the listing and again before the comparator write; clearing all disables every comparator with no listing and one flush. |
+| Files | `probe-rs/src/core.rs`, `probe-rs/src/architecture/arm/core/{armv7m.rs, armv6m.rs, dwt_watchpoint.rs, mod.rs}`, `probe-rs/src/architecture/arm/component/mod.rs` and `changelog/added-armv6m-armv7m-hw-watchpoints.md` |
+| Tests | the twelve `armv7m` unit tests: `watchpoint_count_is_numcomp_with_trcena_set`, `watchpoint_count_sets_trcena_first_when_clear`, `watchpoint_set_writes_function_0_comp_mask_then_the_access_code`, `watchpoint_clear_writes_function_0`, `watchpoint_unit_is_in_use_by_function_bits_3_to_0`, `watchpoint_unaligned_is_refused_before_any_register_access`, `watchpoint_all_four_units_in_use_are_reported`, `watchpoint_fifth_address_through_core_has_no_free_unit`, `watchpoint_on_a_watched_address_through_core_reuses_its_unit`, `watchpoint_set_through_core_with_trcena_clear_enables_the_dwt`, `watchpoint_clear_all_through_core_disables_every_unit_unread`, `core_forwards_the_set_and_the_clear_all`; the four `armv6m` ones above run the shared DWT code |
+| Register values | FUNCTION 0b0101 (read), 0b0110 (write), 0b0111 (access), MASK 2, DATAVSIZE zero, TRCENA: ARMv7-M Architecture Reference Manual (DDI 0403E.e) C1.8.1 Table C1-14, C1.8.16, C1.8.17, C1.6.5; no DWT unlock from the DAP (D1.1); read on a Cortex-M7 target |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base sets ARMv7-M data watchpoints |
+| Kind | missing probe-rs feature (generic): the pinned base has no hardware data watchpoint API on ARMv7-M cores |
+| opi-hub workaround avoided | the worker programming the DWT registers by memory writes |
+
+### OPI-HWBP-CLEAR-ONCE — hardware breakpoint clear-all lists the units once
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `5e9e16a1…` |
+| Purpose | Clearing all hardware breakpoints lists the units once and clears each by index; the ARMv7-M listing and a set read FP_CTRL once, and the FPB revision is kept per core handle. |
+| Files | `probe-rs/src/core.rs`, `probe-rs/src/architecture/arm/core/armv7m.rs` (no changelog fragment) |
+| Tests | the four `armv7m` unit tests: `breakpoint_clear_all_through_core_lists_once`, `breakpoint_set_through_core_reuses_the_unit_with_one_fp_ctrl_read`, `breakpoint_set_on_a_fresh_handle_reads_fp_ctrl_for_the_revision`, `breakpoint_units_are_the_code_count_of_one_fp_ctrl_read` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base clears breakpoints with one listing |
+| Kind | probe-rs inefficiency (found by OPI): the breakpoint clear-all read the unit listing more than once |
+| opi-hub workaround avoided | none |
+
+### OPI-STLINK-CLAIM-ONCE — ST-LINK claims each USB endpoint once
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `6ce87ce6…`; tests `71b04b3c…` |
+| Purpose | ST-LINK claims each USB endpoint once per open. The send path checks its two endpoints for a transfer left pending by an earlier timeout before it writes the command, the drain checks once before its loop and the SWO read once; if one is still out it refuses at once with an error that says to reopen the probe. A late reply on a reused endpoint no longer faults the next transfer ("endpoint already in use"), and no late reply is taken as the answer to a newer request. |
+| Files | `probe-rs/src/probe/stlink/usb_interface.rs`, `changelog/fixed-stlink-claim-endpoints-once.md` |
+| Tests | `a_pending_transfer_refuses_the_next_one_for_its_endpoint`, `nothing_pending_goes_ahead_at_once`, `stale_transfer_text_names_the_endpoint_and_the_reopen`; a hardware check on a Cortex-M0 target through an ST-LINK |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base takes an equivalent fix |
+| Kind | probe-rs bug (found by OPI): a late ST-LINK reply on a reused endpoint faulted the next transfer |
+| opi-hub workaround avoided | none |
+
+### OPI-STLINK-WAIT-NO-LAST-SLEEP — ST-LINK WAIT retry ends without a last sleep
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `b6b463a2…` |
+| Purpose | The WAIT retry sleeps only between attempts, so a transfer that stays in WAIT fails about 410 ms sooner. |
+| Files | `probe-rs/src/probe/stlink/mod.rs`, `changelog/fixed-stlink-wait-retry-no-last-sleep.md` |
+| Tests | the `stlink` unit tests `the_wait_backoff_doubles_and_ends_before_the_last_attempt` (the sleep schedule, none after the last attempt), `a_wait_on_every_attempt_retries_the_attempt_count_then_fails` (the attempt count) and `a_wait_then_ok_calls_twice_and_returns_the_ok` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base drops the last sleep |
+| Kind | probe-rs inefficiency (found by OPI): the WAIT retry slept once more after its last attempt |
+| opi-hub workaround avoided | none |
+
+### OPI-CORTEXM-DFSR-TESTS — two more reset step paths in the DFSR clear test
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `d81340ca…` |
+| Purpose | Upstream's DFSR clear test before a reset covers the step-and-mask path; the step-only and mask-only paths each clear DFSR too, and these two cases prove it. |
+| Files | `probe-rs/src/architecture/arm/core/cortex_m.rs` (its inline `mod tests`) |
+| Tests | the two cases "Step only" and "Mask only" of the `cortex_m` unit test `clear_step_before_reset_leaves_dfsr_clear_on_every_path` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base tests both paths |
+| Kind | A need of OPI's own (no probe-rs defect): test cases only |
+| opi-hub workaround avoided | none |
+
+### OPI-PUB-TIMING-CONSTS — public probe and flash timing constants
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `9f973bf5…` |
+| Purpose | OPI's deadline math copies these values. Named public constants let the worker build compare its copies at compile time, in place of a regex scraper. |
+| Files | `probe-rs/src/probe/cmsisdap/commands/mod.rs`, `probe-rs/src/probe/cmsisdap/mod.rs`, `probe-rs/src/probe/stlink/usb_interface.rs`, `probe-rs/src/probe/stlink/mod.rs`, `probe-rs/src/probe/jlink/mod.rs`, `probe-rs/src/flashing/flasher.rs`, `probe-rs/src/flashing/mod.rs`, `changelog/changed-public-probe-and-flash-timeouts.md` |
+| Tests | none in the fork (the `stlink` WAIT retry tests sit with OPI-STLINK-WAIT-NO-LAST-SLEEP); the worker build's compile-time asserts (`crates/opi-probe-rs-worker/src/pin.rs`) |
+| Upstream issue/PR | none |
+| Removal condition | remove when upstream exposes the same values as public constants |
+| Kind | A need of OPI's own (no probe-rs defect) |
+| opi-hub workaround avoided | scraping probe-rs source with regexes at each pin move |
+
+### OPI-ERASE-KEEP-CORE — an erase that leaves the core as it was
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `953f4aaa…` |
+| Purpose | probe-rs resets and halts the core before it loads the flash routine, so an erase leaves the core halted inside the routine. With `EraseOptions::keep_core` the erase saves the core's registers, halt reason, run state and the RAM the routine uses, and writes them back after it; a target that cannot be kept is refused before anything is erased (`FlashError::KeepCoreRefused`). OPI's erase asks for it and falls back to the plain erase on a refusal. |
+| Files | `probe-rs/src/flashing/{keep_core.rs, keep_core/tests.rs, erase.rs, error.rs, flasher.rs, mod.rs, compare/context.rs}`, `probe-rs/src/architecture/arm/core/{cortex_m.rs, mod.rs}`, `probe-rs/src/session.rs`, `smoke-tester/src/tests.rs`, `smoke-tester/src/tests/erase_state.rs` and `changelog/added-erase-keep-core.md` |
+| Tests | the `keep_core::tests` unit tests (`refuses_each_reason`, `options_refuse_restore_and_sequence_erase`, `restore_error_typed`, `reset_found_inside_routine_errors` and the rest); the smoke-tester `erase_state` bench tests |
+| Upstream issue/PR | none |
+| Removal condition | remove when upstream can erase without resetting the core |
+| Kind | A need of OPI's own (follow OpenOCD: an erase keeps the core) |
+| opi-hub workaround avoided | none (the hub cannot restore a core the erase reset) |
+
+### OPI-VERIFY-CHUNK-PROGRESS — verify read-back progress per chunk
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `75e30664…` |
+| Purpose | The sector read-back verify read each sector whole and reported progress only after it, so a slow probe clock left gaps of seconds with no progress. It now reads in chunks and reports progress after each read. |
+| Files | `probe-rs/src/flashing/compare/{mod.rs, context.rs, read_back.rs, blank_check.rs}`, `smoke-tester/src/{bench.rs, tests.rs}` and `changelog/changed-verify-progress-per-read.md` |
+| Tests | the `compare` unit tests `read_progress_reports_each_size_once`, `read_back_reports_after_each_read`, `read_back_shares_round_to_the_progress_size`, `read_back_outcome_is_unchanged_by_chunks` and `batch_rest_adds_what_the_reads_did_not_report` |
+| Upstream issue/PR | none |
+| Removal condition | remove when upstream reports read-back progress within a sector |
+| Kind | probe-rs limit (found by OPI): no progress inside a sector read-back |
+| opi-hub workaround avoided | a longer flash idle deadline |
+
+### OPI-RTT-SCAN-VALIDATE — an RTT scan validates every ID it finds
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `f8bce8ab…`, `09591851…` |
+| Purpose | An RTT attach over a scanned range took the first RTT ID and gave up on it, so a stale ID before the live block hid it, and a failed range read looked like no block. It now validates each ID, skips one that fails (keeping the first error), answers two valid blocks as ambiguous and returns a failed range read as a probe error. An ID whose control block would end past its RAM region is skipped too, not a probe error. |
+| Files | `probe-rs/src/rtt.rs`, `probe-rs/src/rtt/scan_tests.rs`, `changelog/fixed-rtt-scan-validates-every-control-block.md` and `changelog/fixed-rtt-scan-control-block-past-ram-end.md` |
+| Tests | the `rtt::scan_tests` unit tests (`a_stale_id_before_the_live_block_is_skipped`, `two_valid_blocks_in_one_range_are_ambiguous`, `a_stale_id_whose_channel_table_passes_ram_end_is_skipped`, `a_block_ending_at_ram_end_validates` and the rest) |
+| Upstream issue/PR | none |
+| Removal condition | remove when upstream validates every ID a range scan finds |
+| Kind | probe-rs defect (found by OPI): a stale ID or a failed read hid the live block |
+| opi-hub workaround avoided | hub-side validation of each block a scan step answers |
+
+### OPI-RESET-HALT-TIMEOUT — Cortex-M reset and halt waits its caller's timeout
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `91ff0578…` |
+| Purpose | Cortex-M `reset_and_halt` waited a fixed 100 ms for the halt whatever timeout its caller passed, so a core that halts late after a reset timed out early. It now waits the caller's timeout. |
+| Files | `probe-rs/src/architecture/arm/core/{armv6m.rs, armv7m.rs, armv8m.rs, cortex_m.rs, mod.rs, reset_halt_tests.rs}` and `changelog/fixed-cortex-m-reset-halt-timeout.md` |
+| Tests | the `reset_halt_tests` unit tests |
+| Upstream issue/PR | none |
+| Removal condition | remove when upstream reset and halt waits the timeout it is given |
+| Kind | probe-rs defect (found by OPI): the caller's timeout was ignored |
+| opi-hub workaround avoided | a hub retry of a reset whose halt came late |
+
+### OPI-STATUS-KEEPS-PC-WRITE — a status read keeps a PC write on RISC-V and Xtensa
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `336f8f08…` |
+| Purpose | On RISC-V and Xtensa a core status read cleared the flag that marks a PC write made while halted on a software breakpoint, so `run` and `step` stepped over the instruction at the written PC. The status read keeps it now, and both architectures clear it when the core resumes (on RISC-V a backport of upstream #4801); RISC-V also clears it on reset and halt. |
+| Files | `probe-rs/src/architecture/riscv/mod.rs`, `probe-rs/src/architecture/xtensa/mod.rs` and `changelog/fixed-riscv-xtensa-status-keeps-pc-write.md` |
+| Tests | none in the fork (the change removes a clear and adds two); no OPI test runs the RISC-V or Xtensa path |
+| Upstream issue/PR | upstream #4801 (the RISC-V resume clear only) |
+| Removal condition | remove when upstream keeps a PC write across a status read on both architectures |
+| Kind | probe-rs defect (found by OPI): a status read undid a PC write |
+| opi-hub workaround avoided | none |
+
+### OPI-CMSISDAP-LATE-STALE-INFO — ignore a late stale DAP_Info reply at open
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `1f407d3b…`; tests `297c4080…` |
+| Purpose | Opening a CMSIS-DAP probe no longer takes a stale `DAP_Info` reply that arrives after the first drain as its own: the packet size and capabilities replies are checked against the request, and a backlog is caught by the host status check. |
+| Files | `probe-rs/src/probe/cmsisdap/{mod.rs, commands/mod.rs}` and `changelog/fixed-cmsisdap-late-stale-info-reply.md` |
+| Tests | the three `cmsisdap` fake-probe unit tests: `a_late_stale_capabilities_reply_at_open_is_not_taken_as_an_answer`, `a_late_stale_packet_size_reply_at_open_is_not_taken_as_the_size`, `a_late_stale_info_backlog_at_open_is_caught_by_the_host_status_check`; and the three open-time stale reply tests `stale_replies_from_an_earlier_session_are_drained_when_the_probe_opens`, `a_stale_packet_size_reply_is_not_taken_as_the_packet_size`, `a_late_stale_transfer_reply_at_open_is_cleared_and_the_open_succeeds` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base ignores a late stale `DAP_Info` reply at open |
+| Kind | probe-rs bug (found by OPI): a stale reply at open failed the open or set a wrong packet size |
+| opi-hub workaround avoided | none |
+
+## Patch history
+
+Patches the fork carried on an earlier base and dropped because the new base
+carries the same change upstream. Each keeps its record.
+
+### OPI-CORTEXM-DFSR-CLEAR — Cortex-M clears DFSR at every halt release
+
+Dropped when the base moved to `92325c7a4…` (2026-11-26): upstream `e7d4ffca6…` is an ancestor of the base.
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `b49e46d38…`, `7b7ba105c…` |
+| Purpose | Cortex-M clears DFSR (one write of all its write-one-to-clear bits) directly before every write that releases a halt, once before the reset on the step-bit clear's paths (on the was-running path the release's own clear is the one), and before the detach's DHCSR write. A watchpoint, fault or external halt after any resume read HALTED left over from the earlier halt as well, so its halt reason was Multiple and opi-hub reported stop reason `unknown`. |
+| Files | `probe-rs/src/architecture/arm/core/cortex_m.rs` (its inline `mod tests` holds the tests), `probe-rs/src/architecture/arm/sequences.rs`, `changelog/fixed-cortex-m-stale-dfsr-halted.md` |
+| Tests | the three `cortex_m` unit tests: `exit_halt_clears_dfsr_directly_before_the_release`, `clear_step_before_reset_leaves_dfsr_clear_on_every_path`, `debug_core_stop_clears_dfsr_directly_before_the_dhcsr_write`; a hardware check on a Cortex-M7 target |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base clears DFSR on resume |
+| Kind | probe-rs bug (found by OPI): a stale DFSR HALTED bit turned every later watchpoint, fault or external halt reason into Multiple |
+| opi-hub workaround avoided | none |
+
+### OPI-STEP-BKPT — step or resume off a cleared breakpoint without skipping an instruction
+
+Dropped when the base moved to `0da5ec5c…` (2026-11-09): upstream `6db9db99…` is an ancestor of the base.
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `c8393f35…` (fork branch `fix-step-cleared-bkpt`) |
+| Purpose | Stepping or resuming from an address whose hardware breakpoint was just cleared, on a branch to itself, no longer skips an instruction on ARMv6-M, ARMv7-M and ARMv8-M cores. |
+| Files | `probe-rs/src/architecture/arm/core/{armv6m.rs, armv7m.rs, armv8m.rs, cortex_m.rs}` and `changelog/fixed-step-over-branch-to-self.md` |
+| Tests | `cortex_m.rs` unit tests |
+| Upstream issue/PR | upstream PR #4447, squash-merged as `6db9db996dca29bb03f7239ee06c0acc6b82f61b` (same `git patch-id --stable`; production lines identical, changelog wording and unit-test shape differ) |
+| Removal condition | remove when the production base contains `6db9db99…` |
+| Kind | probe-rs bug (found by OPI): seen on a Cortex-M0 target; the fix was offered upstream as PR #4447 and merged as `6db9db99…` (Upstream issue/PR row) |
+| opi-hub workaround avoided | a worker-side guard against the PC skip after a cleared breakpoint, which was rated fragile |
+
+### OPI-CMSISDAP-RESYNC — CMSIS-DAP resynchronisation backport
+
+Dropped when the base moved to `0da5ec5c…` (2026-11-09): upstream `444e2ad7…` and `e5552cf3…` are ancestors of the base.
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `f6f4bb60…` |
+| Purpose | A CMSIS-DAP probe resynchronises after a failed command or a reply left over from an earlier session, instead of reading later replies out of step; opening the probe keeps the USB timeout. |
+| Files | `probe-rs/src/probe/cmsisdap/{mod.rs, commands/mod.rs, commands/fake.rs, commands/general/info.rs, commands/transfer/mod.rs}`, `probe-rs/src/probe/usb_util.rs` and six `changelog/` fragments |
+| Tests | `cmsisdap` unit tests over the fake CMSIS-DAP device (`commands/fake.rs`) |
+| Upstream issue/PR | backport of upstream PRs #4171 (`3c30a9ba…`, the `usb_util` change the others build on), #4331 (`a7d8e749…`), #4343 (`e5552cf3…`) and the CMSIS-DAP part of #4404 (`444e2ad7…`, which contains the other two) |
+| Removal condition | remove when the production base contains `444e2ad75ad8c74b612ad5a49651431b5008a402` and `e5552cf37eccaca37c6454c13293d75bce6a9651` |
+| Kind | upstream fix backport: upstream PRs #4171, #4331, #4343 and #4404 (Upstream issue/PR row); the bug was seen in OPI's soak |
+
+### OPI-RESET-STEP — clear the step bits on reset
+
+Dropped when the base moved to `0da5ec5c…` (2026-11-09): upstream `1045a6c1…` (#4635) clears the step bits before both resets on ARMv6-M, ARMv7-M and ARMv8-M and is an ancestor of the base. The host unit test left with the patch (upstream adds a hardware smoke test only); a hardware reset-after-step check is the proof.
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `0804286c…` |
+| Purpose | `step()` leaves `C_STEP` and `C_MASKINTS` set in DHCSR and a system reset clears neither; `reset()` and `reset_and_halt()` now clear both (keeping `C_DEBUGEN`) so the core does not come out of reset single-stepping with interrupts masked. |
+| Files | `probe-rs/src/architecture/arm/core/{armv6m.rs, armv7m.rs, armv8m.rs}`, `probe-rs/src/probe/fake_probe.rs` and `changelog/fixed-reset-after-step.md` |
+| Tests | `fake_probe.rs` unit test `reset_after_a_step_clears_the_step_and_mask_bits` (both resets, ARMv6-M, ARMv7-M, ARMv8-M). It replaces the worker's reset-run workaround and that workaround's proof `hub.worker.reset-runs-after-step` (retired); on a Cortex-M0 target a reset after a halt, and after a step, leaves the core running (seen on hardware, in hil runs and a soak) |
+| Upstream issue/PR | none; fixed in this fork first |
+| Removal condition | remove when the production base contains an upstream fix that clears both bits on reset |
+| Kind | probe-rs bug (found by OPI): `debug.reset` after a step left the core single-stepping on hardware; still present upstream there |
+| opi-hub workaround avoided | the worker's reset-run workaround and its proof `hub.worker.reset-runs-after-step`, both retired by this patch (Tests row) |
+
+### OPI-STLINK-WINUSB-DRAIN — drain an ST-LINK whose USB reset is unsupported
+
+Dropped when the base moved to `0da5ec5c…` (2026-11-09): upstream `bd0a0e0e…` is an ancestor of the base.
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `acc935cc…` |
+| Purpose | When an ST-LINK's USB device reset returns `Unsupported` (nusb on Windows WinUSB), the stale replies are read and dropped until the pipe is quiet for 100 ms or 64 KiB is read, and the open goes on; before, every later open failed until a replug. Other reset errors are returned as before. |
+| Files | `probe-rs/src/probe/stlink/usb_interface.rs` and `changelog/fixed-stlink-winusb-recovery.md` |
+| Tests | none on the host: the ST-LINK mock sits above `StLinkUsbDevice`; the two timing values are measured on hardware |
+| Upstream issue/PR | upstream #4428, commit `bd0a0e0e1960df779a453fb5e2c9921743395479`, picked unchanged (equal patch-id) |
+| Removal condition | remove when an upstream release the pin adopts contains `bd0a0e0e1` |
+| Kind | probe-rs bug (upstream fix taken early): a killed session wedged an ST-LINK on Windows |
+| opi-hub workaround avoided | none (the hub half stops a worker instead of killing it) |
+
+### OPI-CMSISDAP-FULL-PACKET — CMSIS-DAP v2 transfers that end on a full USB packet
+
+Dropped when the base moved to `0da5ec5c…` (2026-11-09): upstream `9504696b…` is an ancestor of the base.
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `14a5e11d…` |
+| Purpose | A CMSIS-DAP v2 read asks for one packet at a time and skips a zero-length packet after a full reply; a command shorter than the packet size that ends on a full USB packet gets a zero-length packet after it. |
+| Files | `probe-rs/src/probe/cmsisdap/commands/mod.rs` and `changelog/fixed-cmsisdap-full-packet-reply.md` |
+| Tests | none on the host (the fake probe sits beside `V2`); a packet-boundary hardware case |
+| Upstream issue/PR | upstream #4577, commit `9504696ba6b618ac7872855a427e49a5a7dd46e5`, picked without its two `CmsisDapDevice::Tcp` arms (this base has no TCP transport) |
+| Removal condition | remove when an upstream release the pin adopts contains `9504696ba` |
+| Kind | probe-rs bug (upstream fix taken early) |
+| opi-hub workaround avoided | none |
+
+## Upstream base verification
+
+The pinned base `92325c7a4ec8a9141ba00a03438b055608628135` is an exact upstream master commit.
+It was fetched by its full hash from the official
+upstream remote and checked reachable from that remote's `master` (the
+updater's `--approved-rev` run, verdict `on_master`).
+
+The previous base was the annotated, SSH-signed upstream tag `v0.32.0`:
+
+| Field | Value |
+| --- | --- |
+| Tag object | `52a5afdc0fede0770bb78775ea0038706572bda9` -> commit `48f5e4d53c690a1d40c2454033c6f785b4f4f95c` |
+| Signer | `probe-rs <bot@probe.rs>` |
+| Key | `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGr8+OZiQ6EHlhZcsPbnbkiW0wBtgNYGR2J5SI+QOw9Q` (fingerprint `SHA256:Fr2SYtM099WG/AeQD96o4+KCTSwmFtoJKsa6Rnb7u50`) |
+| Trust source | probe-rs's own release workflows set this key as the signing key in clear text (`.github/workflows/release_crates.yml:55` and `start-release.yml:47` at `v0.32.0`); GitHub reports the tag object `verified: true`, `reason: valid` |
+| Verify | in an upstream clone: `git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=<opi-hub>/provenance/probe-rs-allowed-signers verify-tag v0.32.0`, expected `Good "git" signature for bot@probe.rs` |
+
+A later release is verified the same way before the base moves; a different key
+stops the update and goes to the maintainers. An exact master commit the maintainers
+approve is fetched by full hash, checked reachable from upstream `master`, and
+its approval recorded, before the base moves.
+
+## Fork rules (from the target-data reference)
+
+- Base is an upstream release tag and commit or an exact master commit the maintainers
+  approve; `upstream` names the official repo, `origin` the fork OPI controls.
+  The fork branch is `opi/vX.Y.Z` for a release base,
+  `opi/master-<first 12 hex>` for a master-commit base, or `opi/main` for the
+  cleaned series on the approved base.
+- OPI changes are individual reviewable commits on top of the upstream base;
+  each records purpose, upstream issue/PR, affected modules, tests, and removal
+  condition (above).
+- No unrelated formatting/target/feature churn in the patch stack.
+- Production Cargo manifests pin the exact fork revision; `Cargo.lock` is
+  committed. Generated vendoring may support offline packaging but never
+  replaces the fork/tag/lock as provenance.
+- The patch-stack updater is `py -3 tools/probe_rs_update.py update --release
+  vX.Y.Z` / `--approved-rev <commit> --approval <where it is recorded>` /
+  `--rev <commit>`: it replays this stack onto the upstream target in a
+  disposable repository and reports each commit as applied, already upstream,
+  or conflicted. A `--rev` run is never a production candidate. It is Python
+  because the xtask spawn guard keeps process spawning out of the Rust
+  workspace tools. Moving the pin and reviewing the target changes follow the
+  maintainers' maintenance steps; the moves to `0da5ec5c…` and `92325c7a4…` ran
+  them by hand.
+- No synthetic update rehearsal is claimed.

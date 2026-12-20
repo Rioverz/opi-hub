@@ -1,0 +1,31 @@
+[package]
+name = "opi-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+futures-util.workspace = true
+opi-crash = { path = "../opi-crash" }
+opi-identity = { path = "../opi-identity" }
+opi-protocol = { path = "../opi-protocol" }
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
+
+[dev-dependencies]
+opi-crash = { path = "../opi-crash", features = ["test-support"] }
+opi-hub = { path = "../opi-hub", features = ["test-support"] }
+opi-spawn = { path = "../opi-spawn", features = ["test-support"] }
+rcgen.workspace = true
+rustls = { workspace = true, features = ["tls12"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

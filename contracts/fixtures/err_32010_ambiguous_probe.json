@@ -1,0 +1,17 @@
+{
+  "error": {
+    "code": -32010,
+    "data": {
+      "action": "fix_request",
+      "candidates": [
+        "STM32F072CB",
+        "STM32F072RB"
+      ],
+      "code": "ambiguous_probe",
+      "target_state_uncertain": false
+    },
+    "message": "The probe transport dropped."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

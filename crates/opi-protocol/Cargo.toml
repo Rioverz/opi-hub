@@ -1,0 +1,23 @@
+[package]
+name = "opi-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+base64.workspace = true
+serde.workspace = true
+# Correctly rounded floats so a request reads back as sent
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[features]
+# Probe listing builder (only dev-dependencies turn this on)
+test-support = []
+
+[lints]
+workspace = true

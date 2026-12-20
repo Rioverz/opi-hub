@@ -1,0 +1,18 @@
+{
+  "id": 23,
+  "jsonrpc": "2.0",
+  "result": {
+    "attach_under_reset": true,
+    "debug": true,
+    "flash": true,
+    "hardware_breakpoint_count": 6,
+    "hardware_breakpoints": true,
+    "jtag": true,
+    "max_memory_block_bytes": 16384,
+    "software_breakpoints": true,
+    "swd": true,
+    "trace": false,
+    "watchpoint_count": 0,
+    "watchpoints": false
+  }
+}

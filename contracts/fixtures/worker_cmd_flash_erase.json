@@ -1,0 +1,10 @@
+{
+  "body": {
+    "authorize_destructive": false,
+    "command": "flash_erase",
+    "region": "main"
+  },
+  "generation": 1,
+  "request_id": 19,
+  "version": 19
+}

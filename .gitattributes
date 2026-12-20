@@ -1,0 +1,6 @@
+# The checks compare LF bytes (rustfmt Unix newlines, mutation anchors,
+# pinned hashes), so every checkout gets LF.
+* text=auto eol=lf
+
+# Generator-owned production artifacts are verified byte for byte; never
+# convert their line endings on checkout or commit.

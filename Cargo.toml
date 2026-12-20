@@ -1,0 +1,107 @@
+[workspace]
+members = [
+    "crates/opi-protocol",
+    "crates/opi-os-security",
+    "crates/opi-hub",
+    "crates/opi-worker-runtime",
+    "crates/opi-probe-rs-worker",
+    "crates/opi-client",
+    "crates/opi-client-test",
+    "crates/opi-crash",
+    "crates/opi-crash-resolve",
+    "crates/opi-identity",
+    "crates/opi-scripted-worker",
+    "crates/opi-spawn",
+    "crates/opi-target-catalog",
+    "crates/opi-symbols",
+    "crates/opi-test-dial",
+    "xtask",
+]
+default-members = [
+    "crates/opi-protocol",
+    "crates/opi-os-security",
+    "crates/opi-hub",
+    "crates/opi-worker-runtime",
+    "crates/opi-probe-rs-worker",
+    "crates/opi-client",
+    "crates/opi-client-test",
+    "crates/opi-crash",
+    "crates/opi-identity",
+    "crates/opi-spawn",
+    "crates/opi-target-catalog",
+    "crates/opi-symbols",
+    "xtask",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.9.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/Rioverz/opi"
+
+[workspace.dependencies]
+base64 = "0.22.1"
+bincode = { version = "2", features = ["serde"] }
+dhat = "0.3.3"
+fs4 = { version = "1.1.0", default-features = false }
+futures-util = "0.3.31"
+getrandom = "0.3.4"
+log = "0.4.34"
+nusb = "0.2.7"
+object = { version = "0.39.1", default-features = false, features = ["read_core", "elf", "std"] }
+probe-rs = { git = "https://github.com/Rioverz/opi-engine", rev = "71b04b3cd3197fabd60ca6feb3883825d836f6b9", version = "=0.32.0" }
+probe-rs-debug = { git = "https://github.com/Rioverz/opi-engine", rev = "71b04b3cd3197fabd60ca6feb3883825d836f6b9" }
+probe-rs-gdb = { git = "https://github.com/Rioverz/opi-engine", rev = "71b04b3cd3197fabd60ca6feb3883825d836f6b9" }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+# opi-hub identity key and certificate (ring backend only)
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+# TLS 1.3 with the ring provider only, never aws-lc-rs
+rustls = { version = "0.23.47", default-features = false, features = ["ring", "std"] }
+rustls-pki-types = "1.13.2"
+rustls-webpki = { version = "0.103.16", default-features = false, features = ["alloc", "ring"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.157"
+serde_yaml = "0.9.34"
+sha2 = "0.10.9"
+tempfile = "3.23.0"
+thiserror = "2.0.17"
+time = "0.3.53"
+tokio = { version = "1.47.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring"] }
+tokio-tungstenite = "0.28.0"
+tracing = "0.1.44"
+yaml_serde = "0.10.7"
+
+# Upstream probe-rs commit under the fork above, ignored by Cargo
+[workspace.metadata.probe-rs-fork]
+upstream-revision = "92325c7a4ec8a9141ba00a03438b055608628135"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Child processes only in crates/opi-spawn (see clippy.toml)
+disallowed_methods = { level = "forbid", priority = 1 }
+disallowed_types = { level = "forbid", priority = 1 }
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+# Dependency line tables only so the CI disk holds the suite
+[profile.dev.package."*"]
+debug = "line-tables-only"
+
+[profile.release]
+# Line tables for crash resolve, split out by the Linux release tool
+debug = "line-tables-only"
+strip = "none"
+
+# Profile of dist builds
+[profile.dist]
+inherits = "release"
+lto = "thin"

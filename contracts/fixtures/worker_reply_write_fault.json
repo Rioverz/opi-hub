@@ -1,0 +1,13 @@
+{
+  "body": {
+    "address": 536870928,
+    "code": "access_fault",
+    "completed_bytes": 16,
+    "message": "write faulted at 0x20000010",
+    "reply": "write_fault",
+    "target_state_uncertain": false
+  },
+  "generation": 1,
+  "request_id": 10,
+  "version": 19
+}

@@ -1,0 +1,11 @@
+{
+  "body": {
+    "bytes_done": 2048,
+    "reply": "flash_progress",
+    "stage": "program",
+    "total_bytes": 4096
+  },
+  "generation": 1,
+  "request_id": 18,
+  "version": 19
+}

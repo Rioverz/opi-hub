@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "method": "hub.stopping",
+  "params": {
+    "sessions": [],
+    "stop": {
+      "authority": "none",
+      "caller": {
+        "kind": "signal"
+      },
+      "forced": false
+    }
+  }
+}

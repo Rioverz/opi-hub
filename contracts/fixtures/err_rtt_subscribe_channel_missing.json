@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": -32012,
+    "data": {
+      "action": "fix_request",
+      "code": "rtt_channel_missing",
+      "target_state_uncertain": false
+    },
+    "message": "the RTT control block does not list this up channel"
+  },
+  "id": 30,
+  "jsonrpc": "2.0"
+}

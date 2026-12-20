@@ -1,0 +1,177 @@
+//! Debug methods (params checked into worker commands)
+
+use opi_protocol::AccessWidth;
+
+use super::*;
+
+// Check halt and reset_halt timeout_ms range before session read
+fn halt_timeout(id: &RpcId, params: Option<&Value>) -> Result<u64, Box<RpcResponse>> {
+    halt_timeout_ms(params).ok_or_else(|| {
+        Box::new(invalid_params(
+            id.clone(),
+            format!(
+                "timeout_ms must be an integer from 0 to {}",
+                opi_protocol::max_halt_timeout_ms()
+            ),
+        ))
+    })
+}
+
+pub(super) fn halt(id: &RpcId, params: Option<&Value>) -> Parsed {
+    Ok(WorkerCommand::Halt {
+        timeout_ms: halt_timeout(id, params)?,
+    })
+}
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "worker_command takes every method's parser in one shape"
+)]
+pub(super) fn run(_: &RpcId, _: Option<&Value>) -> Parsed {
+    Ok(WorkerCommand::Run)
+}
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "worker_command takes every method's parser in one shape"
+)]
+pub(super) fn step(_: &RpcId, _: Option<&Value>) -> Parsed {
+    Ok(WorkerCommand::Step)
+}
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "worker_command takes every method's parser in one shape"
+)]
+pub(super) fn reset(_: &RpcId, _: Option<&Value>) -> Parsed {
+    Ok(WorkerCommand::Reset)
+}
+
+pub(super) fn reset_halt(id: &RpcId, params: Option<&Value>) -> Parsed {
+    Ok(WorkerCommand::ResetHalt {
+        timeout_ms: halt_timeout(id, params)?,
+    })
+}
+
+// Check read length 1 to MAX_MEMORY_BLOCK_BYTES, refuse larger
+// Refuse zero length (still touches a word at unaligned address)
+pub(super) fn read_memory(id: &RpcId, params: Option<&Value>) -> Parsed {
+    if param_u64(params, "length")
+        .and_then(|value| usize::try_from(value).ok())
+        .is_none_or(|length| !(1..=MAX_MEMORY_BLOCK_BYTES).contains(&length))
+    {
+        return Err(Box::new(invalid_params(
+            id.clone(),
+            format!("length must be between 1 and {MAX_MEMORY_BLOCK_BYTES}"),
+        )));
+    }
+    let address = required_u64(id, params, "address")?;
+    let length = param_u64(params, "length")
+        .and_then(|value| usize::try_from(value).ok())
+        .unwrap_or(0);
+    let access_width = access_width(id, params, address, length, "length")?;
+    Ok(WorkerCommand::ReadMemory {
+        address,
+        length,
+        access_width,
+    })
+}
+
+// Write 1 to MAX_MEMORY_BLOCK_BYTES decoded (same cap as reads)
+// Refuse larger, never split, and empty before address
+pub(super) fn write_memory(id: &RpcId, params: Option<&Value>) -> Parsed {
+    match param_bytes(params, "data") {
+        Some(data) if data.len() > MAX_MEMORY_BLOCK_BYTES => Err(Box::new(invalid_params(
+            id.clone(),
+            format!("data must be at most {MAX_MEMORY_BLOCK_BYTES} bytes"),
+        ))),
+        Some(data) => {
+            refuse_empty_data(id, &data)?;
+            let address = required_u64(id, params, "address")?;
+            let access_width = access_width(id, params, address, data.len(), "data length")?;
+            Ok(WorkerCommand::WriteMemory {
+                address,
+                data,
+                access_width,
+            })
+        }
+        None => Err(Box::new(invalid_params(id.clone(), "data must be base64"))),
+    }
+}
+
+// Check access_width 8, 16 or 32, address and length aligned to it
+// Refuse null as a bad width, only absent means no width
+fn access_width(
+    id: &RpcId,
+    params: Option<&Value>,
+    address: u64,
+    length: usize,
+    length_name: &str,
+) -> Result<Option<AccessWidth>, Box<RpcResponse>> {
+    let Some(value) = params.and_then(|params| params.get("access_width")) else {
+        return Ok(None);
+    };
+    let refuse = |message: String| Box::new(invalid_params(id.clone(), message));
+    let width = value
+        .as_u64()
+        .and_then(|bits| AccessWidth::try_from(bits).ok())
+        .ok_or_else(|| refuse("access_width must be 8, 16 or 32".to_owned()))?;
+    let aligned = |value: u64| value.is_multiple_of(width.bytes());
+    if !aligned(address) || !u64::try_from(length).is_ok_and(aligned) {
+        return Err(refuse(format!(
+            "address and {length_name} must be multiples of {} bytes for access_width {}",
+            width.bytes(),
+            width.bits()
+        )));
+    }
+    Ok(Some(width))
+}
+
+pub(super) fn read_register(id: &RpcId, params: Option<&Value>) -> Parsed {
+    let name = required_str(id, params, "name")?;
+    Ok(WorkerCommand::ReadRegister { name })
+}
+
+pub(super) fn write_register(id: &RpcId, params: Option<&Value>) -> Parsed {
+    let value = required_u64(id, params, "value")?;
+    let name = required_str(id, params, "name")?;
+    Ok(WorkerCommand::WriteRegister { name, value })
+}
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "worker_command takes every method's parser in one shape"
+)]
+pub(super) fn list_registers(_: &RpcId, _: Option<&Value>) -> Parsed {
+    Ok(WorkerCommand::ListRegisters)
+}
+
+pub(super) fn breakpoint_set(id: &RpcId, params: Option<&Value>) -> Parsed {
+    // Check kind before capability gate
+    let kind = required_enum::<BreakpointKind>(id, params, "kind", "\"hardware\" or \"software\"")?;
+    let address = required_u64(id, params, "address")?;
+    Ok(WorkerCommand::BreakpointSet { address, kind })
+}
+
+pub(super) fn breakpoint_clear(id: &RpcId, params: Option<&Value>) -> Parsed {
+    let address = required_u64(id, params, "address")?;
+    Ok(WorkerCommand::BreakpointClear { address })
+}
+
+pub(super) fn watchpoint_set(id: &RpcId, params: Option<&Value>) -> Parsed {
+    let access =
+        required_enum::<WatchAccess>(id, params, "access", "\"read\", \"write\" or \"access\"")?;
+    let address = required_u64(id, params, "address")?;
+    if address % WATCHPOINT_WORD_BYTES != 0 {
+        return Err(Box::new(invalid_params(
+            id.clone(),
+            format!("address must be a multiple of {WATCHPOINT_WORD_BYTES}"),
+        )));
+    }
+    Ok(WorkerCommand::WatchpointSet { address, access })
+}
+
+pub(super) fn watchpoint_clear(id: &RpcId, params: Option<&Value>) -> Parsed {
+    let address = required_u64(id, params, "address")?;
+    Ok(WorkerCommand::WatchpointClear { address })
+}

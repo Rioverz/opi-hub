@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": -32027,
+    "data": {
+      "action": "stop",
+      "code": "origin_rejected",
+      "target_state_uncertain": false
+    },
+    "message": "The WebSocket Origin is not on the allowlist."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

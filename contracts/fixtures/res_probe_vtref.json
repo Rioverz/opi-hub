@@ -1,0 +1,7 @@
+{
+  "id": 21,
+  "jsonrpc": "2.0",
+  "result": {
+    "target_voltage_mv": null
+  }
+}

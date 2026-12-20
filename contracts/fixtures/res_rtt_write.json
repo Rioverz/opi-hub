@@ -1,0 +1,8 @@
+{
+  "id": 33,
+  "jsonrpc": "2.0",
+  "result": {
+    "bytes_written": 16,
+    "channel": 0
+  }
+}

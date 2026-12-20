@@ -1,0 +1,9 @@
+{
+  "body": {
+    "command": "hello",
+    "parent_pid": 4242
+  },
+  "generation": 1,
+  "request_id": 1,
+  "version": 19
+}

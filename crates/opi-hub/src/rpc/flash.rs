@@ -1,0 +1,376 @@
+//! Flash methods (params checked into worker commands)
+
+use std::io::Write as _;
+
+use opi_protocol::{ImageRun, ResetAfterProgram, UserFileAcceptance, WorkerErrorCode};
+use tempfile::{NamedTempFile, TempPath};
+
+use super::*;
+
+/// Image bytes a flash job stages before it takes the session
+pub(super) enum ImageSource {
+    /// `flash.program` image text
+    Base64(String),
+    /// GDB load runs (address and bytes)
+    Runs(Vec<(u64, Vec<u8>)>),
+}
+
+/// One flash write the blocking job stages and sends
+pub(super) struct FlashJob {
+    pub(super) source: ImageSource,
+    pub(super) format: ImageFormat,
+    pub(super) base_address: Option<u64>,
+    pub(super) verify: bool,
+    pub(super) reset: ResetAfterProgram,
+    pub(super) skip_erase: bool,
+}
+
+/// Image folder of an opi-hub (state folder, or a temporary one it owns)
+#[derive(Debug, Default)]
+pub(super) struct ImageDir {
+    folder: OnceLock<ImageFolder>,
+}
+
+#[derive(Debug)]
+enum ImageFolder {
+    State(PathBuf),
+    // opi-hub with no state folder (in-process test Hubs)
+    Owned(tempfile::TempDir),
+}
+
+impl ImageDir {
+    /// `<state_dir>/images` with files left there removed
+    pub(super) fn in_state_dir(state_dir: &Path) -> Self {
+        let dir = state_dir.join("images");
+        crate::lifecycle::sweep_dir(&dir);
+        Self {
+            folder: OnceLock::from(ImageFolder::State(dir)),
+        }
+    }
+
+    // Folder path (a hub with no state folder makes its own once)
+    fn path(&self) -> Result<PathBuf, WorkerError> {
+        let folder = if let Some(folder) = self.folder.get() {
+            folder
+        } else {
+            let made = tempfile::Builder::new()
+                .prefix("opi-hub-images")
+                .tempdir()
+                .map_err(|error| staging_error(&error))?;
+            // Lost race keeps the first folder and drops this one
+            self.folder.get_or_init(|| ImageFolder::Owned(made))
+        };
+        Ok(match folder {
+            ImageFolder::State(dir) => dir.clone(),
+            ImageFolder::Owned(dir) => dir.path().to_path_buf(),
+        })
+    }
+}
+
+/// Image file in the hub image folder (deleted on drop, failure logged)
+pub(super) struct StagedImage {
+    // Taken only by drop
+    file: Option<TempPath>,
+    path: String,
+    bytes: u64,
+    runs: Vec<ImageRun>,
+}
+
+// TempPath drop ignores a failed delete (the sweep at start clears it)
+impl Drop for StagedImage {
+    fn drop(&mut self) {
+        if let Some(file) = self.file.take()
+            && let Err(error) = file.close()
+        {
+            crate::lifecycle::hub_log(&format!("image file not deleted: {error}"));
+        }
+    }
+}
+
+/// Decode (or join runs) and write a private file in `dir`
+///
+///   `invalid_image_encoding`: image text is not base64
+///   `image_staging_failed`: folder or file cannot be made or written
+pub(super) fn stage(dir: &Path, source: ImageSource) -> Result<StagedImage, WorkerError> {
+    let (bytes, runs) = match source {
+        ImageSource::Base64(text) => match BASE64.decode(text) {
+            Ok(bytes) => (bytes, Vec::new()),
+            Err(error) => {
+                return Err(image_error(
+                    WorkerErrorCode::InvalidImageEncoding,
+                    format!("image is not base64: {error}"),
+                ));
+            }
+        },
+        ImageSource::Runs(runs) => joined(runs),
+    };
+    crate::lifecycle::create_private_dir(dir).map_err(|error| staging_error(&error))?;
+    let mut file = NamedTempFile::new_in(dir).map_err(|error| staging_error(&error))?;
+    file.write_all(&bytes)
+        .map_err(|error| staging_error(&error))?;
+    file.flush().map_err(|error| staging_error(&error))?;
+    // Closed here (the worker opens it by path)
+    let file = file.into_temp_path();
+    Ok(StagedImage {
+        path: file.to_string_lossy().into_owned(),
+        file: Some(file),
+        bytes: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+        runs,
+    })
+}
+
+// Runs back to back and their places in the file
+fn joined(runs: Vec<(u64, Vec<u8>)>) -> (Vec<u8>, Vec<ImageRun>) {
+    let mut bytes = Vec::with_capacity(runs.iter().map(|(_, run)| run.len()).sum());
+    let mut placed = Vec::with_capacity(runs.len());
+    for (address, run) in runs {
+        placed.push(ImageRun {
+            address,
+            length: u64::try_from(run.len()).unwrap_or(u64::MAX),
+        });
+        bytes.extend_from_slice(&run);
+    }
+    (bytes, placed)
+}
+
+fn staging_error(error: &std::io::Error) -> WorkerError {
+    image_error(
+        WorkerErrorCode::ImageStagingFailed,
+        format!("image file not written: {error}"),
+    )
+}
+
+// opi-hub refusal in the shape of the worker refusal it replaces
+fn image_error(code: WorkerErrorCode, message: String) -> WorkerError {
+    WorkerError::Typed {
+        code,
+        message,
+        target_state_uncertain: TargetStateKnowledge::Known,
+    }
+}
+
+impl FlashJob {
+    /// Check session and control, stage the image, then send the command
+    ///
+    /// Refusals before staging answer as for any command (no file written)
+    /// The file goes once the command ended, whatever its outcome
+    pub(super) fn run(
+        self,
+        state: &RpcState,
+        credential: &ConnectionCredential,
+        method: Method,
+        id: RpcId,
+        session: SessionId,
+        received: std::time::Instant,
+    ) -> RpcResponse {
+        self.run_with(state, credential, method, id, session, received, None, None)
+    }
+
+    /// As `run`, with a mutation grant for the gate (user file acceptance)
+    /// and the request start cutoff
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mutation grant and start cutoff go beside the job"
+    )]
+    pub(super) fn run_with(
+        self,
+        state: &RpcState,
+        credential: &ConnectionCredential,
+        method: Method,
+        id: RpcId,
+        session: SessionId,
+        received: std::time::Instant,
+        grant: Option<&MutationGrant>,
+        cutoff: Option<std::time::Instant>,
+    ) -> RpcResponse {
+        let FlashJob {
+            source,
+            format,
+            base_address,
+            verify,
+            reset,
+            skip_erase,
+        } = self;
+        let command = |image_path, runs| WorkerCommand::FlashProgram {
+            image_path,
+            format,
+            base_address,
+            verify,
+            runs,
+            reset,
+            skip_erase,
+        };
+        let unstaged = command(String::new(), Vec::new());
+        if let Err(error) =
+            state.with_hub(|h| h.check_session_write(session, credential, method, &unstaged, grant))
+        {
+            return session_reply(id, &error, method);
+        }
+        let staged = match state.images.path().and_then(|dir| stage(&dir, source)) {
+            Ok(staged) => staged,
+            Err(error) => return session_reply(id, &error.into(), method),
+        };
+        let bytes = staged.bytes;
+        execute_worker(
+            state,
+            credential,
+            method,
+            id,
+            session,
+            command(staged.path.clone(), staged.runs.clone()),
+            grant,
+            received,
+            cutoff,
+            Some(bytes),
+        )
+    }
+}
+
+/// flash.program: params checked here, staging and command in the job
+pub(super) fn program_job(caller: Caller<'_>, request: RpcRequest) -> Dispatched {
+    if let Some(refused) = super::operation::start_refusal(caller, &request.id) {
+        return refused;
+    }
+    let (id, params) = (request.id, request.params.as_ref());
+    // Check method params first, then session
+    let (job, acceptance) = match program(&id, params)
+        .and_then(|job| accept_failed_checks(&id, params).map(|acceptance| (job, acceptance)))
+    {
+        Ok(parsed) => parsed,
+        Err(refused) => return (*refused).into(),
+    };
+    let grant = acceptance.map(|acceptance| MutationGrant {
+        erase_token: None,
+        acceptance: Some(acceptance),
+    });
+    let Some(session) = session_id(params) else {
+        return invalid_params(id, "session_id required").into();
+    };
+    let state = caller.state.clone();
+    let credential = caller.credential.clone();
+    let method = caller.method;
+    let cutoff = caller.cutoff;
+    let received = std::time::Instant::now();
+    let reply_id = id.clone();
+    Dispatched::Blocking {
+        id,
+        job: Box::new(move || {
+            Blocked::Reply(job.run_with(
+                &state,
+                &credential,
+                method,
+                reply_id,
+                session,
+                received,
+                grant.as_ref(),
+                cutoff,
+            ))
+        }),
+    }
+}
+
+// base_address absent or null for elf and hex, required for raw
+// Refuse other non-integer before write (never read as no address)
+fn program(id: &RpcId, params: Option<&Value>) -> Result<FlashJob, Box<RpcResponse>> {
+    if params
+        .and_then(|params| params.get("base_address"))
+        .is_some_and(|value| !value.is_null() && value.as_u64().is_none())
+    {
+        return Err(Box::new(invalid_params(
+            id.clone(),
+            "base_address must be a non-negative integer or null",
+        )));
+    }
+    let image = required_str(id, params, "image")?;
+    let format = required_enum::<ImageFormat>(id, params, "format", "\"elf\", \"hex\" or \"raw\"")?;
+    let base_address = param_u64(params, "base_address");
+    if matches!(format, ImageFormat::Raw) && base_address.is_none() {
+        return Err(Box::new(invalid_params(
+            id.clone(),
+            "base_address is required for format raw",
+        )));
+    }
+    Ok(FlashJob {
+        source: ImageSource::Base64(image),
+        format,
+        base_address,
+        verify: params
+            .and_then(|p| p.get("verify"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        reset: ResetAfterProgram::Run,
+        skip_erase: false,
+    })
+}
+
+// flash.erase command and grant (erase token, acceptance), opi-hub gate
+pub(super) fn erase(
+    id: &RpcId,
+    params: Option<&Value>,
+) -> Result<(WorkerCommand, Option<MutationGrant>), Box<RpcResponse>> {
+    let region = required_enum::<FlashRegion>(
+        id,
+        params,
+        "region",
+        "\"main\", \"option\", \"otp\" or \"external\"",
+    )?;
+    // Leave missing token to gate, other shape (null too) is bad param
+    let erase_token = match params.and_then(|p| p.get("erase_token")) {
+        None => None,
+        Some(token) => match EraseToken::deserialize(token) {
+            Ok(token) => Some(token),
+            Err(_) => {
+                return Err(Box::new(invalid_params(
+                    id.clone(),
+                    "erase_token must be {\"target\": string, \"region\": \"main\", \"option\", \"otp\" or \"external\"}",
+                )));
+            }
+        },
+    };
+    let acceptance = accept_failed_checks(id, params)?;
+    // opi-hub sets worker bool (only gate-checked erase reaches worker)
+    Ok((
+        WorkerCommand::FlashErase {
+            region,
+            authorize_destructive: true,
+        },
+        Some(MutationGrant {
+            erase_token,
+            acceptance,
+        }),
+    ))
+}
+
+// Optional accept_failed_checks (null or other shape is bad param)
+fn accept_failed_checks(
+    id: &RpcId,
+    params: Option<&Value>,
+) -> Result<Option<UserFileAcceptance>, Box<RpcResponse>> {
+    let Some(acceptance) = params.and_then(|p| p.get("accept_failed_checks")) else {
+        return Ok(None);
+    };
+    UserFileAcceptance::deserialize(acceptance)
+        .map(Some)
+        .map_err(|_| {
+            Box::new(invalid_params(
+                id.clone(),
+                format!(
+                    "accept_failed_checks must be {{\"target\": string, \"checks\": a list of {}}}",
+                    check_words()
+                ),
+            ))
+        })
+}
+
+// Acceptance check words as quoted list (a, b or c)
+fn check_words() -> String {
+    let count = opi_protocol::UserFileCheck::ALL.len();
+    let mut words = String::new();
+    for (index, check) in opi_protocol::UserFileCheck::ALL.iter().enumerate() {
+        if index > 0 {
+            words.push_str(if index + 1 == count { " or " } else { ", " });
+        }
+        words.push_str(&json!(check).to_string());
+    }
+    words
+}

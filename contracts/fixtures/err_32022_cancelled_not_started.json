@@ -1,0 +1,26 @@
+{
+  "error": {
+    "code": -32022,
+    "data": {
+      "action": "stop",
+      "code": "cancelled",
+      "last_progress": {
+        "bytes_done": 256,
+        "stage": "program",
+        "total_bytes": 1024
+      },
+      "next_step": "flash.program",
+      "stop": {
+        "authority": "none",
+        "caller": {
+          "kind": "signal"
+        },
+        "forced": true
+      },
+      "target_state_uncertain": false
+    },
+    "message": "The operation was cancelled."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

@@ -1,0 +1,113 @@
+{
+  "$defs": {
+    "ErrorAction": {
+      "enum": [
+        "retry",
+        "retry_later",
+        "check_target",
+        "acquire_control",
+        "reattach",
+        "replug_probe",
+        "fix_request",
+        "fix_setup",
+        "confirm",
+        "stop"
+      ],
+      "type": "string"
+    },
+    "ErrorOrigin": {
+      "enum": [
+        "request",
+        "hub",
+        "worker",
+        "probe_rs",
+        "probe",
+        "target"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "AccessFault": {
+      "const": -32030
+    },
+    "CapabilityUnavailable": {
+      "const": -32021
+    },
+    "CommandOutcomeUnknown": {
+      "const": -32016
+    },
+    "DebugUnitsExhausted": {
+      "const": -32031
+    },
+    "DetectionFailed": {
+      "const": -32015
+    },
+    "FlashGateRejected": {
+      "const": -32019
+    },
+    "FlashResetFailed": {
+      "const": -32028
+    },
+    "Forbidden": {
+      "const": -32032
+    },
+    "InternalError": {
+      "const": -32603
+    },
+    "InvalidParams": {
+      "const": -32602
+    },
+    "InvalidRequest": {
+      "const": -32600
+    },
+    "InvalidState": {
+      "const": -32012
+    },
+    "MethodNotFound": {
+      "const": -32601
+    },
+    "NoController": {
+      "const": -32011
+    },
+    "OperationCancelled": {
+      "const": -32022
+    },
+    "OperationTimeout": {
+      "const": -32023
+    },
+    "OriginRejected": {
+      "const": -32027
+    },
+    "ParseError": {
+      "const": -32700
+    },
+    "ProtocolMismatch": {
+      "const": -32014
+    },
+    "QueueFull": {
+      "const": -32024
+    },
+    "TargetLocked": {
+      "const": -32029
+    },
+    "TargetRecovering": {
+      "const": -32017
+    },
+    "TargetRecoveryFailed": {
+      "const": -32018
+    },
+    "TransportLoss": {
+      "const": -32010
+    },
+    "UnknownTarget": {
+      "const": -32013
+    },
+    "WorkerCrashed": {
+      "const": -32025
+    }
+  },
+  "title": "opi-hub error codes",
+  "type": "object"
+}

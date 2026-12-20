@@ -1,0 +1,11 @@
+{
+  "id": 4,
+  "jsonrpc": "2.0",
+  "method": "session.force_control",
+  "params": {
+    "approval": "interactive",
+    "client_id": "gdb",
+    "reason": "bench reset",
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": -32012,
+    "data": {
+      "action": "fix_request",
+      "code": "breakpoint_not_set",
+      "origin": "hub",
+      "target_state_uncertain": false
+    },
+    "message": "The operation is invalid in the current session state."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

@@ -1,0 +1,12 @@
+{
+  "body": {
+    "address": -1,
+    "code": "access_fault",
+    "message": "read faulted",
+    "reply": "read_fault",
+    "target_state_uncertain": false
+  },
+  "generation": 1,
+  "request_id": 42,
+  "version": 19
+}

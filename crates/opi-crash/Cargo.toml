@@ -1,0 +1,33 @@
+[package]
+name = "opi-crash"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+backtrace = "=0.3.77"
+findshlibs = "=0.10.2"
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+opi-os-security = { path = "../opi-os-security" }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "=0.32.0", features = ["fs", "user", "dir"] }
+
+[features]
+# Turns on test_support, only dev-dependencies may enable it
+test-support = []
+
+[dev-dependencies]
+opi-spawn = { path = "../opi-spawn", features = ["test-support"] }
+
+# Well-known SIDs for the Windows account map test
+[target.'cfg(windows)'.dev-dependencies]
+opi-os-security = { path = "../opi-os-security", features = ["test-support"] }
+
+[lints]
+workspace = true

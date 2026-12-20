@@ -1,0 +1,11 @@
+{
+  "body": {
+    "reply": "status",
+    "reset_seen": false,
+    "run_state": "halted",
+    "stop_reason": "breakpoint"
+  },
+  "generation": 1,
+  "request_id": 23,
+  "version": 19
+}

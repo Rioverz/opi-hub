@@ -1,0 +1,17 @@
+[package]
+name = "opi-spawn"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+opi-protocol = { path = "../opi-protocol" }
+
+[features]
+# WorkerProgram::scripted and rerun_test, for dev-dependencies only
+test-support = []
+
+[lints]
+workspace = true

@@ -1,0 +1,150 @@
+# opi-hub
+
+opi-hub is the host service that talks to your debug probe. Tools on your PC use it to halt, flash and read a microcontroller through one local connection.
+
+[![version](https://img.shields.io/github/v/release/Rioverz/opi?label=version)](https://github.com/Rioverz/opi/releases)
+[![licence](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
+[![build](https://github.com/Rioverz/opi-hub/actions/workflows/linux-suite.yml/badge.svg?branch=main)](https://github.com/Rioverz/opi-hub/actions/workflows/linux-suite.yml)
+
+It is the Rust service at the centre of OPI. The opi-cli command-line client and the opi-mcp server for AI agents both connect to it. The OPI umbrella README shows how the parts fit together.
+
+## What it does
+
+- Serves a WebSocket JSON-RPC API on the loopback address. The shapes are defined in `tools/build_contract.py` and generated into [`contracts/openrpc.json`](contracts/openrpc.json). [`docs/CONTRACTS.md`](docs/CONTRACTS.md) says what is contract and how it may change.
+- Sends every target operation through a supervised probe worker that runs OPI's debug engine (exact revision pinned in `Cargo.toml`). There is no other path to a target.
+- Gives one client at a time control of a session: run control, registers, memory, breakpoints, watchpoints and flash. Other clients observe.
+- Streams SEGGER RTT text from the target ([RTT](#rtt)).
+- Saves every session to a file you can replay ([Session files](docs/session-files.md)).
+- Reports each probe's connection state, so a USB permission or driver problem shows up before an attach fails ([Probe access](#probe-access)).
+
+## Chips and probes
+
+OPI's built-in chip list is the one its debug engine ships. OPI also reaches the probes that engine supports and chips described by a user target file. It does not limit targets by processor architecture.
+
+**Tested on:** boards with Arm Cortex-M0, M0+, M4, M7 and M33 cores; the [results page](https://github.com/Rioverz/opi#supported-hardware) lists each board, probe and wire protocol. OPI should work with any Arm Cortex-M chip that [probe-rs supports](https://probe.rs/targets/) as of version 0.32, the one OPI ships. The list is what we ran, not a limit.
+
+Known limits:
+
+- **Attach.** Every chip in the built-in chip list attaches the same way, whatever its architecture; OPI keeps no list of supported chips of its own. With no `--target`, the debug engine's own detection picks the chip. When it names no single chip, the attach fails `not_detected` and you name the chip with `--target`. OPI reads nothing from the chip before the attach.
+- **User target files.** A chip named from a user target file attaches with its identity marked `identity_unverified`, and an erase needs a token that says so.
+- **Flash program.** It works on any chip whose flash the debug engine lists and one of its flash algorithms covers. A region no algorithm covers is refused `unsupported_flash_region`.
+- **Erase of main flash.** It needs a flash region the debug engine marks as boot memory. Without one it is refused `ambiguous_main_flash`.
+- **JTAG.** It reaches a single target on the chain ([JTAG quickstart](docs/jtag.md)). It is tested on Arm Cortex-M4 (STM32F446, at 1 MHz) and Cortex-M7 (STM32H743, at 1, 4 and 12 MHz) with our in-house CMSIS-DAP probe. No commercial probe has been tested on JTAG yet.
+- **Transport default.** A CMSIS-DAP probe whose default is SWD, and an ST-LINK, start on SWD. A JTAG-only chip needs the transport set to JTAG: `opi session attach --transport jtag`, or the MCP attach's `transport`. See the JTAG limit above.
+- **ESP32.** ESP32 chips and the ESP USB-JTAG probe need an add-on that OPI does not include yet.
+
+SEGGER is a trademark of SEGGER Microcontroller GmbH. Raspberry Pi is a trademark of Raspberry Pi Ltd. OPI is not affiliated with, endorsed by or sponsored by any of them. The names appear only to say which hardware works with OPI.
+
+## Install
+
+Linux on x86_64 is the supported platform; aarch64 is planned. The release installer puts `opi-hub`, its probe worker, `opi` and
+`opi-mcp` in `~/.opi/bin`:
+
+```console
+$ curl -fsSL https://rioverz.com/opi/install.sh | sh
+```
+
+The [install page](https://github.com/Rioverz/opi/blob/main/install/README.md) has the install command with a fixed version for CI, how the download is checked, and how to update and uninstall. To build from source instead, see [Build from source](#build-from-source).
+
+## Probe access
+
+On Linux a probe needs a udev rule before a normal user can open it. When a probe cannot be opened, `opi hub doctor` prints the rule and the commands that install it. The rule covers ST-LINK probes and the Raspberry Pi Debug Probe only; any other probe needs a rule of your own.
+
+`probe.list` claims each CMSIS-DAP probe's interface and at once releases it, with no command or transfer sent. If this hub already holds the probe for a session, or is taking it, the probe is listed `in_use` and is not opened.
+
+Probes with no bulk interface (HID only) are never opened. They are listed `available` (or `permission_denied` when this user cannot open them), or `in_use` while this hub holds them.
+
+A probe that opens without trouble is listed `available`. On Linux, a probe that is not listed `available` shows one of these states:
+
+- `permission_denied`: this user has no access, so the probe is not claimed. Install the udev rule `packaging/linux/60-opi.rules`.
+- `busy`: the claim was refused because another process holds the interface.
+- `error`: any other claim failure.
+
+A probe in state `error` is refused by `session.attach` with `driver` before a worker starts.
+
+A `probe.list` made just as another client starts a session on a probe can show that probe `busy` once, for the moment its worker opens it.
+
+## Quick start
+
+After the installer, open a new shell so `~/.opi/bin` is on your `PATH`. Connect a probe wired to your board, then:
+
+```console
+$ opi probe list
+$ opi session attach --target STM32F072RB
+$ opi session detach
+```
+
+opi-cli finds a running hub and starts one when none answers. `opi probe list` prints one row per connected probe with the columns `SELECTOR`, `KIND`, `SERIAL`, `STATE` and `VTREF`. If a probe is listed but cannot be opened, `opi hub doctor` says why. The commands are described in the opi-cli documentation.
+
+To run the hub yourself, start it in a terminal. A source build has only the hub and its worker, so opi-cli comes from the installer or from its own repository. The hub starts its worker from its own directory, so [build](#build-from-source) first:
+
+```console
+$ ./target/debug/opi-hub
+READY wss://127.0.0.1:8391
+```
+
+The port is the first free one of 8391 to 8399. The hub runs until you press Ctrl+C or a client sends `hub.stop`.
+
+To see the hub's version and the debug engine it was built with, run `opi-hub --version`. It starts nothing and prints four lines: the hub version, the API version, the worker protocol version and the debug engine's version and revisions. [Running the hub](docs/run.md#version) names them.
+
+## RTT
+
+This part is for people writing a hub client; `opi rtt` does all of this for you.
+
+A client calls `rtt.subscribe`, then `rtt.read` from a byte offset (or `oldest` or `latest`), and keeps the reply's `next` as its cursor. `rtt.unsubscribe` or closing the connection ends the subscription. The session holder and observers may all subscribe.
+
+While anyone subscribes, the hub reads the target on every status-poll tick (every 100 ms while the core runs). It reads again straight after any read that took the whole 512 bytes. The data goes into a ring per channel, twice the largest read. A slow reader therefore never slows the target or another client; it sees what it missed as `lost`.
+
+- An `rtt.read` that waits (`wait_ms`, up to 10 s) holds its connection's next request, so read RTT on its own connection.
+- When the last subscriber leaves, the hub forgets the control block. The next `rtt.subscribe` attaches again and the reply's `epoch` rises.
+- A target channel in block mode stalls the target while nobody is subscribed.
+
+The session's controller sends bytes to a down channel with `rtt.write`. `channel` defaults to 0, and `data` is base64, 1 to 16384 bytes.
+
+One write takes only what fits in the target's buffer. `bytes_written` may be less than sent, even 0, and the caller resends the rest; the hub never retries. Subscribe first, because a write needs the RTT handle a subscriber makes. Written bytes are never logged.
+
+`docs/session-files.md` says what `log.rtt` records.
+
+## Build from source
+
+You need Git, so Cargo can fetch its pinned git dependencies, and Rust. `rust-toolchain.toml` pins Rust 1.95.0 with clippy and rustfmt; rustup installs it on first use.
+
+```console
+$ cargo fetch --locked      # once; the checks run offline
+$ cargo build --frozen      # the hub, its probe worker and the other default members
+```
+
+Tests need more tools (`cargo-deny`, Python 3.11 or newer). [Contributing](CONTRIBUTING.md#build-and-test) lists them, with the release build and the test commands.
+
+## Configuration
+
+| Option | Environment | What it does |
+| --- | --- | --- |
+| `--port <n>` or `--listen <addr:port>` | `OPI_HUB_PORT`, `OPI_HUB_LISTEN` | Where to listen, on loopback. Default: first free port of 8391 to 8399. The two options conflict. |
+| `--data-dir <path>` | `OPI_HUB_DATA_DIR` | The hub's state folder. Default on Linux: `$XDG_STATE_HOME/opi-hub`, else `~/.local/state/opi-hub`. |
+| `--user-target-dir <path>` | `OPI_HUB_USER_TARGET_DIR` | Folder of user target files. |
+| `--allow-origin <origin>` | | Allow a browser origin. Repeatable. |
+| `--log-values` | | Session files keep memory and register values. |
+| `--allow-unattended-takeover` | | A client may take a session with no person asking. |
+
+How the hub stops, what an empty variable means, the data-folder rules and what a kill during a flash leaves behind are in [Running the hub](docs/run.md).
+
+## More
+
+- [Running the hub](docs/run.md): options, stopping and the data folder.
+- [JTAG quickstart](docs/jtag.md): attach, halt, flash and GDB over JTAG, one target.
+- [Privacy](docs/privacy.md): what OPI sends, listens on and keeps.
+- [Glossary](docs/glossary.md): the words OPI uses.
+- [Contract](docs/CONTRACTS.md): what is contract and how it may change.
+- [Error reasons](docs/ERRORS.md)
+- [Contributing](CONTRIBUTING.md): build, test, workspace crates and maintainer pages.
+
+## Report a bug
+
+Open an issue on the [issue tracker](https://github.com/Rioverz/opi-hub/issues) and fill in the bug form. opi-cli's `opi diagnostics create` writes a report file you can read and then attach. Never attach the key files (`operator.token`, `access.key`, `hub-identity.key`). Attach `hub.log`, session files or the data folder only when a maintainer asks for them.
+
+Report a security problem privately, as [SECURITY.md](SECURITY.md) says, not in a public issue.
+
+## Licence
+
+Licensed under `Apache-2.0` (`LICENSE`). Third-party notices: `THIRD_PARTY_NOTICES.md`.

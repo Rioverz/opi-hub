@@ -1,0 +1,11 @@
+{
+  "id": 2,
+  "jsonrpc": "2.0",
+  "method": "session.attach",
+  "params": {
+    "client_id": "cli",
+    "probe": "dap:0",
+    "target": "STM32F072RB",
+    "transport": "halted"
+  }
+}

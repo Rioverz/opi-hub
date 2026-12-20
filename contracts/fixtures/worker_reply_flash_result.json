@@ -1,0 +1,12 @@
+{
+  "body": {
+    "bytes_written": 4096,
+    "outcome": "verified",
+    "reply": "flash_result",
+    "restarted": true,
+    "rtt_control_block": 536870912
+  },
+  "generation": 1,
+  "request_id": 18,
+  "version": 19
+}

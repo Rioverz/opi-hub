@@ -1,0 +1,22 @@
+[package]
+name = "opi-worker-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+opi-crash = { path = "../opi-crash" }
+opi-protocol = { path = "../opi-protocol" }
+serde_json.workspace = true
+
+[dev-dependencies]
+opi-spawn = { path = "../opi-spawn", features = ["test-support"] }
+
+[features]
+# Test answers and exit hook for scripted worker (off in production)
+test-support = []
+
+[lints]
+workspace = true

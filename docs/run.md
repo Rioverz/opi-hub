@@ -1,0 +1,52 @@
+# Running the hub
+
+This page covers starting and stopping `opi-hub` and every start-up option. It is for anyone who runs the hub by hand or inside a script.
+
+## Start
+
+The hub starts the worker from its own directory, so build first.
+
+```console
+$ ./target/debug/opi-hub
+READY wss://127.0.0.1:<port>
+```
+
+On Windows the binary is `.\target\debug\opi-hub.exe`.
+
+## Stop
+
+The hub runs until a stop signal or a client's `hub.stop`: SIGINT (Ctrl+C) or SIGTERM on Unix, Ctrl+C or Ctrl+Break in a terminal on Windows. A hub that opi-cli starts on Windows has no console; stop it with `opi hub stop`.
+
+A stop waits for a flash to pass its safe point. A kill before the stop ends cuts the stop and that flash, leaves the target state uncertain, and the next hub reports the unsettled flash. These count as such a kill: SIGKILL, a container stop after its wait, and a console close after about 5 s.
+
+## Options
+
+| Option | Environment | Meaning |
+| --- | --- | --- |
+| `--port <n>` | `OPI_HUB_PORT` | Listen on this port. Conflicts with `--listen`. |
+| `--listen <addr:port>` | `OPI_HUB_LISTEN` | Listen on this loopback address and port. |
+| `--data-dir <path>` | `OPI_HUB_DATA_DIR` | The hub's data folder (its state folder). |
+| `--user-target-dir <path>` | `OPI_HUB_USER_TARGET_DIR` | Folder of user target files. |
+| `--allow-origin <origin>` | | Allow a browser origin. Repeatable. |
+| `--log-values` | | Session files keep memory and register values. |
+| `--allow-unattended-takeover` | | A client may take a session with no person asking, as `opi control force --yes` does. |
+
+With no port or address, the hub takes the first free port of 8391 to 8399. An empty `OPI_HUB_PORT`, `OPI_HUB_LISTEN` or `OPI_HUB_DATA_DIR` counts as unset.
+
+## The data folder
+
+On Linux and Windows the hub refuses a data folder that belongs to another account and refuses a planted link. A folder open to other accounts is made owner-only. On Windows it also refuses a folder whose parent other accounts may change, so pick one under your user profile.
+
+## Version
+
+`opi-hub --version` prints four lines and exits without starting anything:
+
+1. `opi-hub`
+2. `hub-api`
+3. `worker-ipc`
+4. `probe-rs` (crate version, then the `fork` and `upstream` revisions)
+
+## See also
+
+- [Session files and logs](session-files.md) for what the hub writes while it runs.
+- The [README](../README.md).

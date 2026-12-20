@@ -1,0 +1,17 @@
+{
+  "error": {
+    "code": -32031,
+    "data": {
+      "action": "fix_request",
+      "address": 536870912,
+      "code": "watchpoint_units_exhausted",
+      "completed_bytes": 256,
+      "detail": "scripted worker text",
+      "limit": 6,
+      "target_state_uncertain": false
+    },
+    "message": "No free hardware breakpoint or watchpoint unit."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

@@ -1,0 +1,1649 @@
+{
+  "$defs": {
+    "WorkerCapabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "debug": {
+          "type": "boolean"
+        },
+        "flash": {
+          "type": "boolean"
+        },
+        "hardware_breakpoints": {
+          "type": "boolean"
+        },
+        "trace": {
+          "type": "boolean"
+        },
+        "watchpoints": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "debug",
+        "flash",
+        "hardware_breakpoints",
+        "watchpoints",
+        "trace"
+      ],
+      "type": "object"
+    },
+    "command": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "hello"
+            },
+            "parent_pid": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "command",
+            "parent_pid"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "attach"
+            },
+            "speed_khz": {
+              "maximum": 4294967,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "target": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "transport": {
+              "enum": [
+                "swd",
+                "jtag"
+              ],
+              "type": "string"
+            },
+            "under_reset": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "command",
+            "under_reset"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "detach"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "halt"
+            },
+            "timeout_ms": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "command",
+            "timeout_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "run"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "step"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "reset"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "reset_halt"
+            },
+            "timeout_ms": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "command",
+            "timeout_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "access_width": {
+              "description": "bits per access; the address and the length (for a write, the data length) must be multiples of its bytes, else InvalidParams, and a width the access port cannot do is CapabilityUnavailable. Absent, the probe-rs default access is used",
+              "enum": [
+                8,
+                16,
+                32
+              ],
+              "type": "integer"
+            },
+            "address": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "command": {
+              "const": "read_memory"
+            },
+            "length": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "command",
+            "address",
+            "length"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "access_width": {
+              "description": "bits per access; the address and the length (for a write, the data length) must be multiples of its bytes, else InvalidParams, and a width the access port cannot do is CapabilityUnavailable. Absent, the probe-rs default access is used",
+              "enum": [
+                8,
+                16,
+                32
+              ],
+              "type": "integer"
+            },
+            "address": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "command": {
+              "const": "write_memory"
+            },
+            "data": {
+              "contentEncoding": "base64",
+              "description": "base64-encoded bytes",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "address",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "read_register"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "write_register"
+            },
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "command",
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "list_registers"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "address": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "command": {
+              "const": "breakpoint_set"
+            },
+            "kind": {
+              "enum": [
+                "hardware",
+                "software"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "address",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "address": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "command": {
+              "const": "breakpoint_clear"
+            }
+          },
+          "required": [
+            "command",
+            "address"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "access": {
+              "enum": [
+                "read",
+                "write",
+                "access"
+              ],
+              "type": "string"
+            },
+            "address": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "command": {
+              "const": "watchpoint_set"
+            }
+          },
+          "required": [
+            "command",
+            "address",
+            "access"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "address": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "command": {
+              "const": "watchpoint_clear"
+            }
+          },
+          "required": [
+            "command",
+            "address"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "base_address": {
+              "oneOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "command": {
+              "const": "flash_program"
+            },
+            "format": {
+              "enum": [
+                "elf",
+                "hex",
+                "raw"
+              ],
+              "type": "string"
+            },
+            "image_path": {
+              "type": "string"
+            },
+            "reset": {
+              "enum": [
+                "run",
+                "halt"
+              ],
+              "type": "string"
+            },
+            "runs": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "address": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "length": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "address",
+                  "length"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "skip_erase": {
+              "type": "boolean"
+            },
+            "verify": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "command",
+            "format",
+            "image_path",
+            "verify",
+            "reset"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "authorize_destructive": {
+              "type": "boolean"
+            },
+            "command": {
+              "const": "flash_erase"
+            },
+            "region": {
+              "enum": [
+                "main",
+                "option",
+                "otp",
+                "external"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "region",
+            "authorize_destructive"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "address": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "command": {
+              "const": "flash_erase_range"
+            },
+            "length": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "command",
+            "address",
+            "length"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "cancel"
+            },
+            "target_request_id": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "command",
+            "target_request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "shutdown"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "detect"
+            },
+            "transport": {
+              "enum": [
+                "swd",
+                "jtag"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "status"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "describe_target"
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "const": "rtt_attach"
+            },
+            "scan": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "const": "ram"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "end": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "const": "range"
+                    },
+                    "start": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "start",
+                    "end"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "address": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "const": "exact"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "address"
+                  ],
+                  "type": "object"
+                }
+              ]
+            }
+          },
+          "required": [
+            "command",
+            "scan"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "channel": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "command": {
+              "const": "rtt_poll"
+            },
+            "max_bytes": {
+              "maximum": 16384,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "command",
+            "channel",
+            "max_bytes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "channel": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "command": {
+              "const": "rtt_write"
+            },
+            "data": {
+              "contentEncoding": "base64",
+              "description": "base64-encoded bytes, at most 16384 bytes once decoded",
+              "maxLength": 21848,
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "channel",
+            "data"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "commandEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/command"
+        },
+        "generation": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "request_id": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "const": 19
+        }
+      },
+      "required": [
+        "version",
+        "generation",
+        "request_id",
+        "body"
+      ],
+      "type": "object"
+    },
+    "reply": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "engine": {
+              "type": "string"
+            },
+            "engine_version": {
+              "type": "string"
+            },
+            "reply": {
+              "const": "ready"
+            }
+          },
+          "required": [
+            "reply",
+            "engine",
+            "engine_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "capabilities": {
+              "$ref": "#/$defs/WorkerCapabilities"
+            },
+            "cortex_m": {
+              "type": "boolean"
+            },
+            "flash_step_ms": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "hardware_breakpoint_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "max_memory_block_bytes": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "probe_serial": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ram_regions": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "end": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "start": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "start",
+                  "end"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reply": {
+              "const": "attached"
+            },
+            "speed_khz": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target": {
+              "type": "string"
+            },
+            "transport": {
+              "enum": [
+                "swd",
+                "jtag"
+              ],
+              "type": "string"
+            },
+            "watchpoint_count": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "reply",
+            "target",
+            "transport",
+            "cortex_m"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "initial_state": {
+              "enum": [
+                "running",
+                "halted",
+                "locked_up",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            "reason": {
+              "enum": [
+                "resume_failed",
+                "state_read_failed",
+                "release_step_failed",
+                "release_not_observed"
+              ],
+              "type": "string"
+            },
+            "reply": {
+              "const": "detached"
+            },
+            "resulting_state": {
+              "enum": [
+                "running",
+                "halted",
+                "locked_up",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            "target_state_uncertain": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "reply",
+            "initial_state",
+            "resulting_state",
+            "target_state_uncertain"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reply": {
+              "const": "shutdown"
+            }
+          },
+          "required": [
+            "reply"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reply": {
+              "const": "ack"
+            },
+            "stop_reason": {
+              "enum": [
+                "user_halt",
+                "breakpoint",
+                "watchpoint",
+                "fault",
+                "reset",
+                "step",
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reply"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "address": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "data": {
+              "contentEncoding": "base64",
+              "description": "base64-encoded bytes",
+              "type": "string"
+            },
+            "reply": {
+              "const": "memory"
+            }
+          },
+          "required": [
+            "reply",
+            "address",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "reply": {
+              "const": "register"
+            },
+            "value": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "reply",
+            "name",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "registers": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "available": {
+                    "type": "boolean"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "name",
+                  "value"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reply": {
+              "const": "register_list"
+            }
+          },
+          "required": [
+            "reply",
+            "registers"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bytes_done": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reply": {
+              "const": "flash_progress"
+            },
+            "stage": {
+              "enum": [
+                "fill",
+                "erase",
+                "program",
+                "verify"
+              ],
+              "type": "string"
+            },
+            "total_bytes": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "reply",
+            "stage",
+            "bytes_done",
+            "total_bytes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bytes_written": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "outcome": {
+              "enum": [
+                "programmed",
+                "verified",
+                "verify_failed",
+                "erased"
+              ],
+              "type": "string"
+            },
+            "reply": {
+              "const": "flash_result"
+            },
+            "restarted": {
+              "type": "boolean"
+            },
+            "rtt_control_block": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "warnings": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "reply",
+            "outcome",
+            "bytes_written",
+            "restarted"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "completed_bytes": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reply": {
+              "const": "cancelled"
+            },
+            "target_request_id": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "reply",
+            "target_request_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reply": {
+              "const": "cancel_ack"
+            },
+            "target_request_id": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "will_stop": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "reply",
+            "target_request_id",
+            "will_stop"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "enum": [
+                "access_fault",
+                "already_attached",
+                "ambiguous_main_flash",
+                "breakpoint_cleanup_failed",
+                "core_not_halted",
+                "core_state_unknown",
+                "flash_erase_failed",
+                "flash_failed",
+                "flash_gate_rejected",
+                "image_staging_failed",
+                "invalid_image_encoding",
+                "invalid_worker_state",
+                "not_attached",
+                "probe_disconnected",
+                "probe_failed",
+                "probe_open_failed",
+                "probe_selection_required",
+                "read_failed",
+                "rtt_ambiguous",
+                "rtt_channel_missing",
+                "rtt_corrupted",
+                "rtt_not_attached",
+                "rtt_not_found",
+                "target_attach_failed",
+                "target_locked",
+                "target_lost",
+                "target_not_detected",
+                "target_operation_failed",
+                "transport_mismatch",
+                "transport_select_failed",
+                "transport_unknown",
+                "unsupported_access_width",
+                "unsupported_flash_region",
+                "unsupported_operation",
+                "unsupported_speed",
+                "watchpoint_cleanup_failed",
+                "watchpoint_units_exhausted"
+              ],
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "reply": {
+              "const": "error"
+            },
+            "target_state_uncertain": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "reply",
+            "code",
+            "message",
+            "target_state_uncertain"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reply": {
+              "const": "detected"
+            },
+            "target": {
+              "type": "string"
+            },
+            "transport": {
+              "enum": [
+                "swd",
+                "jtag"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reply",
+            "target",
+            "transport"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reply": {
+              "const": "status"
+            },
+            "reset_seen": {
+              "type": "boolean"
+            },
+            "run_state": {
+              "enum": [
+                "running",
+                "halted",
+                "locked_up"
+              ],
+              "type": "string"
+            },
+            "stop_reason": {
+              "enum": [
+                "user_halt",
+                "breakpoint",
+                "watchpoint",
+                "fault",
+                "reset",
+                "step",
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reply",
+            "run_state",
+            "reset_seen"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "address": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "code": {
+              "enum": [
+                "access_fault",
+                "already_attached",
+                "ambiguous_main_flash",
+                "breakpoint_cleanup_failed",
+                "core_not_halted",
+                "core_state_unknown",
+                "flash_erase_failed",
+                "flash_failed",
+                "flash_gate_rejected",
+                "image_staging_failed",
+                "invalid_image_encoding",
+                "invalid_worker_state",
+                "not_attached",
+                "probe_disconnected",
+                "probe_failed",
+                "probe_open_failed",
+                "probe_selection_required",
+                "read_failed",
+                "rtt_ambiguous",
+                "rtt_channel_missing",
+                "rtt_corrupted",
+                "rtt_not_attached",
+                "rtt_not_found",
+                "target_attach_failed",
+                "target_locked",
+                "target_lost",
+                "target_not_detected",
+                "target_operation_failed",
+                "transport_mismatch",
+                "transport_select_failed",
+                "transport_unknown",
+                "unsupported_access_width",
+                "unsupported_flash_region",
+                "unsupported_operation",
+                "unsupported_speed",
+                "watchpoint_cleanup_failed",
+                "watchpoint_units_exhausted"
+              ],
+              "type": "string"
+            },
+            "completed_bytes": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "message": {
+              "type": "string"
+            },
+            "reply": {
+              "const": "write_fault"
+            },
+            "target_state_uncertain": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "reply",
+            "code",
+            "message",
+            "target_state_uncertain",
+            "address",
+            "completed_bytes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "memory_map_xml": {
+              "type": "string"
+            },
+            "registers": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "bits": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "source": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "single"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "high": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "const": "two_word"
+                          },
+                          "low": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "low",
+                          "high"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "unavailable"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "bits",
+                  "source"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reply": {
+              "const": "target_description"
+            },
+            "target_xml": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reply",
+            "target_xml",
+            "memory_map_xml",
+            "registers"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "address": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "code": {
+              "enum": [
+                "access_fault",
+                "already_attached",
+                "ambiguous_main_flash",
+                "breakpoint_cleanup_failed",
+                "core_not_halted",
+                "core_state_unknown",
+                "flash_erase_failed",
+                "flash_failed",
+                "flash_gate_rejected",
+                "image_staging_failed",
+                "invalid_image_encoding",
+                "invalid_worker_state",
+                "not_attached",
+                "probe_disconnected",
+                "probe_failed",
+                "probe_open_failed",
+                "probe_selection_required",
+                "read_failed",
+                "rtt_ambiguous",
+                "rtt_channel_missing",
+                "rtt_corrupted",
+                "rtt_not_attached",
+                "rtt_not_found",
+                "target_attach_failed",
+                "target_locked",
+                "target_lost",
+                "target_not_detected",
+                "target_operation_failed",
+                "transport_mismatch",
+                "transport_select_failed",
+                "transport_unknown",
+                "unsupported_access_width",
+                "unsupported_flash_region",
+                "unsupported_operation",
+                "unsupported_speed",
+                "watchpoint_cleanup_failed",
+                "watchpoint_units_exhausted"
+              ],
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "reply": {
+              "const": "read_fault"
+            },
+            "target_state_uncertain": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "reply",
+            "code",
+            "message",
+            "target_state_uncertain",
+            "address"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "control_block": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "down_channels": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "size": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "number",
+                  "size"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reply": {
+              "const": "rtt_attached"
+            },
+            "up_channels": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "skip",
+                      "trim",
+                      "block"
+                    ],
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "size": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "number",
+                  "size",
+                  "mode"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "reply",
+            "up_channels",
+            "down_channels"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "channel": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "data": {
+              "contentEncoding": "base64",
+              "description": "base64-encoded bytes",
+              "type": "string"
+            },
+            "lost": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reply": {
+              "const": "rtt_data"
+            }
+          },
+          "required": [
+            "reply",
+            "channel",
+            "data",
+            "lost"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bytes_written": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "channel": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reply": {
+              "const": "rtt_written"
+            }
+          },
+          "required": [
+            "reply",
+            "channel",
+            "bytes_written"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "replyEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/reply"
+        },
+        "generation": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "request_id": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "const": 19
+        }
+      },
+      "required": [
+        "version",
+        "generation",
+        "request_id",
+        "body"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Envelope { version, generation, request_id, body }. The parent matches replies to the outstanding command by (generation, request_id); a stale generation is discarded at runtime. `body` is a discriminated union: commandEnvelope carries a parent->child command, replyEnvelope a child->parent reply. Validate a direction against its specific envelope to reject wrong-direction bodies.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/commandEnvelope"
+    },
+    {
+      "$ref": "#/$defs/replyEnvelope"
+    }
+  ],
+  "title": "opi-hub worker IPC v1 (line-delimited JSON)",
+  "x-worker-code-class": {
+    "access_fault": "refusal",
+    "already_attached": "refusal",
+    "ambiguous_main_flash": "refusal",
+    "breakpoint_cleanup_failed": "refusal",
+    "core_not_halted": "refusal",
+    "core_state_unknown": "refusal",
+    "flash_erase_failed": "refusal",
+    "flash_failed": "refusal",
+    "flash_gate_rejected": "refusal",
+    "image_staging_failed": "refusal",
+    "invalid_image_encoding": "refusal",
+    "invalid_worker_state": "refusal",
+    "not_attached": "refusal",
+    "probe_disconnected": "loss",
+    "probe_failed": "loss",
+    "probe_open_failed": "refusal",
+    "probe_selection_required": "refusal",
+    "read_failed": "refusal",
+    "rtt_ambiguous": "refusal",
+    "rtt_channel_missing": "refusal",
+    "rtt_corrupted": "rtt_gone",
+    "rtt_not_attached": "rtt_gone",
+    "rtt_not_found": "refusal",
+    "target_attach_failed": "refusal",
+    "target_locked": "refusal",
+    "target_lost": "loss",
+    "target_not_detected": "refusal",
+    "target_operation_failed": "refusal",
+    "transport_mismatch": "refusal",
+    "transport_select_failed": "refusal",
+    "transport_unknown": "refusal",
+    "unsupported_access_width": "unavailable",
+    "unsupported_flash_region": "refusal",
+    "unsupported_operation": "refusal",
+    "unsupported_speed": "refusal",
+    "watchpoint_cleanup_failed": "refusal",
+    "watchpoint_units_exhausted": "refusal"
+  }
+}

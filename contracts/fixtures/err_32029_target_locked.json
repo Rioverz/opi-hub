@@ -1,0 +1,17 @@
+{
+  "error": {
+    "code": -32029,
+    "data": {
+      "action": "stop",
+      "address": 536870912,
+      "code": "target_locked",
+      "completed_bytes": 256,
+      "detail": "scripted worker text",
+      "origin": "target",
+      "target_state_uncertain": false
+    },
+    "message": "The target is locked; it refuses debug access."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

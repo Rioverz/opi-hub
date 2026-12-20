@@ -1,0 +1,8 @@
+{
+  "id": 35,
+  "jsonrpc": "2.0",
+  "result": {
+    "millicelsius": 41250,
+    "peak_millicelsius": 47500
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "id": 5,
+  "jsonrpc": "2.0",
+  "result": {
+    "address": 536870912,
+    "data": "3q2+7w==",
+    "truncated": false
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "id": 5,
+  "jsonrpc": "2.0",
+  "method": "debug.read_memory",
+  "params": {
+    "address": 536870912,
+    "length": 4,
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e"
+  }
+}

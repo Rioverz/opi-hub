@@ -1,0 +1,8 @@
+{
+  "id": 12,
+  "jsonrpc": "2.0",
+  "method": "target.search",
+  "params": {
+    "query": "stm32f0"
+  }
+}

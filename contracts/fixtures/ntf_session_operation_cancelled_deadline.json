@@ -1,0 +1,26 @@
+{
+  "jsonrpc": "2.0",
+  "method": "session.operation",
+  "params": {
+    "duration_ms": 1310,
+    "error": {
+      "action": "retry_later",
+      "code": "deadline_exceeded",
+      "target_state_uncertain": false
+    },
+    "error_code": -32023,
+    "event_seq": 18,
+    "operation": {
+      "kind": "debug.read_memory",
+      "operation_id": 14
+    },
+    "origin": {
+      "client_id": "cli",
+      "connection_id": 7,
+      "kind": "rpc"
+    },
+    "phase": "cancelled",
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e",
+    "time_ms": 1710000001000
+  }
+}

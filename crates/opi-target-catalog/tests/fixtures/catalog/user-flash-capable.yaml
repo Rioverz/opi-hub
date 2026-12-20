@@ -1,0 +1,49 @@
+name: OPI User Flash Family
+generated_from_pack: true
+pack_file_release: 1.0.0
+variants:
+  - name: OPI-USER-FLASH
+    cores:
+      - name: main
+        type: armv6m
+        core_access_options: !Arm
+          ap: !v1 0
+    memory_map:
+      - !Nvm
+        name: FLASH
+        range:
+          start: 0x08000000
+          end: 0x08001000
+        cores: [main]
+        access:
+          boot: true
+      - !Ram
+        name: SRAM
+        range:
+          start: 0x20000000
+          end: 0x20001000
+        cores: [main]
+    flash_algorithms: [opi_synthetic]
+flash_algorithms:
+  - name: opi_synthetic
+    description: Synthetic host-only catalog validation algorithm
+    default: true
+    instructions: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==
+    pc_init: 0x1
+    pc_uninit: 0x3
+    pc_program_page: 0x5
+    pc_erase_sector: 0x7
+    pc_erase_all: 0x9
+    data_section_offset: 0x20
+    flash_properties:
+      address_range:
+        start: 0x08000000
+        end: 0x08001000
+      page_size: 0x100
+      erased_byte_value: 0xff
+      program_page_timeout: 100
+      erase_sector_timeout: 3000
+      sectors:
+        - size: 0x400
+          address: 0x0
+    cores: [main]

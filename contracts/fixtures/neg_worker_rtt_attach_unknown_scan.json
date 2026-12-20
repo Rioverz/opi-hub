@@ -1,0 +1,11 @@
+{
+  "body": {
+    "command": "rtt_attach",
+    "scan": {
+      "kind": "elf"
+    }
+  },
+  "generation": 1,
+  "request_id": 45,
+  "version": 19
+}

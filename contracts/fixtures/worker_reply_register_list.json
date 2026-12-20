@@ -1,0 +1,15 @@
+{
+  "body": {
+    "registers": [
+      {
+        "available": true,
+        "name": "pc",
+        "value": 134217728
+      }
+    ],
+    "reply": "register_list"
+  },
+  "generation": 1,
+  "request_id": 13,
+  "version": 19
+}

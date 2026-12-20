@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": -32015,
+    "data": {
+      "action": "stop",
+      "code": "worker_lost",
+      "detail": "scripted worker text",
+      "target_state_uncertain": false
+    },
+    "message": "Target auto-detection failed."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

@@ -1,0 +1,13 @@
+# Child processes start only through crates/opi-spawn
+# Its own clippy.toml empties these lists, workspace forbids both lints
+disallowed-methods = [
+    { path = "std::process::Command::new", reason = "create child processes only through opi-spawn" },
+    { path = "std::process::Command::spawn", reason = "create child processes only through opi-spawn" },
+    { path = "std::process::Command::output", reason = "create child processes only through opi-spawn" },
+    { path = "std::process::Command::status", reason = "create child processes only through opi-spawn" },
+    # Unix only, not resolvable when linting on Windows
+    { path = "std::os::unix::process::CommandExt::exec", reason = "create child processes only through opi-spawn", allow-invalid = true },
+]
+disallowed-types = [
+    { path = "std::process::Command", reason = "create child processes only through opi-spawn" },
+]

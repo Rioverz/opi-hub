@@ -1,0 +1,34 @@
+{
+  "jsonrpc": "2.0",
+  "method": "session.operation",
+  "params": {
+    "error": {
+      "action": "acquire_control",
+      "code": "no_controller",
+      "hold": "gdb",
+      "holder": {
+        "client_id": "gdb",
+        "connection_id": 9,
+        "kind": "gdb",
+        "role": "controller"
+      },
+      "origin": "hub",
+      "since_ms": 1710000000000,
+      "target_state_uncertain": false
+    },
+    "error_code": -32011,
+    "event_seq": 14,
+    "operation": {
+      "kind": "debug.halt",
+      "operation_id": null
+    },
+    "origin": {
+      "client_id": "cli",
+      "connection_id": 7,
+      "kind": "rpc"
+    },
+    "phase": "refused",
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e",
+    "time_ms": 1710000001000
+  }
+}

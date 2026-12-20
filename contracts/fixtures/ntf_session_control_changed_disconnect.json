@@ -1,0 +1,18 @@
+{
+  "jsonrpc": "2.0",
+  "method": "session.control_changed",
+  "params": {
+    "event_seq": 33,
+    "from": {
+      "client_id": "gdb",
+      "connection_id": 9,
+      "kind": "gdb",
+      "role": "controller"
+    },
+    "how": "disconnect",
+    "reason": null,
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e",
+    "time_ms": 1710000001000,
+    "to": null
+  }
+}

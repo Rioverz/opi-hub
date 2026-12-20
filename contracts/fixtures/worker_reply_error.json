@@ -1,0 +1,11 @@
+{
+  "body": {
+    "code": "target_operation_failed",
+    "message": "child exited during program",
+    "reply": "error",
+    "target_state_uncertain": true
+  },
+  "generation": 1,
+  "request_id": 10,
+  "version": 19
+}

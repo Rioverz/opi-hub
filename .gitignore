@@ -1,0 +1,41 @@
+# Rust and build output. Anchor to real Cargo build dirs; do NOT use **/target/,
+# which would also ignore source module directories named `target`.
+/target/
+/dist/
+/coverage/
+*.profraw
+*.profdata
+*.pdb
+*.dSYM/
+*.rs.bk
+
+# Python tooling bytecode
+__pycache__/
+*.pyc
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.local
+*.key
+*.pem
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+*.swo
+/tmp/
+/temp/
+
+# Editors and operating systems
+.vscode/
+.idea/
+*.code-workspace
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Python test caches
+.pytest_cache/

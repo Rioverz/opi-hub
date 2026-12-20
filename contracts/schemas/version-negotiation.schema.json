@@ -1,0 +1,96 @@
+{
+  "$defs": {
+    "FlashBudget": {
+      "description": "flash budget at a reported step: the idle (idle_override_ms, else the step plus step_margin_ms) plus added_ms",
+      "properties": {
+        "added_ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "idle_override_ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "step_margin_ms": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "added_ms",
+        "step_margin_ms"
+      ],
+      "type": "object"
+    },
+    "MethodBudget": {
+      "description": "one method by its wire name. budget_ms absent is a method opi-hub leaves unbounded; flash is present only for flash.program and flash.erase",
+      "properties": {
+        "budget_ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "flash": {
+          "$ref": "#/$defs/FlashBudget"
+        },
+        "method": {
+          "type": "string"
+        },
+        "restarts_on_progress": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "method",
+        "restarts_on_progress"
+      ],
+      "type": "object"
+    },
+    "MethodBudgets": {
+      "description": "opi-hub's own time to answer each method, without the client's transport slack. A client that knows another budgets_version uses its own call bounds",
+      "properties": {
+        "budgets_version": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "methods": {
+          "items": {
+            "$ref": "#/$defs/MethodBudget"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "budgets_version",
+        "methods"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "accepted": {
+      "type": "boolean"
+    },
+    "api_version": {
+      "type": "string"
+    },
+    "budgets": {
+      "$ref": "#/$defs/MethodBudgets"
+    },
+    "min_client_api_version": {
+      "type": "string"
+    },
+    "start_within": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "accepted",
+    "api_version",
+    "min_client_api_version"
+  ],
+  "title": "opi-hub version negotiation",
+  "type": "object"
+}

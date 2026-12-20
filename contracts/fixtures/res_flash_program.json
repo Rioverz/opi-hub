@@ -1,0 +1,14 @@
+{
+  "id": 6,
+  "jsonrpc": "2.0",
+  "result": {
+    "affected_address": 134217728,
+    "affected_region": "main",
+    "bytes_written": 4096,
+    "operation_id": 11,
+    "outcome": "verified",
+    "warnings": [
+      "image bytes 0x08100000-0x081000ff go to DATA, outside boot flash; OPI cannot tell from probe-rs data whether this region is one-time-programmable or protection"
+    ]
+  }
+}

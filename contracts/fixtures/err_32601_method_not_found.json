@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": -32601,
+    "data": {
+      "action": "fix_request",
+      "code": "method_not_found",
+      "origin": "request",
+      "target_state_uncertain": false
+    },
+    "message": "The method does not exist or is not available."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

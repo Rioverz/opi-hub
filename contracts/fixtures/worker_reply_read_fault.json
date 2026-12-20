@@ -1,0 +1,12 @@
+{
+  "body": {
+    "address": 536871936,
+    "code": "access_fault",
+    "message": "read faulted at 0x20000400",
+    "reply": "read_fault",
+    "target_state_uncertain": false
+  },
+  "generation": 1,
+  "request_id": 9,
+  "version": 19
+}

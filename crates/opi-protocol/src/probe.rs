@@ -1,0 +1,139 @@
+//! Client probe facts (`probe.list` listing, `probe.vtref` reading)
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Lenient, ProbeConnectionState};
+
+/// `probe.list` result
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProbeListResult {
+    pub probes: Vec<ProbeIdentity>,
+}
+
+/// One listed probe (contract `ProbeIdentity`)
+///
+/// opi-hub writes all eight members (null where it has nothing)
+/// Reader also takes frames without the optional ones (None or empty)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProbeIdentity {
+    pub selector: String,
+    pub serial: Option<String>,
+    pub firmware_version: Option<String>,
+    pub board_revision: Option<String>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    pub kind: ProbeKind,
+    pub connection_state: Lenient<ProbeConnectionState>,
+    pub target_voltage_mv: Option<u64>,
+}
+
+/// A listed probe as a name match reads it
+pub trait NamedProbe {
+    fn selector(&self) -> &str;
+    fn serial(&self) -> Option<&str>;
+}
+
+impl NamedProbe for ProbeIdentity {
+    fn selector(&self) -> &str {
+        &self.selector
+    }
+
+    fn serial(&self) -> Option<&str> {
+        self.serial.as_deref()
+    }
+}
+
+// So a borrowed listing picks without a clone
+impl<T: NamedProbe + ?Sized> NamedProbe for &T {
+    fn selector(&self) -> &str {
+        (**self).selector()
+    }
+
+    fn serial(&self) -> Option<&str> {
+        (**self).serial()
+    }
+}
+
+/// Probes whose selector is the name, else whose serial is
+pub fn probes_named<P: NamedProbe>(name: &str, probes: impl IntoIterator<Item = P>) -> Vec<P> {
+    let (by_selector, others): (Vec<_>, Vec<_>) = probes
+        .into_iter()
+        .partition(|probe| probe.selector() == name);
+    if by_selector.is_empty() {
+        others
+            .into_iter()
+            .filter(|probe| probe.serial() == Some(name))
+            .collect()
+    } else {
+        by_selector
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeKind {
+    CmsisDap,
+    Stlink,
+    Jlink,
+    /// Kind this contract version does not name
+    ///
+    /// A later version may name it, so a probe may move to a named kind
+    /// Not a fixed identity
+    Other,
+    /// Unknown value (newer hub may send it, this hub never writes it)
+    #[serde(untagged)]
+    Unknown(String),
+}
+
+/// Debug protocol a worker names in a probe's capabilities
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProbeProtocol {
+    CmsisDap,
+    Stlink,
+    Jlink,
+}
+
+impl ProbeProtocol {
+    /// Every protocol, read by `from_capability`
+    pub const ALL: [ProbeProtocol; 3] = [
+        ProbeProtocol::CmsisDap,
+        ProbeProtocol::Stlink,
+        ProbeProtocol::Jlink,
+    ];
+
+    /// Capability word of this protocol
+    pub fn capability(self) -> &'static str {
+        match self {
+            ProbeProtocol::CmsisDap => "cmsis-dap",
+            ProbeProtocol::Stlink => "stlink",
+            ProbeProtocol::Jlink => "jlink",
+        }
+    }
+
+    /// Protocol a capability word names (None for any other word)
+    pub fn from_capability(word: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|protocol| protocol.capability() == word)
+    }
+}
+
+/// `probe.vtref` and `probe.temperature` params (selector or serial)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProbeVtrefParams {
+    pub probe: String,
+}
+
+/// `probe.vtref` result (target voltage, None when probe cannot measure)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProbeVtrefResult {
+    pub target_voltage_mv: Option<u64>,
+}
+
+/// `probe.temperature` result (chip die, thousandths of a degree C)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProbeTemperatureResult {
+    pub millicelsius: Option<i64>,
+    pub peak_millicelsius: Option<i64>,
+}

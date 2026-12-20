@@ -1,0 +1,21 @@
+[package]
+name = "opi-scripted-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+opi-crash = { path = "../opi-crash" }
+opi-protocol = { path = "../opi-protocol" }
+opi-spawn = { path = "../opi-spawn" }
+opi-worker-runtime = { path = "../opi-worker-runtime", features = ["test-support"] }
+serde_json.workspace = true
+
+[[bin]]
+name = "opi-ipc-forwarder"
+path = "src/bin/opi_ipc_forwarder.rs"
+
+[lints]
+workspace = true

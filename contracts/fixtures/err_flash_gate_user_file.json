@@ -1,0 +1,20 @@
+{
+  "error": {
+    "code": -32019,
+    "data": {
+      "action": "confirm",
+      "check": "algorithm_outside_ram",
+      "checks": [
+        "algorithm_outside_ram",
+        "sectors_do_not_tile"
+      ],
+      "code": "user_file_check_failed",
+      "detail": "target MYCHIP in mychip.yaml: flash algorithm myalgo has no executable RAM for core main. target MYCHIP in mychip.yaml: flash algorithm myalgo sectors: the sector group at 0x0 (size 0x400) does not end on a sector boundary. Fix the target file and restart opi-hub, or accept these checks for this one erase or program (accept_failed_checks naming the target and every failing check); probe-rs then makes the last check, and the readback is the only check of what was written.",
+      "origin": "hub",
+      "target_state_uncertain": false
+    },
+    "message": "A destructive flash op was refused by policy."
+  },
+  "id": 8,
+  "jsonrpc": "2.0"
+}

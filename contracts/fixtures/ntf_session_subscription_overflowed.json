@@ -1,0 +1,24 @@
+{
+  "jsonrpc": "2.0",
+  "method": "session.subscription_overflowed",
+  "params": {
+    "lost": {
+      "first_event_seq": 7,
+      "last_event_seq": 4200
+    },
+    "other_sessions": {
+      "halts": {},
+      "recoveries": 0
+    },
+    "sessions": [
+      {
+        "halts": {
+          "breakpoint": 1,
+          "user_halt": 2
+        },
+        "recoveries": 1,
+        "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e"
+      }
+    ]
+  }
+}

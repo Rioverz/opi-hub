@@ -1,0 +1,10 @@
+{
+  "body": {
+    "address": 536870912,
+    "command": "read_memory",
+    "length": 4
+  },
+  "generation": 1,
+  "request_id": 9,
+  "version": 19
+}

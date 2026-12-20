@@ -1,0 +1,11 @@
+{
+  "body": {
+    "command": "rtt_attach",
+    "scan": {
+      "kind": "ram"
+    }
+  },
+  "generation": 1,
+  "request_id": 25,
+  "version": 19
+}

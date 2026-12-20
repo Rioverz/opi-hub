@@ -1,0 +1,11 @@
+{
+  "body": {
+    "command": "attach",
+    "target": "STM32F072RB",
+    "transport": "auto",
+    "under_reset": true
+  },
+  "generation": 1,
+  "request_id": 44,
+  "version": 19
+}

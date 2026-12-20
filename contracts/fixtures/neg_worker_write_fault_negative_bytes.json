@@ -1,0 +1,13 @@
+{
+  "body": {
+    "address": 536870928,
+    "code": "access_fault",
+    "completed_bytes": -1,
+    "message": "write faulted",
+    "reply": "write_fault",
+    "target_state_uncertain": false
+  },
+  "generation": 1,
+  "request_id": 42,
+  "version": 19
+}

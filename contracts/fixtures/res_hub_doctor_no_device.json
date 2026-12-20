@@ -1,0 +1,17 @@
+{
+  "id": 20,
+  "jsonrpc": "2.0",
+  "result": {
+    "action_log": {
+      "first_unwritten_at_ms": null,
+      "path": "/srv/opi/state/actions.jsonl",
+      "unwritten": 0
+    },
+    "findings": [
+      {
+        "kind": "no_device",
+        "message": "No debug probe is connected."
+      }
+    ]
+  }
+}

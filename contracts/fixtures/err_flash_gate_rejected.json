@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": -32019,
+    "data": {
+      "action": "fix_request",
+      "code": "erase_token_mismatch",
+      "origin": "hub",
+      "target_state_uncertain": false
+    },
+    "message": "A destructive flash op was refused by policy."
+  },
+  "id": 8,
+  "jsonrpc": "2.0"
+}

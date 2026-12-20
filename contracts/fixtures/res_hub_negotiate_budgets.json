@@ -1,0 +1,214 @@
+{
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+    "accepted": true,
+    "api_version": "0.2.0",
+    "budgets": {
+      "budgets_version": 1,
+      "methods": [
+        {
+          "budget_ms": 21000,
+          "method": "hub.status",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 21000,
+          "method": "hub.negotiate",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 22140,
+          "method": "hub.stop",
+          "restarts_on_progress": false
+        },
+        {
+          "method": "hub.doctor",
+          "restarts_on_progress": false
+        },
+        {
+          "method": "probe.list",
+          "restarts_on_progress": false
+        },
+        {
+          "method": "probe.vtref",
+          "restarts_on_progress": false
+        },
+        {
+          "method": "probe.temperature",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 21000,
+          "method": "target.list",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 21000,
+          "method": "target.search",
+          "restarts_on_progress": false
+        },
+        {
+          "method": "target.resolve",
+          "restarts_on_progress": false
+        },
+        {
+          "method": "session.attach",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 146070,
+          "method": "session.detach",
+          "restarts_on_progress": false
+        },
+        {
+          "method": "session.list",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 135070,
+          "method": "session.status",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 21000,
+          "method": "session.capabilities",
+          "restarts_on_progress": false
+        },
+        {
+          "method": "session.subscribe",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 21000,
+          "method": "session.acquire_control",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 21000,
+          "method": "session.release_control",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 21000,
+          "method": "session.force_control",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 135070,
+          "method": "debug.halt",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 133140,
+          "method": "debug.run",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 133140,
+          "method": "debug.step",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 135070,
+          "method": "debug.reset",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 135070,
+          "method": "debug.reset_halt",
+          "restarts_on_progress": false
+        },
+        {
+          "method": "debug.list_registers",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 133140,
+          "method": "debug.read_register",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 133140,
+          "method": "debug.write_register",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 146070,
+          "method": "debug.read_memory",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 146070,
+          "method": "debug.write_memory",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 133140,
+          "method": "debug.set_breakpoint",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 133140,
+          "method": "debug.clear_breakpoint",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 133140,
+          "method": "debug.set_watchpoint",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 133140,
+          "method": "debug.clear_watchpoint",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 141070,
+          "flash": {
+            "added_ms": 135070,
+            "step_margin_ms": 2000
+          },
+          "method": "flash.program",
+          "restarts_on_progress": true
+        },
+        {
+          "budget_ms": 141070,
+          "flash": {
+            "added_ms": 135070,
+            "step_margin_ms": 2000
+          },
+          "method": "flash.erase",
+          "restarts_on_progress": true
+        },
+        {
+          "budget_ms": 21000,
+          "method": "gdb.info",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 227070,
+          "method": "rtt.subscribe",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 21000,
+          "method": "rtt.unsubscribe",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 26000,
+          "method": "rtt.read",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 135070,
+          "method": "rtt.write",
+          "restarts_on_progress": false
+        }
+      ]
+    },
+    "min_client_api_version": "0.2.0",
+    "start_within": true
+  }
+}

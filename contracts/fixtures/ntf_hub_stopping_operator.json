@@ -1,0 +1,18 @@
+{
+  "jsonrpc": "2.0",
+  "method": "hub.stopping",
+  "params": {
+    "sessions": [
+      "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e"
+    ],
+    "stop": {
+      "authority": "operator",
+      "caller": {
+        "client_id": "cli",
+        "connection_id": 7,
+        "kind": "connection"
+      },
+      "forced": true
+    }
+  }
+}

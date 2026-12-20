@@ -1,0 +1,11 @@
+{
+  "body": {
+    "available": true,
+    "name": "pc",
+    "reply": "register",
+    "value": 134217728
+  },
+  "generation": 1,
+  "request_id": 11,
+  "version": 19
+}

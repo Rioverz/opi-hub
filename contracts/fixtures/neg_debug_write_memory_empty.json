@@ -1,0 +1,11 @@
+{
+  "id": 34,
+  "jsonrpc": "2.0",
+  "method": "debug.write_memory",
+  "params": {
+    "address": 536870912,
+    "client_id": "cli",
+    "data": "",
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e"
+  }
+}

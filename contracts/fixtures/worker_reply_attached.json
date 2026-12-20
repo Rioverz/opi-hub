@@ -1,0 +1,29 @@
+{
+  "body": {
+    "capabilities": {
+      "debug": true,
+      "flash": true,
+      "hardware_breakpoints": false,
+      "trace": false,
+      "watchpoints": false
+    },
+    "cortex_m": true,
+    "flash_step_ms": 2000,
+    "hardware_breakpoint_count": 0,
+    "max_memory_block_bytes": 16384,
+    "probe_serial": "DAP-XXXX",
+    "ram_regions": [
+      {
+        "end": 536887296,
+        "start": 536870912
+      }
+    ],
+    "reply": "attached",
+    "target": "STM32F072RB",
+    "transport": "swd",
+    "watchpoint_count": 0
+  },
+  "generation": 1,
+  "request_id": 2,
+  "version": 19
+}

@@ -1,0 +1,15 @@
+{
+  "error": {
+    "code": -32028,
+    "data": {
+      "action": "check_target",
+      "bytes_written": 1024,
+      "code": "program_reset_failed",
+      "outcome": "programmed",
+      "target_state_uncertain": false
+    },
+    "message": "The image was written but the reset after it failed."
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

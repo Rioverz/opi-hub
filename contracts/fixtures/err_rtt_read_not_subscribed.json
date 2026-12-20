@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": -32012,
+    "data": {
+      "action": "fix_request",
+      "code": "rtt_not_subscribed",
+      "origin": "hub",
+      "target_state_uncertain": false
+    },
+    "message": "this connection is not subscribed to this RTT channel"
+  },
+  "id": 31,
+  "jsonrpc": "2.0"
+}

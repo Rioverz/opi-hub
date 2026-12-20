@@ -1,0 +1,42 @@
+[package]
+name = "opi-probe-rs-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+bincode.workspace = true
+log.workspace = true
+nusb.workspace = true
+object.workspace = true
+opi-crash = { path = "../opi-crash" }
+opi-protocol = { path = "../opi-protocol" }
+opi-target-catalog = { path = "../opi-target-catalog" }
+opi-worker-runtime = { path = "../opi-worker-runtime" }
+probe-rs.workspace = true
+probe-rs-debug.workspace = true
+probe-rs-gdb.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+
+[features]
+# Test-only command lag for bench lag rows (never in a release build)
+lag-hook = []
+# Fuzz entry over a probe-rs fake (never in a release build)
+fuzz = ["probe-rs/test"]
+
+[dev-dependencies]
+probe-rs = { workspace = true, features = ["test"] }
+opi-spawn = { path = "../opi-spawn", features = ["test-support"] }
+opi-worker-runtime = { path = "../opi-worker-runtime", features = ["test-support"] }
+
+[lints]
+workspace = true
+
+[package.metadata.dist]
+dist = true
+binaries = { "*" = ["opi-probe-rs-worker"] }
+include = ["../../THIRD_PARTY_NOTICES.md"]

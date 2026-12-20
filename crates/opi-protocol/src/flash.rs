@@ -1,0 +1,182 @@
+//! Flash params, results, erase token and `flash.progress` params
+
+use std::ops::Range;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    FlashOutcome, FlashRegion, ImageFormat, Lenient, SessionId, TargetIdentity, UserFileCheck,
+};
+
+/// `flash.program` params (image base64 on the wire)
+///
+/// Base address and verify omitted when None (opi-hub defaults apply)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlashProgramParams {
+    pub session_id: SessionId,
+    /// Display label (absent or null reads as None, None not written)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    pub format: ImageFormat,
+    #[serde(with = "crate::ipc::base64_bytes")]
+    pub image: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_address: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept_failed_checks: Option<UserFileAcceptance>,
+}
+
+/// `flash.erase` params
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlashEraseParams {
+    pub session_id: SessionId,
+    /// Display label (absent or null reads as None, None not written)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    pub region: FlashRegion,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erase_token: Option<EraseToken>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept_failed_checks: Option<UserFileAcceptance>,
+}
+
+/// Erase token of `flash.erase` (closed)
+///
+/// Session target as status reports it, and region the request erases
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EraseToken {
+    pub target: String,
+    pub region: FlashRegion,
+    /// Session identity unverified, as status reports it
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub identity_unverified: bool,
+}
+
+impl EraseToken {
+    /// Token for this session target and region, as status reports them
+    ///
+    /// Unverified only for the `IdentityUnverified` warning (Unknown is not)
+    pub fn for_target(target: &TargetIdentity, region: FlashRegion) -> Self {
+        Self {
+            target: target.probe_rs_target.clone(),
+            region,
+            identity_unverified: target.identity_unverified(),
+        }
+    }
+}
+
+/// Acceptance of failing session target checks for one request (closed)
+///
+/// Passes when target is session target and checks list each failure
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserFileAcceptance {
+    pub target: String,
+    pub checks: Vec<UserFileCheck>,
+}
+
+/// `flash.program` and `flash.erase` result
+///
+/// Affected address and region written as null when none
+/// Bytes written omitted when None (contract optional, not nullable)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlashResult {
+    pub operation_id: u64,
+    pub outcome: Lenient<FlashOutcome>,
+    #[serde(default)]
+    pub affected_address: Option<u64>,
+    #[serde(default)]
+    pub affected_region: Option<Lenient<FlashRegion>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes_written: Option<u64>,
+    /// Warning lines of a program outside boot flash
+    /// or of an erase that could not keep the core
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+/// Warning of an erase that ran as plain probe-rs
+///
+/// The target refused to keep the core, so it was reset
+pub const FALLBACK_ERASE_WARNING: &str = "erase could not keep the core on this target: it ran as plain \
+    probe-rs, so the core was reset and is left halted in the flash routine";
+
+/// Warning lines for image bytes in NVM regions outside boot flash
+///
+/// One line per region holding image bytes, in address order
+/// An unnamed region is named by its range
+pub fn outside_boot_warnings(
+    chunks: &[Range<u64>],
+    regions: &[(Range<u64>, Option<&str>)],
+) -> Vec<String> {
+    let mut sorted: Vec<_> = regions.iter().collect();
+    sorted.sort_by_key(|(range, _)| range.start);
+    sorted
+        .into_iter()
+        .filter_map(|(region, name)| {
+            let clipped = chunks.iter().filter_map(|chunk| {
+                let start = chunk.start.max(region.start);
+                let end = chunk.end.min(region.end);
+                (start < end).then_some(start..end)
+            });
+            let first = clipped.clone().map(|range| range.start).min()?;
+            let last = clipped.map(|range| range.end - 1).max()?;
+            let name = name.map_or_else(
+                || format!("region {:#010x}..{:#010x}", region.start, region.end),
+                str::to_owned,
+            );
+            Some(format!(
+                "image bytes {first:#010x}-{last:#010x} go to {name}, outside boot flash; \
+                 OPI cannot tell from probe-rs data whether this region is \
+                 one-time-programmable or protection"
+            ))
+        })
+        .collect()
+}
+
+/// Stage a client sees in `flash.progress`
+///
+/// The three of the contract, never the worker-only fill
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlashProgressStage {
+    Erase,
+    Program,
+    Verify,
+    /// Unknown value (newer hub may send it, this hub never writes it)
+    #[serde(untagged)]
+    Unknown(String),
+}
+
+impl FlashProgressStage {
+    /// Contract word of the stage (an unknown one as sent)
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Erase => "erase",
+            Self::Program => "program",
+            Self::Verify => "verify",
+            Self::Unknown(stage) => stage,
+        }
+    }
+}
+
+/// `flash.progress` params
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlashProgressParams {
+    pub event_seq: u64,
+    /// opi-hub wall clock when event stored (Unix ms, display only)
+    ///
+    /// Older hub writes none
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_ms: Option<u64>,
+    pub session_id: SessionId,
+    pub operation_id: u64,
+    pub stage: FlashProgressStage,
+    pub bytes_done: u64,
+    pub total_bytes: u64,
+}

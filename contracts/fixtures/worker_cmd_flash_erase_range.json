@@ -1,0 +1,10 @@
+{
+  "body": {
+    "address": 134217728,
+    "command": "flash_erase_range",
+    "length": 2048
+  },
+  "generation": 1,
+  "request_id": 28,
+  "version": 19
+}
