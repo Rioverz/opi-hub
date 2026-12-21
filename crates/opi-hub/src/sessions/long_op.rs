@@ -659,6 +659,31 @@ impl<W: SessionWorker> SessionHub<W> {
             .map_or(StopMark::Open, |place| StopMark::Deciding(*place))
     }
 
+    /// Add a worker stopping outside the slots (its key)
+    ///
+    /// Past the stop decision it is hub-stopped at once
+    pub(crate) fn enter_closing(&mut self, worker: W) -> u64 {
+        if self.committed_cause.is_some() {
+            worker.hub_stop();
+        }
+        let key = self.next_closing;
+        self.next_closing += 1;
+        self.closing.push((key, worker));
+        key
+    }
+
+    pub(crate) fn leave_closing(&mut self, key: u64) {
+        self.closing.retain(|(held, _)| *held != key);
+    }
+
+    /// Workers stopping outside the slots
+    pub(crate) fn closing_workers(&self) -> Vec<W> {
+        self.closing
+            .iter()
+            .map(|(_, worker)| worker.clone())
+            .collect()
+    }
+
     /// Each session a hub stop ends, its worker and what its slot holds
     pub(crate) fn stop_slots(&self) -> Vec<StopSlot<W>> {
         let mut slots: Vec<_> = self
