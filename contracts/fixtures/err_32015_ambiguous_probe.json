@@ -4,8 +4,8 @@
     "data": {
       "action": "fix_request",
       "candidates": [
-        "STM32F072CB",
-        "STM32F072RB"
+        "dap:0",
+        "dap:1"
       ],
       "code": "ambiguous_probe",
       "target_state_uncertain": false
