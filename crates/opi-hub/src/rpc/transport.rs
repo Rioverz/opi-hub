@@ -1293,10 +1293,12 @@ impl Link {
         });
     }
 
-    // Send failed (socket gone)
+    // Send failed (socket gone), no cut after the client's Close frame
     fn lost(&mut self, error: &tungstenite::Error) -> Ended {
-        self.cut
-            .get_or_insert_with(|| Cut::Lost(format!("send failed: {error}")));
+        if self.ended != Some(Ended::Left) {
+            self.cut
+                .get_or_insert_with(|| Cut::Lost(format!("send failed: {error}")));
+        }
         Ended::Left
     }
 
