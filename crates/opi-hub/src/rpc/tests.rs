@@ -4344,7 +4344,7 @@ fn concurrent_claims_by_serial_and_selector_leave_exactly_one_owner() {
                 let (state, start) = (state.clone(), Arc::clone(&start));
                 std::thread::spawn(move || {
                     start.wait();
-                    ProbeClaim::take(&state, name)
+                    ProbeClaim::take(&state, name, Method::TargetResolve)
                 })
             })
             .collect();
@@ -4456,7 +4456,7 @@ fn resolve_and_attach_contend_for_one_probe_whichever_name_they_use() {
     let (state, log) = resolve_state(shipped_catalog(), FakeDetector::new());
     // Resolve and attach claim alike (claim by either name blocks both)
     for (held, asked) in [("SER-P", "p"), ("p", "SER-P")] {
-        let claim = ProbeClaim::take(&state, held).unwrap();
+        let claim = ProbeClaim::take(&state, held, Method::TargetResolve).unwrap();
         assert_eq!(claim.selector(), "p");
         let refused = attach_reply(&state, asked);
         assert_eq!(refused["error"]["code"], -32012, "{held} then {asked}");
@@ -4471,7 +4471,7 @@ fn resolve_and_attach_contend_for_one_probe_whichever_name_they_use() {
             "{held} then {asked}"
         );
         // Other probe independent
-        drop(ProbeClaim::take(&state, "SER-Q").unwrap());
+        drop(ProbeClaim::take(&state, "SER-Q", Method::TargetResolve).unwrap());
         drop(claim);
         assert_no_claim_or_session(&state, asked);
     }
@@ -4483,7 +4483,7 @@ fn resolve_and_attach_contend_for_one_probe_whichever_name_they_use() {
 #[test]
 fn a_probe_reserved_refusal_clears_once_the_holder_releases_the_probe() {
     let (state, _workers) = scripted_state();
-    let claim = ProbeClaim::take(&state, "p").unwrap();
+    let claim = ProbeClaim::take(&state, "p", Method::TargetResolve).unwrap();
     let busy =
         json!({"code": "probe_reserved", "action": "retry_later", "target_state_uncertain": false});
     let refused = attach_reply(&state, "p");
@@ -4949,7 +4949,8 @@ fn claim_thread(
     let state = state.clone();
     let selector = selector.to_owned();
     std::thread::spawn(move || {
-        ProbeClaim::take(&state, &selector).map(|claim| claim.selector().to_owned())
+        ProbeClaim::take(&state, &selector, Method::TargetResolve)
+            .map(|claim| claim.selector().to_owned())
     })
 }
 
@@ -5070,6 +5071,147 @@ fn reserve_wait_lines_say_done_or_timed_out_and_nothing_when_none_ran() {
     );
 }
 
+// Set only in refusal-line child process (opi-hub lines on its stderr)
+const REFUSAL_LINE_CHILD: &str = "OPI_HUB_TEST_REFUSAL_LINE_CHILD";
+
+// Reserved refusal lines of one refusal-line child run of test
+fn reserved_refusal_lines(test: &str) -> (String, Vec<String>) {
+    let stderr = crate::test_child::child_stderr(
+        test,
+        REFUSAL_LINE_CHILD,
+        crate::test_child::CHILD_BOUND,
+        false,
+    );
+    let lines = lines_from(&stderr, "opi-hub: ")
+        .into_iter()
+        .filter(|line| line.contains("refused (probe_reserved)"))
+        .map(str::to_owned)
+        .collect();
+    (stderr, lines)
+}
+
+// Line names refused method, probe, holder method and a whole ms count
+fn assert_reserved_line(line: &str, refused: &str, holder: &str) {
+    let head = format!("opi-hub: {refused} of p refused (probe_reserved): held by {holder} for ");
+    let millis = line
+        .strip_prefix(&head)
+        .and_then(|rest| rest.strip_suffix(" ms"))
+        .unwrap_or_else(|| panic!("{line}"));
+    assert!(
+        !millis.is_empty() && millis.bytes().all(|byte| byte.is_ascii_digit()),
+        "{line}"
+    );
+}
+
+// Attach refused by a resolve's claim logs one line per refusal, on both attach paths
+// Claims that succeed and a probe_in_session refusal log none
+#[test]
+fn a_reserved_attach_refusal_logs_one_line_naming_both_methods_on_either_attach_path() {
+    const TEST: &str = "rpc::tests::a_reserved_attach_refusal_logs_one_line_naming_both_methods_on_either_attach_path";
+    if std::env::var_os(REFUSAL_LINE_CHILD).is_some() {
+        let (state, _workers) = scripted_state();
+        let claim = ProbeClaim::take(&state, "p", Method::TargetResolve).unwrap();
+        drop(ProbeClaim::take(&state, "q", Method::TargetResolve).unwrap());
+        // Attach with hold (default) and without: both refused while the claim holds p
+        let held = attach_reply(&state, "p");
+        assert_refused(&held, -32012, "probe_reserved");
+        let joining = call(
+            &state,
+            &mut Negotiation::Accepted,
+            "session.attach",
+            Some(json!({"client_id": "c", "probe": "p", "hold": false})),
+        );
+        assert_refused(&joining, -32012, "probe_reserved");
+        drop(claim);
+        // Refusal other than probe_reserved (probe held by a session)
+        let attach = json!({"client_id": "c", "probe": "p"});
+        let opened = rpc_as(
+            &state,
+            &ConnectionCredential::issue(),
+            "session.attach",
+            attach.clone(),
+        );
+        assert!(
+            opened["result"]["status"]["session_id"].is_string(),
+            "{opened}"
+        );
+        let refused = rpc_as(
+            &state,
+            &ConnectionCredential::issue(),
+            "session.attach",
+            attach,
+        );
+        assert_refused(&refused, -32012, "probe_in_session");
+        return;
+    }
+    let (stderr, lines) = reserved_refusal_lines(TEST);
+    assert_eq!(lines.len(), 2, "{stderr}");
+    for line in &lines {
+        assert_reserved_line(line, "session.attach", "target.resolve");
+    }
+}
+
+// Resolve refused by an attach's claim logs one line naming both
+#[test]
+fn a_reserved_resolve_refusal_logs_one_line_naming_the_attach_holder() {
+    const TEST: &str =
+        "rpc::tests::a_reserved_resolve_refusal_logs_one_line_naming_the_attach_holder";
+    if std::env::var_os(REFUSAL_LINE_CHILD).is_some() {
+        let (state, _workers) = scripted_state();
+        let claim = ProbeClaim::take(&state, "p", Method::SessionAttach).unwrap();
+        let refused = resolve(&state, json!({"probe": "p"}));
+        assert_eq!(
+            refused["error"]["data"]["code"], "probe_reserved",
+            "{refused}"
+        );
+        drop(claim);
+        return;
+    }
+    let (stderr, lines) = reserved_refusal_lines(TEST);
+    assert_eq!(lines.len(), 1, "{stderr}");
+    assert_reserved_line(&lines[0], "target.resolve", "session.attach");
+}
+
+// Refusal line counts whole ms from the holder's claim
+// A holder without a method, or none known, is an unknown holder
+#[test]
+fn a_reserved_refusal_line_counts_ms_since_the_claim_and_names_an_unlabelled_holder_unknown() {
+    let (state, _workers) = scripted_state();
+    let before = std::time::Instant::now();
+    let claim = ProbeClaim::take(&state, "p", Method::SessionAttach).unwrap();
+    let after = std::time::Instant::now();
+    let holder = state.lock().claim_holders.get("p").copied().unwrap();
+    let waited = Duration::from_secs(5);
+    let line = reserved_refusal_line(
+        Some(Method::TargetResolve),
+        "p",
+        Some(&holder),
+        after + waited,
+    );
+    let head = "opi-hub: target.resolve of p refused (probe_reserved): held by session.attach for ";
+    let millis: u128 = line
+        .strip_prefix(head)
+        .and_then(|rest| rest.strip_suffix(" ms"))
+        .unwrap_or_else(|| panic!("{line}"))
+        .parse()
+        .unwrap();
+    // Claim taken between before and after
+    let bounds = waited.as_millis()..=(waited + (after - before)).as_millis();
+    assert!(bounds.contains(&millis), "{line} not in {bounds:?}");
+    drop(claim);
+    let unlabelled = test_driver::reserve_probe(&state, "q").unwrap();
+    let holder = state.lock().claim_holders.get("q").copied();
+    assert_eq!(
+        reserved_refusal_line(None, "q", holder.as_ref(), after + waited),
+        "opi-hub: claim of q refused (probe_reserved): held by an unknown holder"
+    );
+    assert_eq!(
+        reserved_refusal_line(Some(Method::SessionAttach), "r", None, after),
+        "opi-hub: session.attach of r refused (probe_reserved): held by an unknown holder"
+    );
+    drop(unlabelled);
+}
+
 // Set only in discovery-line child process (opi-hub lines on its stderr)
 const DISCOVERY_LINE_CHILD: &str = "OPI_HUB_TEST_DISCOVERY_LINE_CHILD";
 // Gate kept shut after the claim waits (lower bound of its times)
@@ -5140,8 +5282,8 @@ fn a_reserve_that_waited_writes_one_wait_line_only_with_timing_on() {
         assert_eq!(claim.join().unwrap().unwrap(), "p");
         assert!(discovery.join().unwrap());
         // Nothing runs now, the last claim sees the kept one held
-        let kept = ProbeClaim::take(&state, "p").unwrap();
-        let other = ProbeClaim::take(&state, "q").unwrap();
+        let kept = ProbeClaim::take(&state, "p", Method::TargetResolve).unwrap();
+        let other = ProbeClaim::take(&state, "q", Method::TargetResolve).unwrap();
         drop((other, kept));
         return;
     }
@@ -7876,7 +8018,7 @@ async fn a_session_detached_by_a_loss_keeps_its_idle_poll_thread() {
 fn a_probe_claim_on_a_poisoned_hub_lock_releases_nothing_and_runs_the_exit_action() {
     let (state, _) = resolve_state(shipped_catalog(), FakeDetector::new());
     let (state, exits) = recording_exits(state);
-    let claim = ProbeClaim::take(&state, "p").unwrap();
+    let claim = ProbeClaim::take(&state, "p", Method::TargetResolve).unwrap();
     poison_unguarded(&state);
     drop(claim);
     exited(&exits, "a probe claim found the opi-hub lock poisoned");
