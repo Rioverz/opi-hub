@@ -244,6 +244,36 @@ pub(super) fn reserve_wait_line(
     ))
 }
 
+// Who took a probe's reservation (method None: a claim outside an RPC method)
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ClaimHolder {
+    method: Option<Method>,
+    since: std::time::Instant,
+}
+
+// Line for a claim refused because another claim holds the probe
+// Refused method None: only tests and the test driver reserve without a label
+pub(super) fn reserved_refusal_line(
+    refused: Option<Method>,
+    selector: &str,
+    holder: Option<&ClaimHolder>,
+    now: std::time::Instant,
+) -> String {
+    let refused = refused.map_or("claim", Method::name);
+    let held = match holder {
+        Some(ClaimHolder {
+            method: Some(method),
+            since,
+        }) => format!(
+            "held by {} for {} ms",
+            method.name(),
+            now.saturating_duration_since(*since).as_millis()
+        ),
+        _ => "held by an unknown holder".to_owned(),
+    };
+    format!("opi-hub: {refused} of {selector} refused (probe_reserved): {held}")
+}
+
 // Run command on session worker and render reply in frozen shape
 //   return: rendered reply and core execution state set by success
 pub(super) fn run_and_render(
@@ -817,12 +847,27 @@ impl HubAccess<HubWorker> for &RpcState {
         discover_unheld(self)
     }
 
-    // Reserve and mark discoveries in one lock hold
+    // Reserve, record its holder and mark discoveries in one lock hold
+    // A reserved refusal logs the holder on record (line after unlock)
     // Then wait unlocked for earlier discoveries (one opener per probe)
     fn reserve(&mut self, probe: &ProbeRecord) -> Result<ProbeReservation, SessionError> {
         let (reservation, mark) = {
             let mut hub = self.lock();
-            let reservation = hub.hub.reserve(probe)?;
+            let now = std::time::Instant::now();
+            let reserved = hub.hub.reserve(probe);
+            if let Err(error @ SessionError::Coordination(CoordinationError::Reserved)) = reserved {
+                let holder = hub.claim_holders.get(&probe.selector);
+                let line = reserved_refusal_line(self.claim_method, &probe.selector, holder, now);
+                drop(hub);
+                crate::lifecycle::hub_log(&line);
+                return Err(error);
+            }
+            let reservation = reserved?;
+            let holder = ClaimHolder {
+                method: self.claim_method,
+                since: now,
+            };
+            hub.claim_holders.insert(probe.selector.clone(), holder);
             (reservation, self.discoveries.mark(&hub))
         };
         // Bound is one discovery child deadline

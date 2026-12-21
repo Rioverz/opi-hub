@@ -97,6 +97,8 @@ pub use opi_protocol::Liveness;
 #[derive(Debug)]
 struct StateInner {
     hub: SessionHub<HubWorker>,
+    // Last claim of each probe by canonical selector (names a reserved refusal's holder)
+    claim_holders: HashMap<String, ClaimHolder>,
     /// Hold for the next blocking job (taken by the connection loop)
     #[cfg(test)]
     job_hold: Option<Arc<JobHold>>,
@@ -176,6 +178,9 @@ pub struct RpcState {
     record_writer: Arc<Mutex<()>>,
     // State folder had group or other rights when found
     state_found: crate::lifecycle::FolderFound,
+    // Method a claim reserves for (None as built)
+    // A labelled copy is local to one claim and never stored
+    claim_method: Option<Method>,
 }
 
 // hub.status facts besides versions
@@ -588,6 +593,7 @@ impl RpcState {
                     .with_crash_rebuilds(crash_rebuilds)
                     .with_probe_marks(marks)
                     .with_user_file_refusals(user_file_refusals(catalog.as_ref())),
+                claim_holders: HashMap::new(),
                 #[cfg(test)]
                 job_hold: None,
                 #[cfg(test)]
@@ -625,6 +631,15 @@ impl RpcState {
             record_file: None,
             record_writer: Arc::default(),
             state_found: crate::lifecycle::FolderFound::Private,
+            claim_method: None,
+        }
+    }
+
+    // Copy of this state labelled with the claiming method (one claim only)
+    fn claiming(&self, method: Method) -> Self {
+        Self {
+            claim_method: Some(method),
+            ..self.clone()
         }
     }
 }
