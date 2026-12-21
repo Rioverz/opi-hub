@@ -409,7 +409,7 @@ impl Rollback {
         Self(Box::new(move || {
             let closed = state.lock().hub.close_session(session);
             if let Ok(worker) = closed {
-                let _ = worker.shutdown();
+                let _ = crate::sessions::shut_down_closing(&mut &state, &worker);
             }
         }))
     }

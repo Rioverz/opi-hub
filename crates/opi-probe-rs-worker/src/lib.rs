@@ -124,6 +124,7 @@ pub fn run_main() -> Result<(), Box<dyn std::error::Error>> {
         rtt_last: None,
         warns,
         reset_latch: ResetLatch::default(),
+        erased: None,
         #[cfg(feature = "lag-hook")]
         lag: lag_from_env()?,
     })

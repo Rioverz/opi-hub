@@ -3078,11 +3078,13 @@ fn the_driver_refuses_a_command_whose_cutoff_passed_in_its_channel() {
 
 // Slow-shutdown worker at 525 kHz, release bound scaled above base
 fn slow_shutdown_at_a_reported_clock() -> (WorkerSupervisor, ProbeMarks) {
+    slow_at_a_reported_clock("slow-shutdown")
+}
+
+// Worker of a slow scenario at 525 kHz (release bound 3.62 s, base 1 s)
+fn slow_at_a_reported_clock(scenario: &str) -> (WorkerSupervisor, ProbeMarks) {
     let reported = CLOCK_525_KHZ.to_string();
-    let (worker, marks) = marked(
-        &["slow-shutdown", "--report-speed-khz", &reported],
-        clock_base(),
-    );
+    let (worker, marks) = marked(&[scenario, "--report-speed-khz", &reported], clock_base());
     attach(&worker);
     assert!(worker.deadlines().release_bound() > CLOCK_BASE_MEMORY);
     (worker, marks)
@@ -3092,6 +3094,31 @@ fn slow_shutdown_at_a_reported_clock() -> (WorkerSupervisor, ProbeMarks) {
 #[test]
 fn a_stop_at_a_reported_clock_waits_the_scaled_release_bound() {
     let (worker, marks) = slow_shutdown_at_a_reported_clock();
+    assert_eq!(worker.shutdown(), Ok(()));
+    assert_eq!(marks.mark(MARKED_PROBE), None);
+}
+
+// Hub stop in the exit wait, after the answer, cuts it from the stop
+// Kill near 1.1 s, before the 1.5 s exit the 3.62 s scaled bound waits for
+#[test]
+fn a_hub_stop_during_the_exit_wait_kills_at_the_unscaled_release_bound() {
+    const HUB_STOP_AFTER: Duration = Duration::from_millis(100);
+    let (worker, marks) = slow_at_a_reported_clock("slow-exit");
+    let stopping = worker.clone();
+    let shutdown = thread::spawn(move || stopping.shutdown());
+    thread::sleep(HUB_STOP_AFTER);
+    worker.hub_stop();
+    let _ = shutdown.join().unwrap();
+    assert_eq!(
+        marks.mark(MARKED_PROBE),
+        Some(ProbeMark::KilledInUse(KillPath::Stop))
+    );
+}
+
+// With no hub stop the exit wait keeps the scaled bound (1.5 s exit, no kill)
+#[test]
+fn an_exit_wait_with_no_hub_stop_keeps_the_scaled_bound() {
+    let (worker, marks) = slow_at_a_reported_clock("slow-exit");
     assert_eq!(worker.shutdown(), Ok(()));
     assert_eq!(marks.mark(MARKED_PROBE), None);
 }

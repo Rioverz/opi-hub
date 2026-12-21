@@ -341,7 +341,7 @@ pub(crate) fn attach_claimed<W: SessionWorker, T>(
         }
     });
     let (session, built) = finished.map_err(|(failure, worker)| {
-        let _ = worker.shutdown();
+        let _ = shut_down_closing(hub, &worker);
         release(hub, reservation);
         failure
     })?;
@@ -1014,7 +1014,7 @@ fn rebuild<W: SessionWorker>(
 ) -> (Result<(), SessionError>, RebuildOutcome) {
     // Old worker releases the probe before the replacement opens it
     // opi-hub lock free, session stays recovering, stop line says how
-    let _ = plan.old.shutdown();
+    let _ = shut_down_closing(hub, &plan.old);
     // Detach during start ends rebuild quietly (command keeps its own loss)
     let starting = std::time::Instant::now();
     let started = hub.start_rebuild(&plan.probe);
@@ -1071,7 +1071,7 @@ fn rebuild<W: SessionWorker>(
     });
     match finished {
         Err(replacement) => {
-            let _ = replacement.shutdown();
+            let _ = shut_down_closing(hub, &replacement);
             (Ok(()), RebuildOutcome::Closed)
         }
         Ok(Ok((None, recorded))) => {
@@ -1099,9 +1099,22 @@ fn stop_then_release<W: SessionWorker>(
     worker: Option<W>,
 ) {
     if let Some(worker) = worker {
-        drop(worker.shutdown());
+        drop(shut_down_closing(hub, &worker));
     }
     hub.with(|h| h.release_detached(session));
+}
+
+/// Stop a worker outside the slots, reachable by a hub stop until it returns
+///
+/// opi-hub lock free on call (taken twice, briefly, around the stop)
+pub(crate) fn shut_down_closing<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    worker: &W,
+) -> Result<(), WorkerError> {
+    let key = hub.with(|h| h.enter_closing(worker.clone()));
+    let result = worker.shutdown();
+    hub.with(|h| h.leave_closing(key));
+    result
 }
 
 // Enum value as its wire word (loss causes, user file checks)

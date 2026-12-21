@@ -207,6 +207,46 @@ fn describe(map: &[MemoryRegion], address: u64) -> String {
     format!("{kind} region {}", name.as_deref().unwrap_or("unnamed"))
 }
 
+/// Main ranges a finished whole-main erase left blank (none for any other reply)
+pub(crate) fn erase_mark(reply: &WorkerReply, map: &[MemoryRegion]) -> Option<Vec<Range<u64>>> {
+    match reply {
+        WorkerReply::FlashResult {
+            outcome: FlashOutcome::Erased,
+            ..
+        } => erase_ranges(map).ok(),
+        _ => None,
+    }
+}
+
+/// Skip the erase only with verify on and every chunk in the erased ranges
+pub(crate) fn skips_erase(
+    sent: bool,
+    verify: bool,
+    chunks: &[Range<u64>],
+    erased: Option<&[Range<u64>]>,
+) -> bool {
+    sent || (verify && erased.is_some_and(|erased| inside(chunks, erased)))
+}
+
+// Every chunk lies in one range once touching ranges are joined (none is false)
+fn inside(chunks: &[Range<u64>], ranges: &[Range<u64>]) -> bool {
+    let mut sorted = ranges.to_vec();
+    sorted.sort_by_key(|range| range.start);
+    let mut joined: Vec<Range<u64>> = Vec::new();
+    for range in sorted {
+        match joined.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => joined.push(range),
+        }
+    }
+    !joined.is_empty()
+        && chunks.iter().all(|chunk| {
+            joined
+                .iter()
+                .any(|range| range.start <= chunk.start && chunk.end <= range.end)
+        })
+}
+
 // Program options, verify when asked
 // Keep sector bytes image skips (whole sector erased, then rewritten)
 pub(crate) fn program_options(verify: bool, skip_erase: bool) -> DownloadOptions<'static> {

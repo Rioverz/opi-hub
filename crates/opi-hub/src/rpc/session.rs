@@ -10,7 +10,9 @@ use serde::Serialize;
 
 use crate::QueuedOperation;
 use crate::action_log::{ActionLine, Event, Outcome, Reason};
-use crate::sessions::{HubAccess, MAX_FORCE_REASON_BYTES, RebuildDoor, log_if_closed};
+use crate::sessions::{
+    HubAccess, MAX_FORCE_REASON_BYTES, RebuildDoor, log_if_closed, shut_down_closing,
+};
 
 use super::*;
 
@@ -44,7 +46,7 @@ pub(super) fn execute_detach(
             Ok(Some((operation_id, worker, reason))) => {
                 // A record has its worker stopped when its rebuild failed
                 if let Some(worker) = worker {
-                    let _ = worker.shutdown();
+                    let _ = shut_down_closing(hub, &worker);
                 }
                 let result = detach_result(
                     operation_id,
@@ -115,7 +117,7 @@ pub(super) fn execute_detach(
     // Worker stopped outside the lock
     // Also stops a worker restarted after crash or timeout
     if let Some(worker) = closed {
-        let _ = worker.shutdown();
+        let _ = shut_down_closing(hub, &worker);
     }
     RpcResponse::success(id, result)
 }
