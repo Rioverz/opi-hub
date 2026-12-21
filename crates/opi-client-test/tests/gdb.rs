@@ -611,6 +611,33 @@ async fn a_gdb_entering_a_halted_core_sends_no_halt() {
     bench.finish().await;
 }
 
+// Bare qSupported (no feature list) gets the feature reply, client stays
+// Empty list means multiprocess off: thread ids come without a pid
+#[tokio::test]
+async fn a_bare_qsupported_gets_the_feature_list_and_keeps_the_client() {
+    let mut bench = Bench::start("success", "bare-qsupported").await;
+    let address = bench.open().await;
+    let mut client = connect(&address).await;
+    let answer = ask(&mut client, &packet("qSupported")).await;
+    assert!(answer.starts_with("+$PacketSize=1000;"), "{answer}");
+    assert!(answer.contains(";vContSupported+"), "{answer}");
+    assert!(ask(&mut client, &packet("?")).await.starts_with("+$T05"));
+    assert_eq!(
+        body(&ask(&mut client, &packet("qfThreadInfo")).await),
+        "m01"
+    );
+    bench.finish().await;
+}
+
+// Bare qSupported after entry is refused as before: ack, then close
+#[tokio::test]
+async fn a_bare_qsupported_after_entry_still_closes_the_client() {
+    let (bench, mut client) = attended("success", "bare-qsupported-later").await;
+    client.write_all(&packet("qSupported")).await.unwrap();
+    assert_eq!(until_closed(&mut client).await, b"+");
+    bench.finish().await;
+}
+
 // Junk first bytes close socket and take nothing (door stays)
 #[tokio::test]
 async fn junk_closes_the_socket_and_moves_no_lease() {

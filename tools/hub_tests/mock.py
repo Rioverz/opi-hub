@@ -53,6 +53,10 @@ STOP_TIMEOUT_S = 10
 ORDER_RULE = "endpoint.json must be published before READY is printed"
 PUBLISH_CALL = "guard.publish("
 READY_PRINT = 'println!("READY'
+# CI test jobs: one group of test programs each, so every program runs once
+# rest takes every program not named here, plus the cases and features
+NAMED_GROUPS = {"shell": ("test:hub_shell",), "gdb": ("test:gdb", "test:soak", "test:rtt_load")}
+GROUPS = ("shell", "libs", "gdb", "rest")
 
 
 def run(argv: list[str], *, env: dict[str, str] | None = None) -> str:
@@ -499,6 +503,43 @@ def _unit_targets(env: dict[str, str]) -> dict[str, list[str]]:
     return out
 
 
+def programs(env: dict[str, str]) -> list[str]:
+    """Every test program of the workspace: lib:, bin:, test:<name>, and doc"""
+    completed = spawn_boundary._run(["cargo", "metadata", "--no-deps", "--format-version", "1", "--frozen"],
+                                    env=env, cwd=ROOT)
+    if completed.returncode:
+        raise RuntimeError(f"cargo metadata exited {completed.returncode}")
+    found = {"doc"}
+    for package in json.loads(completed.stdout)["packages"]:
+        for target in package["targets"]:
+            kind = next((k for k in ("lib", "bin", "test") if k in target["kind"]), None)
+            if kind and target["test"]:
+                found.add(f"{kind}:{target['name']}")
+    return sorted(found)
+
+
+def group_programs(group: str, every: list[str]) -> list[str]:
+    """The programs of one CI group; rest is every program no other group takes"""
+    if group in NAMED_GROUPS:
+        return [program for program in every if program in NAMED_GROUPS[group]]
+    if group == "libs":
+        return [program for program in every if program.startswith("lib:")]
+    named = {program for chosen in NAMED_GROUPS.values() for program in chosen}
+    return [program for program in every if program not in named and not program.startswith("lib:")]
+
+
+def group_cargo_args(chosen: list[str]) -> list[list[str]]:
+    """cargo test target flags for a group, used with --workspace
+
+    --workspace keeps the whole run's feature set, so the carried build is
+    fresh. A group takes all libs or none and all bins or none (group_programs)
+    and --doc cannot join other target flags"""
+    flags = (["--lib"] if any(p.startswith("lib:") for p in chosen) else []) \
+        + (["--bins"] if any(p.startswith("bin:") for p in chosen) else []) \
+        + [flag for p in chosen if p.startswith("test:") for flag in ("--test", p[len("test:"):])]
+    return ([flags] if flags else []) + ([["--doc"]] if "doc" in chosen else [])
+
+
 def feature_target(feature: str) -> Path:
     """Target dir of the builds with one cargo feature, beside TARGET"""
     return spawn_boundary.TARGET.parent / f"target-{feature}"
@@ -524,7 +565,8 @@ def exact_batches(paths: list[str]) -> list[list[str]]:
 
 
 def focused_tests(focus: list, worker: dict[str, str], *, ignored: bool = False,
-                  drop_feature_targets: bool = False) -> tuple[int, str, list[ev.TestOutcome]]:
+                  drop_feature_targets: bool = False,
+                  build_only: bool = False) -> tuple[int, str, list[ev.TestOutcome]]:
     """Only the tests the focused assertions name
 
     Per package and test target, the named tests are found in the target's
@@ -533,7 +575,8 @@ def focused_tests(focus: list, worker: dict[str, str], *, ignored: bool = False,
     ignored tests are listed and run. A group with a feature builds the
     crate's library with it when it has one, else its own binary, in that
     feature's target dir. With drop_feature_targets, a feature's target dir
-    is removed after the last group that builds with it"""
+    is removed after the last group that builds with it. With build_only,
+    each group is only built (--no-run), as the CI build job carries it"""
     groups: dict[tuple[str, str, str], set[str]] = {}
     for assertion in focus:
         for req in assertion.requires:
@@ -561,6 +604,11 @@ def focused_tests(focus: list, worker: dict[str, str], *, ignored: bool = False,
         features = ["--features", feature] if feature else []
         group_env = spawn_boundary.controlled_env(feature_target(feature)) | worker if feature else env
         base = ["cargo", "test", "-p", crate, *target, *features, "--frozen", "--"]
+        if build_only:
+            built = spawn_boundary._run([*base[:-1], "--no-run"], env=group_env, cwd=ROOT, stream=True)
+            failed |= built.returncode != 0
+            outputs.append(built.stdout)
+            continue
         only_ignored = ["--ignored"] if ignored else []
         listing = spawn_boundary._run([*base, "--list", *only_ignored], env=group_env, cwd=ROOT)
         if listing.returncode:
@@ -589,14 +637,18 @@ def focused_tests(focus: list, worker: dict[str, str], *, ignored: bool = False,
     return (1 if failed else 0), "".join(outputs), tests
 
 
+def feature_focus(platform: str) -> list:
+    """The suite rows of this platform that need a cargo feature"""
+    from . import registry
+    return [assertion for assertion in registry.ASSERTIONS
+            if assertion.feature and assertion.execution == "workspace-suite" and platform in assertion.platforms]
+
+
 def feature_suite(result: ExecutionResult, worker: dict[str, str], *, linux: bool) -> None:
     """After the workspace suite, the named tests of the suite rows that
     need a cargo feature: their outcomes join the result, and a red run
     reds it"""
-    from . import registry
-    platform = "linux" if linux else "windows"
-    focus = [assertion for assertion in registry.ASSERTIONS
-             if assertion.feature and assertion.execution == "workspace-suite" and platform in assertion.platforms]
+    focus = feature_focus("linux" if linux else "windows")
     if not focus:
         return
     if linux:
@@ -614,17 +666,26 @@ def _print(line: str) -> None:
     sys.stdout.flush()
 
 
-def workspace_suite(*, linux: bool, focus: list | None = None) -> ExecutionResult:
+# Test threads of the Linux workspace suite (at most 4); Windows and focused runs stay at 1
+LINUX_SUITE_THREADS = 4
+
+
+def workspace_suite(*, linux: bool, focus: list | None = None, group: str | None = None,
+                    chosen: list[str] | None = None, serial: bool = False) -> ExecutionResult:
     """The whole suite, or with focus only the named tests of those
-    assertions and the suite steps they require"""
+    assertions and the suite steps they require, or with group only the
+    chosen test programs (rest also takes the cases and feature tests; the
+    validators run in the CI checks job instead). Linux runs its tests on
+    LINUX_SUITE_THREADS threads, or one with serial"""
     global hub_case_root
     result = ExecutionResult()
-    steps = _steps(focus)
+    steps = _steps(focus) if group in (None, "rest") else frozenset()
     # On linux-inner the hub-start folders share one private temp root
     # The hub refuses a folder another account owns, as a CI checkout
     hub_case_root = Path(tempfile.mkdtemp(prefix="opi-hub-cases-")) if linux else None
     try:
-        run([sys.executable, "tools/validate_contract.py"])
+        if group is None:
+            run([sys.executable, "tools/validate_contract.py"])
         if linux:
             spawn_boundary.print_toolchain()
         spawn_boundary.cargo("build", "--workspace", "--frozen")
@@ -691,15 +752,21 @@ def workspace_suite(*, linux: bool, focus: list | None = None) -> ExecutionResul
         if focus is not None:
             result.returncode, result.output, result.tests = focused_tests(focus, worker)
             return result
-        try:
-            output = spawn_boundary.cargo("test", "--workspace", "--frozen", "--", "--test-threads=1", extra_env=worker)
-            result.returncode = 0
-        except spawn_boundary.BoundaryError as failure:
-            output = failure.output
-            result.returncode = 1
-        result.output = output
-        result.tests = ev.parse_cargo_tests(output)
-        feature_suite(result, worker, linux=linux)
+        selections = [[]] if group is None else group_cargo_args(chosen or [])
+        threads = 1 if serial or not linux else LINUX_SUITE_THREADS
+        outputs = []
+        result.returncode = 0
+        for selection in selections:
+            try:
+                outputs.append(spawn_boundary.cargo("test", "--workspace", *selection, "--frozen", "--",
+                                                    f"--test-threads={threads}", extra_env=worker))
+            except spawn_boundary.BoundaryError as failure:
+                outputs.append(failure.output)
+                result.returncode = 1
+        result.output = "".join(outputs)
+        result.tests = ev.parse_cargo_tests(result.output)
+        if group in (None, "rest"):
+            feature_suite(result, worker, linux=linux)
     except Exception as failure:  # noqa: BLE001 - reported on every assertion
         result.error = f"workspace suite did not complete: {failure}"
     finally:
@@ -709,18 +776,29 @@ def workspace_suite(*, linux: bool, focus: list | None = None) -> ExecutionResul
     return result
 
 
-def linux_inner(focus: list | None = None) -> int:
+def linux_inner(focus: list | None = None, group: str | None = None, serial: bool = False) -> int:
     """In the container (or natively on Linux): print the parity protocol,
-    or with focus only the named tests of those assertions"""
+    or with focus only the named tests of those assertions, or with group
+    only that CI group's test programs, named on a HUB PROGRAMS line; with
+    serial the suite's tests run on one thread"""
     if focus is not None:
         _print(f"HUB MOCK LINUX INNER FOCUSED: {', '.join(a.id for a in focus)}")
-    result = workspace_suite(linux=True, focus=focus)
+    chosen = None
+    if group is not None:
+        spawn_boundary.prepare()
+        chosen = group_programs(group, programs(spawn_boundary.controlled_env(spawn_boundary.TARGET)))
+        _print(f"HUB PROGRAMS {group}: {' '.join(chosen)}")
+    # With no group the call is the whole run's, unchanged
+    grouped = {} if group is None else {"group": group, "chosen": chosen}
+    if serial:
+        grouped["serial"] = True
+    result = workspace_suite(linux=True, focus=focus, **grouped)
     if result.error:
         _print(f"HUB MOCK LINUX INNER FAILED: {result.error}")
         return 1
     # Spawn-boundary proof belongs to Linux parity assertion
-    # Focused run never decides it
-    if focus is None:
+    # Focused run never decides it, a group run leaves it to the CI checks job
+    if focus is None and group is None:
         try:
             proof = spawn_boundary_proof()
             result.cases["spawn-boundary"] = Case(True, describe(proof), sum(proof[:3]))
@@ -745,6 +823,26 @@ def linux_inner(focus: list | None = None) -> int:
           and all(verdict.ok for _, verdict in verdicts))
     _print("HUB MOCK LINUX INNER PASS" if ok else f"HUB MOCK LINUX INNER FAILED: exit {result.returncode}, failed {failed}")
     return 0 if ok else 1
+
+
+def build_carried() -> int:
+    """CI build job: build every unit the group runs use, in the controlled
+    target dirs the test jobs receive, and list the programs for the check"""
+    try:
+        spawn_boundary.print_toolchain()
+        spawn_boundary.cargo("build", "--workspace", "--frozen")
+        worker = {"OPI_SCRIPTED_WORKER": str(worker_path(spawn_boundary.TARGET))}
+        spawn_boundary.cargo("test", "--workspace", "--frozen", "--no-run", extra_env=worker)
+        failed, _, _ = focused_tests(feature_focus("linux"), worker, build_only=True)
+        if failed:
+            raise RuntimeError("a feature group did not build")
+        every = programs(spawn_boundary.controlled_env(spawn_boundary.TARGET))
+        (spawn_boundary.STATE / "programs.txt").write_text("\n".join(every) + "\n", encoding="utf-8")
+    except Exception as failure:  # noqa: BLE001 - reported as the build's failure
+        _print(f"HUB BUILD FAILED: {failure}")
+        return 1
+    _print(f"HUB BUILD PASS: {len(every)} programs")
+    return 0
 
 
 def parse_inner(output: str) -> ExecutionResult:

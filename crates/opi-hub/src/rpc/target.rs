@@ -136,8 +136,9 @@ pub(super) struct ProbeClaim {
 impl ProbeClaim {
     // Select probe from one unlocked discovery, reserve under lock
     // No open before earlier discoveries end (see HubAccess::reserve)
-    pub(super) fn take(mut state: &RpcState, name: &str) -> Result<Self, SessionError> {
-        let (probe, reservation, serial) = claim_probe(&mut state, name)?;
+    // Reserve names `method` as holder (labelled copy not kept)
+    pub(super) fn take(state: &RpcState, name: &str, method: Method) -> Result<Self, SessionError> {
+        let (probe, reservation, serial) = claim_probe(&mut &state.claiming(method), name)?;
         Ok(Self {
             state: state.clone(),
             probe,
@@ -474,7 +475,12 @@ fn claim(
         return Claimed::Answered(session_reply(id.clone(), &error, Method::SessionAttach).into());
     }
     let Some(choice) = attach.filter(|choice| !choice.hold) else {
-        return match ProbeClaim::take(state, probe) {
+        let method = if attach.is_none() {
+            Method::TargetResolve
+        } else {
+            Method::SessionAttach
+        };
+        return match ProbeClaim::take(state, probe, method) {
             Ok(claim) => Claimed::Probe(claim),
             Err(error) if attach.is_none() => {
                 Claimed::Answered(probe_refusal(id.clone(), &error).into())
@@ -484,10 +490,11 @@ fn claim(
             }
         };
     };
-    let mut access = state;
-    let joined = claim_or_join(&mut access, probe, |hub, session| {
-        join(hub, session, id.clone(), choice, transport, state)
-    });
+    let joined = claim_or_join(
+        &mut &state.claiming(Method::SessionAttach),
+        probe,
+        |hub, session| join(hub, session, id.clone(), choice, transport, state),
+    );
     match joined {
         Ok(Claim::Reserved(probe, reservation, serial)) => Claimed::Probe(ProbeClaim {
             state: state.clone(),

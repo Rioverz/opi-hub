@@ -1,5 +1,7 @@
 # The opi-hub Linux suite on GitHub Actions
-# Contract validators, then hub_test.py mock --platform linux-inner
+# build compiles once, four test jobs run the test programs in groups,
+# checks runs fmt, the validators and the static proofs, hub-contracts
+# is red unless all of them passed and every program ran exactly once
 name: linux-suite
 
 on:
@@ -15,16 +17,16 @@ concurrency:
   group: linux-suite-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  DEBIAN_FRONTEND: noninteractive
+  PYTHONDONTWRITEBYTECODE: "1"
+
 jobs:
-  hub-contracts:
+  build:
     runs-on: ubuntu-latest
-    # The suite gets 3600 s plus the image setup time
-    timeout-minutes: 75
+    timeout-minutes: 45
     container:
       image: rust:1.95.0-bookworm
-    env:
-      DEBIAN_FRONTEND: noninteractive
-      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - name: Harness packages
         # github.workspace names the host path in a container job, the
@@ -59,11 +61,161 @@ jobs:
           path: cache/cargo-target
           key: linux-suite-build-${{ hashFiles('opi-hub/rust-toolchain.toml', 'opi-hub/Cargo.lock', 'opi-hub/Cargo.toml', 'opi-hub/.github/workflows/linux-suite.yml') }}
 
-      - name: Disk after cache restore
+      - name: Fetch locked dependencies
+        working-directory: opi-hub
+        run: cargo fetch --locked
+
+      - name: Build what the test jobs run
+        working-directory: opi-hub
+        run: python3 tools/hub_test.py mock --platform linux-inner --build-only
+
+      - name: Trim build cache
+        # Incremental state is rebuilt on demand and not worth saving or carrying
+        run: find cache/cargo-target -type d -name incremental -prune -exec rm -rf {} +
+
+      - name: Pack the build
+        # tar keeps the modes and mtimes the artifact upload would drop
+        # The vendored sources go too: a fresh copy would be newer than the
+        # build, and a build script watching its own files (probe-rs) reruns
+        working-directory: cache/cargo-target/spawn-boundary
         run: |
-          mkdir -p cache/cargo-home cache/cargo-target
+          tar --zstd -cf "$GITHUB_WORKSPACE/carried.tar.zst" target target-* vendor programs.txt
+          du -sh target target-* vendor "$GITHUB_WORKSPACE/carried.tar.zst"
           df -h "$GITHUB_WORKSPACE"
-          du -sh cache/cargo-home cache/cargo-target
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: carried
+          path: carried.tar.zst
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: programs
+          path: cache/cargo-target/spawn-boundary/programs.txt
+          retention-days: 1
+          if-no-files-found: error
+
+  tests:
+    needs: build
+    runs-on: ubuntu-latest
+    # The largest group (hub_shell) takes about 17 minutes
+    timeout-minutes: 40
+    container:
+      image: rust:1.95.0-bookworm
+    strategy:
+      # Every group reports its count even when one is red
+      fail-fast: false
+      matrix:
+        group: [shell, libs, gdb, rest]
+    steps:
+      - name: Harness packages
+        run: |
+          echo "OPI_REPO_ROOT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$GITHUB_WORKSPACE/cache/cargo-home" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/cache/cargo-target" >> "$GITHUB_ENV"
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            bash ca-certificates clang cmake gcc git jq libudev-dev make \
+            pkg-config python3 python3-yaml python3-venv shellcheck unzip zstd
+          rustup component add clippy rustfmt
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: opi-hub
+
+      # No sources cache or fetch: the carried vendored copy is used as is
+      - name: Set the checkout older than the carried build
+        # cargo rebuilds a workspace crate whose sources are newer than its
+        # output; this is the commit the build job built, so nothing is stale
+        working-directory: opi-hub
+        run: git -c safe.directory="$PWD" ls-files -z | xargs -0 touch -h -d 2000-01-01T00:00:00Z
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: carried
+
+      - name: Unpack the build
+        run: |
+          mkdir -p cache/cargo-target/spawn-boundary
+          tar --zstd -xf carried.tar.zst -C cache/cargo-target/spawn-boundary
+          rm carried.tar.zst
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Linux mock suite, ${{ matrix.group }} group
+        working-directory: opi-hub
+        shell: bash
+        # Push to main runs serial, pull requests and manual runs on 4 threads
+        run: |
+          timeout --kill-after=30s 2100s python3 tools/hub_test.py mock --platform linux-inner \
+            --group ${{ matrix.group }} ${{ github.event_name == 'push' && '--serial' || '' }} 2>&1 | tee "$GITHUB_WORKSPACE/hub-${{ matrix.group }}.log"
+
+      - name: Compiling lines in this job
+        if: always()
+        run: grep -c " Compiling " "hub-${{ matrix.group }}.log" || true
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: hub-log-${{ matrix.group }}
+          path: hub-${{ matrix.group }}.log
+          retention-days: 7
+
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: rust:1.95.0-bookworm
+    steps:
+      - name: Harness packages
+        run: |
+          echo "OPI_REPO_ROOT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$GITHUB_WORKSPACE/cache/cargo-home" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/cache/cargo-target" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/cache/cargo-deny/bin" >> "$GITHUB_PATH"
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            bash ca-certificates clang cmake gcc git jq libudev-dev make \
+            pkg-config python3 python3-yaml python3-venv shellcheck unzip zstd
+          rustup component add clippy rustfmt
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: opi-hub
+
+      - name: Cargo sources cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            cache/cargo-home/registry
+            cache/cargo-home/git
+          key: linux-suite-sources-${{ hashFiles('opi-hub/rust-toolchain.toml') }}-${{ hashFiles('opi-hub/Cargo.lock') }}
+          restore-keys: linux-suite-sources-${{ hashFiles('opi-hub/rust-toolchain.toml') }}-
+
+      - name: Cargo checks cache
+        # Clippy and the proof fixtures keep their own build apart from the test build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: cache/cargo-target
+          key: linux-suite-checks-${{ hashFiles('opi-hub/rust-toolchain.toml', 'opi-hub/Cargo.lock', 'opi-hub/Cargo.toml', 'opi-hub/.github/workflows/linux-suite.yml') }}
+
+      - name: cargo-deny cache
+        id: deny-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: cache/cargo-deny
+          key: linux-suite-cargo-deny-0.20.2-${{ hashFiles('opi-hub/rust-toolchain.toml') }}
+
+      - name: Install cargo-deny
+        # Same pin as opi-cli CI
+        if: steps.deny-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-deny@0.20.2 --root "$GITHUB_WORKSPACE/cache/cargo-deny"
+
+      - name: Format
+        working-directory: opi-hub
+        run: cargo fmt --all --check
 
       - name: Contract validators
         working-directory: opi-hub
@@ -75,24 +227,44 @@ jobs:
         working-directory: opi-hub
         run: cargo fetch --locked
 
-      - name: Linux mock suite
+      - name: Spawn boundary and Clippy
         working-directory: opi-hub
-        run: timeout --kill-after=30s 3600s python3 tools/hub_test.py mock --platform linux-inner
+        run: python3 tools/hub_test.py static --assertion hub.worker.spawn-boundary
 
-      - name: Disk after the suite
-        run: |
-          mkdir -p cache/cargo-home cache/cargo-target
-          df -h "$GITHUB_WORKSPACE"
-          du -sh cache/cargo-home cache/cargo-target
+      - name: Dependency bans
+        working-directory: opi-hub
+        run: python3 tools/hub_test.py static --assertion hub.worker.dependency-bans
 
-      - name: Trim build cache
-        # Incremental state is rebuilt on demand and not worth saving
+      - name: Trim checks cache
         run: find cache/cargo-target -type d -name incremental -prune -exec rm -rf {} +
 
-      - name: Disk at end
-        if: always()
-        run: |
-          mkdir -p cache/cargo-home cache/cargo-target
-          df -h "$GITHUB_WORKSPACE"
-          du -sh cache/cargo-home cache/cargo-target
-          du -sh cache/cargo-target/spawn-boundary/* || true
+  hub-contracts:
+    # The required check: red when any job failed, was cancelled or skipped,
+    # or when a test program ran in no job or in two
+    needs: [build, tests, checks]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: opi-hub
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          pattern: hub-log-*
+          path: logs
+          merge-multiple: true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          name: programs
+          path: programs
+
+      - name: Every job passed and every program ran once
+        working-directory: opi-hub/tools
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -m hub_tests.ci_split --needs "$NEEDS" --programs ../../programs/programs.txt ../../logs/*.log

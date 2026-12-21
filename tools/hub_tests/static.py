@@ -424,6 +424,7 @@ EXECUTIONS = {
     "tooling-unittests:hub-contract": lambda: tooling_unittests("test_hub_contract"),
     "tooling-unittests:plain-hub": lambda: tooling_unittests("test_plain_hub_guard"),
     "tooling-unittests:frozen-count": lambda: tooling_unittests("test_frozen_count_guard"),
+    "tooling-unittests:ci-split": lambda: tooling_unittests("test_ci_split"),
 }
 
 
