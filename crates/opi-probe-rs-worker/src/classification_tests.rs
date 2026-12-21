@@ -150,9 +150,10 @@ fn chunks_cover_the_write_once_in_order_without_crossing_a_kib_boundary() {
 
 #[test]
 fn an_access_fault_in_chunk_k_reports_its_start_and_the_bytes_before_it() {
-    let faults: [fn() -> probe_rs::Error; 2] = [
+    let faults: [fn() -> probe_rs::Error; 3] = [
         || probe_rs::Error::Arm(ArmError::Dap(DapError::FaultResponse)),
         || probe_rs::Error::Arm(ArmError::OutOfBounds),
+        || probe_rs::Error::from(ArmError::alignment_error(0x2000_0800, 4)),
     ];
     for failure in faults {
         let fault = |address, completed_bytes| WorkerReply::WriteFault {
@@ -172,7 +173,7 @@ fn an_access_fault_in_chunk_k_reports_its_start_and_the_bytes_before_it() {
 }
 
 #[test]
-fn other_chunk_failures_and_unaligned_requests_answer_as_today() {
+fn other_chunk_failures_answer_as_today_and_unaligned_writes_are_access_faults() {
     let others: [fn() -> probe_rs::Error; 3] = [
         || probe_rs::Error::Arm(ArmError::Dap(DapError::NoAcknowledge)),
         || probe_rs::Error::Timeout,
@@ -186,6 +187,7 @@ fn other_chunk_failures_and_unaligned_requests_answer_as_today() {
             classify(&returned, CoreCall::Mutation),
             classify(&failure(), CoreCall::Mutation)
         );
+        assert_ne!(class(&returned, CoreCall::Mutation).0, "access_fault");
         assert_eq!(written.len(), 2);
     }
     for (address, len) in [(0x2000_0000, 1030), (0x2000_0002, 8)] {
@@ -193,12 +195,7 @@ fn other_chunk_failures_and_unaligned_requests_answer_as_today() {
         let refused = reply.unwrap_err();
         let today = probe_rs::Error::from(ArmError::alignment_error(address, 4));
         assert_eq!(refused.to_string(), today.to_string());
-        // Error::from gives Error::MemoryNotAligned
-        // classify treats it as uncertain mutation failure
-        assert_eq!(
-            classify(&refused, CoreCall::Mutation),
-            classify(&today, CoreCall::Mutation)
-        );
+        assert_eq!(class(&refused, CoreCall::Mutation), ("access_fault", false));
         assert!(written.is_empty(), "an unaligned refusal writes nothing");
         let (reply, _, _) = chunked(address, len, true, None);
         assert_eq!(reply.unwrap(), ACK);
@@ -212,6 +209,23 @@ fn other_chunk_failures_and_unaligned_requests_answer_as_today() {
         assert_eq!(refused.to_string(), past_the_end.to_string());
         assert_eq!(class(&refused, CoreCall::Mutation), ("access_fault", false));
         assert!(written.is_empty(), "a write past the end writes nothing");
+    }
+}
+
+// Alignment refusal is an access fault for reads and writes
+// Error::from lifts the Arm variant to the top level
+#[test]
+fn an_alignment_refusal_is_an_access_fault_at_either_level() {
+    let lifted = probe_rs::Error::from(ArmError::alignment_error(0x2000_0002, 4));
+    assert!(matches!(lifted, probe_rs::Error::MemoryNotAligned(_)));
+    let arm = probe_rs::Error::Arm(ArmError::alignment_error(0x2000_0002, 4));
+    for failure in [&lifted, &arm] {
+        for call in [CoreCall::Mutation, CoreCall::Read] {
+            assert_eq!(
+                classify(failure, call),
+                (WorkerErrorCode::AccessFault, TargetStateKnowledge::Known)
+            );
+        }
     }
 }
 
@@ -693,10 +707,11 @@ fn chunks_cover_the_read_once_in_order_without_crossing_a_kib_boundary() {
 // Nothing after it is read
 #[test]
 fn an_access_fault_in_read_chunk_k_reports_its_start() {
-    let faults: [fn() -> probe_rs::Error; 3] = [
+    let faults: [fn() -> probe_rs::Error; 4] = [
         || probe_rs::Error::Arm(ArmError::Dap(DapError::FaultResponse)),
         || probe_rs::Error::Arm(ArmError::OutOfBounds),
         || wrapped(DapError::FaultResponse, true),
+        || probe_rs::Error::from(ArmError::alignment_error(0x2000_0800, 4)),
     ];
     for failure in faults {
         let (reply, calls) = chunked_read(0x2000_0000, 4096, Some((2, &failure)));
