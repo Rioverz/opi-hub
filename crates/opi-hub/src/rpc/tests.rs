@@ -3612,6 +3612,79 @@ fn a_one_shot_refusal_names_the_writer_with_the_one_shot_hold() {
     }
 }
 
+// Each -32010 fixture carries the message and data the hub answers with
+#[test]
+fn every_transport_loss_fixture_carries_the_hubs_message() {
+    let selector = || String::from("dap:0");
+    // Loss in a flash write, with the fixture's sample members
+    let loss = |code| {
+        SessionError::from(WorkerError::WriteFault {
+            code,
+            message: "scripted worker text".into(),
+            target_state_uncertain: false.into(),
+            address: 0x2000_0000,
+            completed_bytes: 256,
+        })
+    };
+    for (text, error) in [
+        (
+            include_str!("../../../../contracts/fixtures/err_32010_no_device.json"),
+            SessionError::Discovery(DiscoveryFailure::NoDevice),
+        ),
+        (
+            include_str!("../../../../contracts/fixtures/err_32010_permission.json"),
+            SessionError::Discovery(DiscoveryFailure::Permission(selector())),
+        ),
+        (
+            include_str!("../../../../contracts/fixtures/err_32010_busy_device.json"),
+            SessionError::Discovery(DiscoveryFailure::Busy(selector())),
+        ),
+        (
+            include_str!("../../../../contracts/fixtures/err_32010_driver.json"),
+            SessionError::Discovery(DiscoveryFailure::Backend(selector())),
+        ),
+        (
+            include_str!("../../../../contracts/fixtures/err_32010_ambiguous_probe.json"),
+            SessionError::Discovery(DiscoveryFailure::AmbiguousSelection {
+                name: "SCRIPTED".into(),
+                candidates: vec![selector(), "dap:1".into()],
+            }),
+        ),
+        (
+            include_str!("../../../../contracts/fixtures/err_32010_probe_disconnected.json"),
+            loss(WorkerErrorCode::ProbeDisconnected),
+        ),
+        (
+            include_str!("../../../../contracts/fixtures/err_32010_probe_failed.json"),
+            loss(WorkerErrorCode::ProbeFailed),
+        ),
+        (
+            include_str!("../../../../contracts/fixtures/err_32010_target_lost.json"),
+            loss(WorkerErrorCode::TargetLost),
+        ),
+    ] {
+        let fixture: Value = serde_json::from_str(text).unwrap();
+        let reply = session_reply(RpcId::Number(1), &error, Method::FlashProgram)
+            .error
+            .unwrap();
+        assert_eq!(json!(reply.code), fixture["error"]["code"], "{error:?}");
+        assert_eq!(
+            json!(reply.message),
+            fixture["error"]["message"],
+            "{error:?}"
+        );
+        let data = reply.data.as_ref().unwrap();
+        assert_eq!(data["code"], fixture["error"]["data"]["code"], "{error:?}");
+        // ambiguous_probe: the probe selectors the hub names
+        if data["code"] == "ambiguous_probe" {
+            assert_eq!(
+                data["candidates"], fixture["error"]["data"]["candidates"],
+                "{error:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn hub_and_worker_failures_map_to_their_frozen_codes() {
     let no_step =

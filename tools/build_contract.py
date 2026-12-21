@@ -3156,6 +3156,9 @@ _ERROR_MEMBER_SAMPLES = {
 # flash write), filled with the samples above. The code's own message
 # stays the contract text of the error table
 _SAMPLE_SELECTOR = "dap:0"
+# Probes an ambiguous_probe selector matched (target_mismatch keeps
+# the target names of the member sample)
+_PROBE_CANDIDATES = [_SAMPLE_SELECTOR, "dap:1"]
 _TRANSPORT_LOSS_MESSAGES = {
     "no_device": "no matching probe",
     "permission": f"probe permission or udev failure: {_SAMPLE_SELECTOR}",
@@ -3186,6 +3189,8 @@ def _error_row_fixtures() -> dict[str, dict]:
                 data["origin"] = row["origin"]
             for member in row["members"]:
                 data[member["name"]] = _ERROR_MEMBER_SAMPLES[member["name"]]
+            if row["reason"] == "ambiguous_probe":
+                data["candidates"] = _PROBE_CANDIDATES
             fx[name] = {"jsonrpc": "2.0", "id": 1,
                         "error": {"code": entry["code"],
                                   "message": message, "data": data}}
