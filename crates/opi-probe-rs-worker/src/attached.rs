@@ -16,12 +16,16 @@ use crate::core_state::{
 use crate::failure::{CoreCall, chain_message, classify_call, error, error_text};
 use crate::flash::{
     OutsideMain, ProgramImage, chunk_warnings, erase_kept, erase_range_of, erase_ranges,
-    image_loader, outside_main, program_reply,
+    image_loader, outside_main, program_reply, skips_erase,
 };
 use crate::gdb_description::{build_target_description, gdb_memory_map};
 use crate::probe_time::probed;
 use crate::progress::reporting_options;
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the program command fields plus the erase mark"
+)]
 pub(crate) fn flash_program(
     session: &mut Session,
     running: &Running<'_>,
@@ -29,6 +33,7 @@ pub(crate) fn flash_program(
     verify: bool,
     reset: ResetAfterProgram,
     skip_erase: bool,
+    erased: Option<&[Range<u64>]>,
     last: Option<u64>,
 ) -> WorkerReply {
     let (loader, rtt_block) = match image_loader(session, image) {
@@ -68,6 +73,8 @@ pub(crate) fn flash_program(
         None => {}
     }
     let lines = chunk_warnings(&chunks, &target.memory_map);
+    // Chunks are the bytes the commit writes
+    let skip_erase = skips_erase(skip_erase, verify, &chunks, erased);
     // Safe point (nothing written before commit, no stop once started)
     if let Some(stopped) = running.safe_point() {
         return stopped;
