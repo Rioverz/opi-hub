@@ -10,7 +10,7 @@
       "code": "ambiguous_probe",
       "target_state_uncertain": false
     },
-    "message": "The probe transport dropped."
+    "message": "selector matches multiple probes: SCRIPTED"
   },
   "id": 1,
   "jsonrpc": "2.0"

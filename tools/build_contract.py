@@ -3151,12 +3151,32 @@ _ERROR_MEMBER_SAMPLES = {
     "bytes_written": 1024,
 }
 
+# -32010 message the hub writes for each reason: the text of the Rust
+# error (DiscoveryFailure, or WorkerError::WriteFault for a loss in a
+# flash write), filled with the samples above. The code's own message
+# stays the contract text of the error table
+_SAMPLE_SELECTOR = "dap:0"
+_TRANSPORT_LOSS_MESSAGES = {
+    "no_device": "no matching probe",
+    "permission": f"probe permission or udev failure: {_SAMPLE_SELECTOR}",
+    "busy_device": f"probe is busy: {_SAMPLE_SELECTOR}",
+    "driver": f"probe backend or driver failure: {_SAMPLE_SELECTOR}",
+    "ambiguous_probe": "selector matches multiple probes: SCRIPTED",
+    **{word: (f"worker returned {word} at "
+              f"{_ERROR_MEMBER_SAMPLES['address']:#x} after "
+              f"{_ERROR_MEMBER_SAMPLES['completed_bytes']} bytes: "
+              f"{_ERROR_MEMBER_SAMPLES['detail']}")
+       for word in _worker_words("loss")},
+}
+
 
 def _error_row_fixtures() -> dict[str, dict]:
     """One error per reason row, every member of the row present"""
     fx = {}
     for entry in ERRORS:
         for row in entry["reasons"]:
+            message = (_TRANSPORT_LOSS_MESSAGES[row["reason"]]
+                       if entry["code"] == -32010 else entry["message"])
             name = "_".join(filter(None, ["err", str(-entry["code"]),
                                           row["reason"],
                                           row.get("condition")]))
@@ -3168,7 +3188,7 @@ def _error_row_fixtures() -> dict[str, dict]:
                 data[member["name"]] = _ERROR_MEMBER_SAMPLES[member["name"]]
             fx[name] = {"jsonrpc": "2.0", "id": 1,
                         "error": {"code": entry["code"],
-                                  "message": entry["message"], "data": data}}
+                                  "message": message, "data": data}}
     return fx
 
 

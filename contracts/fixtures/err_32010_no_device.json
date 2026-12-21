@@ -6,7 +6,7 @@
       "code": "no_device",
       "target_state_uncertain": false
     },
-    "message": "The probe transport dropped."
+    "message": "no matching probe"
   },
   "id": 1,
   "jsonrpc": "2.0"
