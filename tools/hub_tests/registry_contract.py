@@ -44,6 +44,7 @@ HIL_SCRIPTS = {
     "tooling-unittests:hub-contract": "hub_tests/test_hub_contract.py",
     "tooling-unittests:plain-hub": "hub_tests/test_plain_hub_guard.py",
     "tooling-unittests:frozen-count": "hub_tests/test_frozen_count_guard.py",
+    "tooling-unittests:ci-split": "hub_tests/test_ci_split.py",
 }
 EXECUTION_MODULES = {"static": "static.py", "build": "static.py", "mock": "mock.py",
                      "mutation": "mutation.py"}

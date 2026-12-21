@@ -775,6 +775,10 @@ impl<W: SessionWorker> SessionHub<W> {
             *dropped += 1;
             return;
         }
+        // A late answer for a closed session would outlive it
+        if !self.sessions.contains_key(&session) {
+            return;
+        }
         let decision = match self.stop_mark {
             // A mark handed on but not begun has no decision yet
             StopMark::Deciding(id) if !self.stop_queue.contains(&id) => Some(id),

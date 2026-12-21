@@ -514,6 +514,39 @@ fn a_closed_session_frees_its_probe_lease_and_worker() {
 }
 
 #[test]
+fn a_closed_session_drops_its_cancel_answer_and_keeps_the_others() {
+    let mut hub = test_hub(vec![probe("a", Some("A")), probe("b", None)]);
+    let owner = ConnectionCredential::issue();
+    let a = test_driver::attach(&mut hub, "a", &owner).unwrap();
+    let b = test_driver::attach(&mut hub, "b", &owner).unwrap();
+    hub.record_cancel_answer(a, 7, true);
+    hub.record_cancel_answer(b, 9, false);
+    hub.close_session(a).unwrap();
+    assert!(!hub.cancel_answers.contains_key(&a));
+    assert_eq!(hub.cancel_answer(a, 7), None);
+    assert_eq!(hub.cancel_answer(b, 9), Some(false));
+}
+
+#[test]
+fn a_cancel_answer_after_its_session_closed_is_not_stored() {
+    let mut hub = test_hub(vec![probe("a", Some("A")), probe("b", None)]);
+    let owner = ConnectionCredential::issue();
+    let a = test_driver::attach(&mut hub, "a", &owner).unwrap();
+    let b = test_driver::attach(&mut hub, "b", &owner).unwrap();
+    hub.close_session(a).unwrap();
+    hub.record_cancel_answer(a, 7, true);
+    assert!(!hub.cancel_answers.contains_key(&a));
+    assert_eq!(hub.cancel_answer(a, 7), None);
+    // An open session still stores its answer
+    hub.record_cancel_answer(b, 9, true);
+    assert_eq!(hub.cancel_answer(b, 9), Some(true));
+    // Drop mode counts a late answer too
+    hub.drop_cancel_answers();
+    hub.record_cancel_answer(a, 8, false);
+    assert_eq!(hub.dropped_cancel_answers(), 1);
+}
+
+#[test]
 fn a_reserved_attach_installs_its_worker_only_when_asked() {
     let mut hub = test_hub(vec![probe("a", Some("A"))]);
     let owner = ConnectionCredential::issue();
