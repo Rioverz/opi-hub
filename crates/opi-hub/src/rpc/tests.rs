@@ -7627,6 +7627,16 @@ async fn a_link_whose_client_vanishes_is_cut_lost_and_one_that_closes_is_not() {
     assert_eq!(link.cut, None);
 }
 
+// A send after the client's Close frame ends the link with no cut
+#[tokio::test]
+async fn a_send_after_the_clients_close_frame_is_no_cut() {
+    let (mut link, mut client) = linked(UNPINGED).await;
+    client.close(None).await.unwrap();
+    read_to_end(&mut link).await;
+    assert_eq!(fill(&mut link).await, Ended::Left);
+    assert_eq!(link.cut, None);
+}
+
 type Exits = Arc<Mutex<Vec<(String, i32)>>>;
 
 // Record line and exit code of each internal failure exit
