@@ -666,12 +666,17 @@ def _print(line: str) -> None:
     sys.stdout.flush()
 
 
+# Test threads of the Linux workspace suite (at most 4); Windows and focused runs stay at 1
+LINUX_SUITE_THREADS = 4
+
+
 def workspace_suite(*, linux: bool, focus: list | None = None, group: str | None = None,
-                    chosen: list[str] | None = None) -> ExecutionResult:
+                    chosen: list[str] | None = None, serial: bool = False) -> ExecutionResult:
     """The whole suite, or with focus only the named tests of those
     assertions and the suite steps they require, or with group only the
     chosen test programs (rest also takes the cases and feature tests; the
-    validators run in the CI checks job instead)"""
+    validators run in the CI checks job instead). Linux runs its tests on
+    LINUX_SUITE_THREADS threads, or one with serial"""
     global hub_case_root
     result = ExecutionResult()
     steps = _steps(focus) if group in (None, "rest") else frozenset()
@@ -748,12 +753,13 @@ def workspace_suite(*, linux: bool, focus: list | None = None, group: str | None
             result.returncode, result.output, result.tests = focused_tests(focus, worker)
             return result
         selections = [[]] if group is None else group_cargo_args(chosen or [])
+        threads = 1 if serial or not linux else LINUX_SUITE_THREADS
         outputs = []
         result.returncode = 0
         for selection in selections:
             try:
                 outputs.append(spawn_boundary.cargo("test", "--workspace", *selection, "--frozen", "--",
-                                                    "--test-threads=1", extra_env=worker))
+                                                    f"--test-threads={threads}", extra_env=worker))
             except spawn_boundary.BoundaryError as failure:
                 outputs.append(failure.output)
                 result.returncode = 1
@@ -770,10 +776,11 @@ def workspace_suite(*, linux: bool, focus: list | None = None, group: str | None
     return result
 
 
-def linux_inner(focus: list | None = None, group: str | None = None) -> int:
+def linux_inner(focus: list | None = None, group: str | None = None, serial: bool = False) -> int:
     """In the container (or natively on Linux): print the parity protocol,
     or with focus only the named tests of those assertions, or with group
-    only that CI group's test programs, named on a HUB PROGRAMS line"""
+    only that CI group's test programs, named on a HUB PROGRAMS line; with
+    serial the suite's tests run on one thread"""
     if focus is not None:
         _print(f"HUB MOCK LINUX INNER FOCUSED: {', '.join(a.id for a in focus)}")
     chosen = None
@@ -783,6 +790,8 @@ def linux_inner(focus: list | None = None, group: str | None = None) -> int:
         _print(f"HUB PROGRAMS {group}: {' '.join(chosen)}")
     # With no group the call is the whole run's, unchanged
     grouped = {} if group is None else {"group": group, "chosen": chosen}
+    if serial:
+        grouped["serial"] = True
     result = workspace_suite(linux=True, focus=focus, **grouped)
     if result.error:
         _print(f"HUB MOCK LINUX INNER FAILED: {result.error}")

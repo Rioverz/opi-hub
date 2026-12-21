@@ -92,9 +92,14 @@ must_use_candidate = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 
-# Dependency line tables only so the CI disk holds the suite
-[profile.dev.package."*"]
+# Line tables only, dependencies and workspace crates, to cut build time
+# and disk writes (the CI disk holds the suite)
+[profile.dev]
 debug = "line-tables-only"
+
+# Its tests read function names from their own debug info
+[profile.dev.package.opi-crash-resolve]
+debug = "full"
 
 [profile.release]
 # Line tables for crash resolve, split out by the Linux release tool

@@ -147,9 +147,10 @@ jobs:
       - name: Linux mock suite, ${{ matrix.group }} group
         working-directory: opi-hub
         shell: bash
+        # Push to main runs serial, pull requests and manual runs on 4 threads
         run: |
           timeout --kill-after=30s 2100s python3 tools/hub_test.py mock --platform linux-inner \
-            --group ${{ matrix.group }} 2>&1 | tee "$GITHUB_WORKSPACE/hub-${{ matrix.group }}.log"
+            --group ${{ matrix.group }} ${{ github.event_name == 'push' && '--serial' || '' }} 2>&1 | tee "$GITHUB_WORKSPACE/hub-${{ matrix.group }}.log"
 
       - name: Compiling lines in this job
         if: always()
