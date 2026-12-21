@@ -600,7 +600,8 @@ pub enum WorkerReply {
         /// RTT block address of a finished ELF program (symbol defined)
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rtt_control_block: Option<u64>,
-        /// Warning lines of a program outside boot flash
+        /// Warning lines of a program outside boot flash,
+        /// of a failed reset halt after a program (last line)
         /// or of an erase that could not keep the core
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,

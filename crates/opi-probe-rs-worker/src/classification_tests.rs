@@ -1001,16 +1001,24 @@ fn an_error_reply_names_every_cause_below_the_failure() {
 
 // Program reply restarted only after successful run reset
 // Failed reset logs one line, skipped RTT clear logs and restarts
+// A failed reset halt also adds the reset halt warning, last
 #[test]
 fn a_finished_programs_reset_keeps_its_reply_and_logs_a_failure() {
     use opi_protocol::ResetAfterProgram::{Halt, Run};
-    let result = |outcome, restarted| WorkerReply::FlashResult {
+    let with = |outcome, restarted, warnings: Vec<String>| WorkerReply::FlashResult {
         bytes_written: 16,
         outcome,
         restarted,
         rtt_control_block: None,
-        warnings: Vec::new(),
+        warnings,
     };
+    let result = |outcome, restarted| with(outcome, restarted, Vec::new());
+    // Specified wording, spelled out so a changed prefix fails here
+    let halt_line = format!(
+        "the flash is written, but the reset halt after it failed, so the core may be running \
+         (monitor reset halt stops it): {}",
+        chain_message(&probe_rs::Error::Timeout)
+    );
     let line = format!(
         "opi-probe-rs-worker: reset after a finished flash program failed: {}",
         chain_message(&probe_rs::Error::Timeout)
@@ -1042,7 +1050,22 @@ fn a_finished_programs_reset_keeps_its_reply_and_logs_a_failure() {
                 result(outcome, false),
                 Err(probe_rs::Error::Timeout)
             ),
-            (result(outcome, false), Some(line.clone()))
+            (
+                with(outcome, false, vec![halt_line.clone()]),
+                Some(line.clone())
+            )
+        );
+        // Lines the reply already holds stay, the reset halt line goes last
+        assert_eq!(
+            crate::adapter::after_program_reset(
+                Halt,
+                with(outcome, false, vec!["earlier".into()]),
+                Err(probe_rs::Error::Timeout)
+            ),
+            (
+                with(outcome, false, vec!["earlier".into(), halt_line.clone()]),
+                Some(line.clone())
+            )
         );
         assert_eq!(
             crate::adapter::after_program_reset(
@@ -1052,7 +1075,46 @@ fn a_finished_programs_reset_keeps_its_reply_and_logs_a_failure() {
             ),
             (result(outcome, true), Some(skip.clone()))
         );
+        // Reset halt worked, only the RTT clear was skipped: no reset halt line
+        assert_eq!(
+            crate::adapter::after_program_reset(
+                Halt,
+                result(outcome, false),
+                Ok(Some(probe_rs::Error::Timeout))
+            ),
+            (result(outcome, false), Some(skip.clone()))
+        );
     }
+}
+
+// Chunk lines go in front of what the flash reply holds, so the reset halt line stays last
+// A reply that is not a flash result is left as it is
+#[test]
+fn chunk_warnings_go_before_the_reset_halt_line() {
+    let reply = |warnings: Vec<String>| WorkerReply::FlashResult {
+        bytes_written: 16,
+        outcome: FlashOutcome::Verified,
+        restarted: false,
+        rtt_control_block: None,
+        warnings,
+    };
+    let mut got = reply(vec!["reset".into()]);
+    crate::attached::attach_chunk_warnings(&mut got, vec!["chunk 1".into(), "chunk 2".into()]);
+    assert_eq!(
+        got,
+        reply(vec!["chunk 1".into(), "chunk 2".into(), "reset".into()])
+    );
+    let mut empty = reply(Vec::new());
+    crate::attached::attach_chunk_warnings(&mut empty, vec!["chunk".into()]);
+    assert_eq!(empty, reply(vec!["chunk".into()]));
+    let refused = WorkerReply::Error {
+        code: WorkerErrorCode::NotAttached,
+        message: "no target is attached".into(),
+        target_state_uncertain: TargetStateKnowledge::Uncertain,
+    };
+    let mut kept = refused.clone();
+    crate::attached::attach_chunk_warnings(&mut kept, vec!["chunk".into()]);
+    assert_eq!(kept, refused);
 }
 
 // Finished erase wrote nothing, erased, not restarted

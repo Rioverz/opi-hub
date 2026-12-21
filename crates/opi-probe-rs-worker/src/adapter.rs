@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use opi_protocol::TargetStateKnowledge::{Known, Uncertain};
 use opi_protocol::{
-    DEFAULT_HALT_TIMEOUT_MS, DetachState, ResetAfterProgram, StopReason, TargetTransport,
-    WorkerCommand, WorkerDetachReason, WorkerErrorCode, WorkerReply,
+    DEFAULT_HALT_TIMEOUT_MS, DetachState, RESET_HALT_FAILED_WARNING, ResetAfterProgram, StopReason,
+    TargetTransport, WorkerCommand, WorkerDetachReason, WorkerErrorCode, WorkerReply,
 };
 use opi_worker_runtime::{OpenTime, Running, WorkerAdapter, stderr_line};
 use probe_rs::architecture::arm::{ArmDebugInterface, ArmError};
@@ -769,13 +769,25 @@ pub(crate) fn program_reset(
 
 // Mark reply restarted when run reset succeeded (failed reset logs)
 // A skipped clear of the last attached block logs its own line
+// A failed reset halt also adds a warning line to the reply
 pub(crate) fn after_program_reset(
     after: ResetAfterProgram,
     mut reply: WorkerReply,
     reset: Result<Option<probe_rs::Error>, probe_rs::Error>,
 ) -> (WorkerReply, Option<String>) {
-    if let WorkerReply::FlashResult { restarted, .. } = &mut reply {
+    if let WorkerReply::FlashResult {
+        restarted,
+        warnings,
+        ..
+    } = &mut reply
+    {
         *restarted = after == ResetAfterProgram::Run && reset.is_ok();
+        if let (ResetAfterProgram::Halt, Err(failure)) = (after, &reset) {
+            warnings.push(format!(
+                "{RESET_HALT_FAILED_WARNING}{}",
+                chain_message(failure)
+            ));
+        }
     }
     let line = match reset {
         Ok(None) => None,

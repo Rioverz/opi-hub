@@ -65,7 +65,8 @@ pub use error::{
 };
 pub use flash::{
     EraseToken, FALLBACK_ERASE_WARNING, FlashEraseParams, FlashProgramParams, FlashProgressParams,
-    FlashProgressStage, FlashResult, UserFileAcceptance, outside_boot_warnings,
+    FlashProgressStage, FlashResult, RESET_HALT_FAILED_WARNING, UserFileAcceptance,
+    outside_boot_warnings,
 };
 pub use hub::{
     ACCESS_KEY_FILE, AccessKeyRecord, CutFlash, CutProbe, DISCOVERY_FILE, DiscoveryRecord,

@@ -61,6 +61,8 @@ pub(super) struct Description {
 pub(super) enum MonitorCommand {
     Reset,
     ResetHalt,
+    /// Warning lines of the last load on this connection
+    LoadWarnings,
     /// No argument lists the failed checks, a word arms that check
     AcceptUserFile(Option<Vec<u8>>),
 }
@@ -71,6 +73,7 @@ impl MonitorCommand {
         match text {
             b"reset" => Some(Self::Reset),
             b"reset halt" => Some(Self::ResetHalt),
+            b"load-warnings" => Some(Self::LoadWarnings),
             b"accept-user-file" => Some(Self::AcceptUserFile(None)),
             _ => text
                 .strip_prefix(b"accept-user-file ")
@@ -183,13 +186,20 @@ impl Link {
     }
 
     // Warning lines of a load or erase result (GDB shows no text)
-    fn log_warnings(&self, kind: &str, result: &Value) {
+    // Returns the lines logged
+    fn log_warnings(&self, kind: &str, result: &Value) -> Vec<String> {
         let Some(lines) = result["warnings"].as_array() else {
-            return;
+            return Vec::new();
         };
-        for line in lines.iter().filter_map(Value::as_str) {
+        let lines: Vec<String> = lines
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        for line in &lines {
             self.log(&format!("{kind} warning: {line}"));
         }
+        lines
     }
 
     // opi-hub log line naming this session and connection
@@ -248,6 +258,9 @@ pub(super) struct HubTarget {
     armed: Option<Armed>,
     // Ranges erased in this load (cleared at vFlashDone or a refusal)
     erased: Vec<Range<u64>>,
+    // Warning lines of the last vFlashDone (None: no load yet)
+    // Seen by gdb tests: no scripted load keeps two lines
+    pub(super) load_warnings: Option<Vec<String>>,
 }
 
 // Session target is fixed for the connection, the gate compares it anyway
@@ -280,6 +293,7 @@ impl HubTarget {
             load: Some(FlashImage::default()),
             armed: None,
             erased: Vec::new(),
+            load_warnings: None,
         }
     }
 
@@ -799,6 +813,7 @@ fn words(checks: &[UserFileCheck]) -> String {
 }
 
 // One done or error line, reset adds a warning line
+// load-warnings prints the last load's lines or a no-lines line
 // accept-user-file gives a line or list, filter refuses other commands
 impl MonitorCmd for HubTarget {
     fn handle_monitor_cmd(
@@ -821,6 +836,15 @@ impl MonitorCmd for HubTarget {
                 }
                 self.warn_user_file(&mut out);
             }
+            Some(MonitorCommand::LoadWarnings) => match &self.load_warnings {
+                None => outputln!(out, "No load yet on this connection"),
+                Some(lines) if lines.is_empty() => outputln!(out, "No warnings from the last load"),
+                Some(lines) => {
+                    for line in lines {
+                        outputln!(out, "{line}");
+                    }
+                }
+            },
             Some(MonitorCommand::AcceptUserFile(None)) => self.list_user_file(&mut out),
             Some(MonitorCommand::AcceptUserFile(Some(word))) => self.arm_user_file(&word, &mut out),
             None => {}
@@ -931,7 +955,9 @@ impl Flash for HubTarget {
 
     // Program kept blocks, refusal errors, arm used up whatever the outcome
     // Worker resets and halts after write, failed reset logged, load OK
+    // Warning lines kept for monitor load-warnings, any outcome
     fn flash_done(&mut self) -> TargetResult<(), Self> {
+        self.load_warnings = Some(Vec::new());
         let acceptance = self.armed.take().as_ref().map(Armed::acceptance);
         let erased = std::mem::take(&mut self.erased);
         let image = self
@@ -948,7 +974,7 @@ impl Flash for HubTarget {
             .link
             .load(runs, acceptance, skip_erase)
             .map_err(|error| refused(&error))?;
-        self.link.log_warnings("load", &programmed);
+        self.load_warnings = Some(self.link.log_warnings("load", &programmed));
         if programmed["outcome"] != LOADED {
             return Err(TargetError::Errno(EIO));
         }
