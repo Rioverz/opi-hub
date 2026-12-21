@@ -730,6 +730,90 @@ class FailedFullRunTests(unittest.TestCase):
         self.assertEqual(str(raised.exception), "cargo build --workspace exited 101")
 
 
+class SuiteThreadsTests(unittest.TestCase):
+    """The test threads cargo gets, with the same stubs as a
+    failed full run, so only the argv of each cargo test call is read"""
+
+    TEST_OUTPUT = FailedFullRunTests.TEST_OUTPUT
+
+    def setUp(self) -> None:
+        FailedFullRunTests.setUp(self)  # type: ignore[arg-type]
+        self.thread_args: list[list[str]] = []
+        stubbed = mock.spawn_boundary._run
+
+        def run(argv, **kwargs):
+            if argv[:2] == ["cargo", "test"]:
+                self.thread_args.append([a for a in argv if a.startswith("--test-threads")])
+            return stubbed(argv, **kwargs)
+
+        stub = patch.patch.object(mock.spawn_boundary, "_run", run)
+        stub.start()
+        self.addCleanup(stub.stop)
+
+    def test_the_linux_suite_runs_on_4_threads_and_serial_or_windows_on_1(self) -> None:
+        for kwargs, threads in (({"linux": True}, "4"), ({"linux": True, "serial": True}, "1"),
+                                ({"linux": False}, "1"), ({"linux": False, "serial": True}, "1")):
+            self.thread_args.clear()
+            result = mock.workspace_suite(**kwargs)
+            self.assertFalse(result.error, (kwargs, result.error))
+            self.assertEqual(self.thread_args, [[f"--test-threads={threads}"]], kwargs)
+
+    def test_every_cargo_call_of_a_group_run_takes_the_same_threads(self) -> None:
+        for serial, threads in ((False, "4"), (True, "1")):
+            self.thread_args.clear()
+            result = mock.workspace_suite(linux=True, group="libs", chosen=["lib:opi_hub", "doc"], serial=serial)
+            self.assertFalse(result.error, result.error)
+            self.assertEqual(self.thread_args, [[f"--test-threads={threads}"]] * 2, serial)
+
+
+class LinuxInnerSerialTests(unittest.TestCase):
+    """linux_inner hands serial to the suite only when asked"""
+
+    def setUp(self) -> None:
+        self.seen: list[dict] = []
+
+        def suite(**kwargs):
+            self.seen.append(kwargs)
+            return ev.ExecutionResult(returncode=0, tests=[ev.TestOutcome("hub_shell", "a_test", "ok")])
+
+        for stub in (patch.patch.object(mock, "workspace_suite", suite),
+                     patch.patch.object(mock, "spawn_boundary_proof", lambda: (1, 1, 1)),
+                     patch.patch.object(mock, "describe", lambda proof: "stub"),
+                     patch.patch.object(mock, "_print", lambda line: None)):
+            stub.start()
+            self.addCleanup(stub.stop)
+
+    def test_linux_inner_passes_serial_only_when_set(self) -> None:
+        mock.linux_inner(serial=True)
+        mock.linux_inner()
+        self.assertEqual([call.get("serial", False) for call in self.seen], [True, False])
+
+
+class SerialOptionTests(unittest.TestCase):
+    """hub_test --serial reaches linux_inner and goes nowhere else"""
+
+    def test_main_forwards_serial_with_and_without_a_group(self) -> None:
+        calls: list[dict] = []
+        with patch.patch.object(mock, "linux_inner", lambda **kwargs: calls.append(kwargs) or 0):
+            for extra in ((), ("--group", "shell")):
+                for serial in ((), ("--serial",)):
+                    self.assertEqual(hub_test.main(["mock", "--platform", "linux-inner", *extra, *serial]), 0)
+        self.assertEqual(calls, [{"group": None, "serial": False}, {"group": None, "serial": True},
+                                 {"group": "shell", "serial": False}, {"group": "shell", "serial": True}])
+
+    def test_serial_is_refused_off_a_mock_linux_inner_suite_run(self) -> None:
+        for argv in (("static", "--serial"),
+                     ("mock", "--serial"),
+                     ("mock", "--platform", "linux", "--serial"),
+                     ("mock", "--platform", "linux-inner", "--assertion", "hub.catalog.search", "--serial"),
+                     ("mock", "--platform", "linux-inner", "--build-only", "--serial")):
+            with self.assertRaises(SystemExit, msg=argv), patch.patch("sys.stderr"):
+                hub_test.parse_args(list(argv))
+        for argv in (("mock", "--platform", "linux-inner", "--serial"),
+                     ("mock", "--platform", "linux-inner", "--group", "shell", "--serial")):
+            self.assertTrue(hub_test.parse_args(list(argv)).serial, argv)
+
+
 class BuiltBinaryTests(unittest.TestCase):
     """The one rule for cargo's target folder and a binary built under it"""
 
