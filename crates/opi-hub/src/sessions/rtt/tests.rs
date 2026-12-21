@@ -9,7 +9,8 @@ use crate::test_rtt::up_channel;
 use super::{
     ConnectionCredential, RTT_DRAIN_BYTES_PER_TICK, RTT_LOG_SUMMARY_INTERVAL,
     RTT_REATTACH_INTERVAL, RTT_RING_BYTES, RttDrainPlan, RttDrained, RttFeed, RttLogLine,
-    RttNextAttach, RttRing, RttSession, RttSubscribe, SessionError, WorkerError, incomplete_tail,
+    RttNextAttach, RttPass, RttRing, RttSession, RttSubscribe, SessionError, WorkerError,
+    incomplete_tail,
 };
 
 // Read one window: bytes, start, lost count and epoch
@@ -702,6 +703,21 @@ fn two_steps() -> [RttScan; 4] {
         step(0x2400_0000, 0x2400_0000 + STEP + TAIL),
         step(0x2400_0000 + STEP, 0x2402_0000),
     ]
+}
+
+// A step answered outside the list is not counted, a listed one is
+#[test]
+fn a_step_answered_outside_the_list_is_not_counted() {
+    let mut pass = RttPass::default();
+    let first = TWO[0];
+    let outside = RttRange::new(first.end, first.end + STEP).unwrap();
+    pass.answered(outside, 0, Ok((vec![], Some(first.end))), TWO)
+        .unwrap();
+    assert_eq!(pass.found_block(), None);
+    let listed = RttRange::new(first.start, first.start + STEP + TAIL).unwrap();
+    pass.answered(listed, 0, Ok((vec![], Some(first.start))), TWO)
+        .unwrap();
+    assert_eq!(pass.found_block(), Some(first.start));
 }
 
 // Typed refusal a worker answers a step with
