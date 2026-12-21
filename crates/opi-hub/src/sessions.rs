@@ -690,6 +690,7 @@ impl<W: SessionWorker> SessionHub<W> {
         self.flash_uncertain.remove(&session);
         self.flash_reports.remove(&session);
         self.stop_causes.remove(&session);
+        self.cancel_answers.remove(&session);
         if let Some(sink) = &mut self.event_sink {
             sink.closed(session);
         }
