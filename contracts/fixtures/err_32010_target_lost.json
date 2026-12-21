@@ -15,7 +15,7 @@
       "next_step": "flash.program",
       "target_state_uncertain": false
     },
-    "message": "The probe transport dropped."
+    "message": "worker returned target_lost at 0x20000000 after 256 bytes: scripted worker text"
   },
   "id": 1,
   "jsonrpc": "2.0"

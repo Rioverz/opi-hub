@@ -6,7 +6,7 @@
       "code": "driver",
       "target_state_uncertain": false
     },
-    "message": "The probe transport dropped."
+    "message": "probe backend or driver failure: dap:0"
   },
   "id": 1,
   "jsonrpc": "2.0"

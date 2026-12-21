@@ -6,7 +6,7 @@
       "code": "permission",
       "target_state_uncertain": false
     },
-    "message": "The probe transport dropped."
+    "message": "probe permission or udev failure: dap:0"
   },
   "id": 1,
   "jsonrpc": "2.0"
