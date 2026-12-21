@@ -951,9 +951,13 @@ impl RpcState {
     // Cut cold starts and discoveries, record cut flashes for next hub
     pub(super) fn abort_for_stop(&self) -> Vec<StopSlot<HubWorker>> {
         self.cold.stop();
-        let (slots, cause) = {
+        let (slots, closing, cause) = {
             let hub = &self.lock().hub;
-            (hub.stop_slots(), hub.committed_cause())
+            (
+                hub.stop_slots(),
+                hub.closing_workers(),
+                hub.committed_cause(),
+            )
         };
         let cut = |slot: &StopSlot<HubWorker>| slot.busy && slot.cancelled.is_none();
         let at_ms = crate::unix_time_ms();
@@ -987,6 +991,14 @@ impl RpcState {
                 Some(flash) => cut_line(slot.session, flash),
                 None => session_line(slot.session, "aborted", false),
             });
+        }
+        for worker in closing {
+            worker.hub_stop();
+            worker.abort();
+            hub_log(&format!(
+                "stop: closing worker generation {} aborted",
+                worker.generation()
+            ));
         }
         slots
     }

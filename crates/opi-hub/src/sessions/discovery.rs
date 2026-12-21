@@ -204,6 +204,8 @@ pub trait SessionWorker: Clone + Debug + Send {
     fn shutdown(&self) -> Result<(), WorkerError>;
     /// Name the session this worker serves (timing line)
     fn tag_session(&self, _session: SessionId) {}
+    /// Mark worker hub-stopped (unscaled stop waits, test workers no-op)
+    fn hub_stop(&self) {}
 }
 
 impl SessionWorker for WorkerSupervisor {

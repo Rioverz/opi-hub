@@ -16193,3 +16193,136 @@ async fn a_no_serial_attach_falls_back_without_asking_the_holder() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+// Probe the closing-worker cases mark their kills on
+const CLOSING_PROBE: &str = "closing-probe";
+// Hub stop lands this long into a closing worker's stop (answer is in)
+const CLOSING_STOP_AFTER: Duration = Duration::from_millis(100);
+// Reported clock that scales the 1 s release bound to 3.62 s
+const CLOSING_CLOCK_KHZ: u32 = 525;
+
+// Scripted supervisor at 525 kHz outside any slot (as after a close)
+// Release bound 3.62 s, base 1 s; slow-exit answers Shutdown, exits 1.5 s later
+fn closing_hub_worker(scenario: &str, marks: &crate::worker::ProbeMarks) -> workers::HubWorker {
+    let config = SupervisorConfig {
+        program: WorkerProgram::scripted(
+            scripted_worker(),
+            &[
+                scenario,
+                "--report-speed-khz",
+                &CLOSING_CLOCK_KHZ.to_string(),
+            ],
+        ),
+        ..scripted_worker_config()
+    };
+    let base = config.deadlines.release_bound();
+    let worker =
+        crate::worker::WorkerSupervisor::start_marked(config, marks.clone(), CLOSING_PROBE, None)
+            .unwrap();
+    let attached = worker.request(WorkerCommand::Attach {
+        target: Some("STM32F072RB".into()),
+        transport: Some(opi_protocol::TargetTransport::Swd),
+        under_reset: false,
+        speed_khz: Some(CLOSING_CLOCK_KHZ),
+    });
+    assert!(
+        matches!(attached, Ok(WorkerReply::Attached { .. })),
+        "{attached:?}"
+    );
+    assert!(worker.deadlines().release_bound() > base);
+    workers::HubWorker::Supervisor(worker)
+}
+
+// A hub stop reaches a worker stopping outside the slots (a detach's)
+// Killed at the unscaled 1 s bound, before its 1.5 s exit
+#[test]
+fn a_hub_stop_reaches_a_detached_workers_shutdown() {
+    let _one_start = SCRIPTED_STARTS.blocking_lock();
+    let (state, _) = scripted_state();
+    let marks = crate::worker::ProbeMarks::default();
+    let worker = closing_hub_worker("slow-exit", &marks);
+    std::thread::scope(|scope| {
+        let closing = scope.spawn(|| crate::sessions::shut_down_closing(&mut &state, &worker));
+        std::thread::sleep(CLOSING_STOP_AFTER);
+        assert_eq!(state.lock().hub.closing_workers().len(), 1);
+        state.abort_for_stop();
+        let _ = closing.join().unwrap();
+    });
+    assert_eq!(
+        marks.mark(CLOSING_PROBE),
+        Some(crate::worker::ProbeMark::KilledInUse(
+            crate::worker::KillPath::Stop
+        ))
+    );
+    assert!(state.lock().hub.closing_workers().is_empty());
+}
+
+// A hub stop aborts a closing worker's unanswered Shutdown
+// Ends by twice the unscaled 1 s bound, not at the scaled 3.62 s one
+#[test]
+fn a_hub_stop_aborts_a_closing_workers_unanswered_shutdown() {
+    let _one_start = SCRIPTED_STARTS.blocking_lock();
+    let (state, _) = scripted_state();
+    let marks = crate::worker::ProbeMarks::default();
+    let worker = closing_hub_worker("ignore-shutdown", &marks);
+    let base = scripted_worker_config().deadlines.release_bound();
+    let started = std::time::Instant::now();
+    std::thread::scope(|scope| {
+        let closing = scope.spawn(|| crate::sessions::shut_down_closing(&mut &state, &worker));
+        std::thread::sleep(CLOSING_STOP_AFTER);
+        state.abort_for_stop();
+        assert!(closing.join().unwrap().is_err());
+    });
+    assert!(started.elapsed() < 2 * base, "{:?}", started.elapsed());
+    assert_eq!(
+        marks.mark(CLOSING_PROBE),
+        Some(crate::worker::ProbeMark::KilledInUse(
+            crate::worker::KillPath::Stop
+        ))
+    );
+}
+
+// A closing worker leaves the list whether its stop answers or fails
+#[test]
+fn a_closing_worker_leaves_the_list_whatever_its_shutdown_returns() {
+    use crate::sessions::SessionWorker as _;
+    let _one_start = SCRIPTED_STARTS.blocking_lock();
+    let (state, _) = scripted_state();
+    let worker = workers::HubWorker::Supervisor(
+        crate::worker::WorkerSupervisor::start(scripted_worker_config()).unwrap(),
+    );
+    assert_eq!(
+        crate::sessions::shut_down_closing(&mut &state, &worker),
+        Ok(())
+    );
+    assert!(state.lock().hub.closing_workers().is_empty());
+    // Its driver has ended, so a second stop fails
+    assert!(worker.shutdown().is_err());
+    assert!(crate::sessions::shut_down_closing(&mut &state, &worker).is_err());
+    assert!(state.lock().hub.closing_workers().is_empty());
+}
+
+// A worker closing after the stop decision is hub-stopped as it enters
+// Its stop takes the unscaled 1 s bound, so its 1.5 s exit is killed
+#[test]
+fn a_worker_closing_after_the_stop_decision_is_hub_stopped_at_entry() {
+    let _one_start = SCRIPTED_STARTS.blocking_lock();
+    let (state, _) = scripted_state();
+    let marks = crate::worker::ProbeMarks::default();
+    let worker = closing_hub_worker("slow-exit", &marks);
+    state.lock().hub.set_committed_cause(
+        opi_protocol::HubStopCause {
+            forced: false,
+            caller: opi_protocol::StopCaller::Signal,
+            authority: opi_protocol::StopAuthority::None,
+        },
+        None,
+    );
+    let _ = crate::sessions::shut_down_closing(&mut &state, &worker);
+    assert_eq!(
+        marks.mark(CLOSING_PROBE),
+        Some(crate::worker::ProbeMark::KilledInUse(
+            crate::worker::KillPath::Stop
+        ))
+    );
+}

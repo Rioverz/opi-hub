@@ -17,7 +17,7 @@ mod scenario;
 mod startup;
 
 use adapter::adapter;
-use consts::{SCRIPTED_PROBE, SCRIPTED_SERIAL};
+use consts::{SCRIPTED_PROBE, SCRIPTED_SERIAL, SLOW_SHUTDOWN};
 use fixture::{
     flash_silent, flash_step_ms, option, probe_index, probe_selector, probe_serial, rtt_lost,
     rtt_poll_ms, rtt_rate, scripted_probes, self_halt,
@@ -112,10 +112,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     adapter.hold = hold_hello(&args)?;
     adapter.hello_delay = hello_delay(&args)?;
     // Marker first (stdin close past deadline exits, skips main)
-    opi_worker_runtime::run_with_exit(&mut adapter, move |code| {
+    let served = opi_worker_runtime::run_with_exit(&mut adapter, move |code| {
         log_stopped(exit_marker.as_deref());
         std::process::exit(code)
-    })
+    });
+    // Scenario slow-exit: Shutdown answered, the process ends late
+    if scenario == Scenario::SlowExit {
+        std::thread::sleep(SLOW_SHUTDOWN);
+    }
+    served
 }
 
 // Lines of the arguments file, none when the file is absent

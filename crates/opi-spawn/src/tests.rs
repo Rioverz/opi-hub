@@ -607,6 +607,49 @@ fn exit_status_is_none_while_the_worker_runs_and_its_code_once_reaped() {
     );
 }
 
+// Stop cut of a waiting worker (well inside the outer bound)
+const STOP_CUT: Duration = Duration::from_millis(300);
+// Time before the stop is set mid-wait
+const STOP_AFTER: Duration = Duration::from_millis(200);
+
+#[test]
+fn a_stop_during_the_wait_cuts_it_and_a_late_exit_is_killed() {
+    let (mut process, _output) = WorkerProcess::start(&stderr_child_program("line")).unwrap();
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let setter = std::sync::Arc::clone(&stop);
+    let started = Instant::now();
+    let flag = thread::spawn(move || {
+        thread::sleep(STOP_AFTER);
+        setter.store(true, Ordering::SeqCst);
+    });
+    let ended = process
+        .reap_by_or_cut(started + OUTER_BOUND, &stop, STOP_CUT)
+        .unwrap();
+    let waited = started.elapsed();
+    flag.join().unwrap();
+    assert_eq!(ended, Ended::Killed);
+    assert!(waited >= STOP_AFTER + STOP_CUT, "{waited:?}");
+    assert!(waited < OUTER_BOUND / 2, "{waited:?}");
+}
+
+#[test]
+fn a_worker_exiting_inside_the_cut_after_a_stop_is_not_killed() {
+    let (mut process, _output) = WorkerProcess::start(&stderr_child_program("line")).unwrap();
+    process.send(b"end\n").unwrap();
+    let stop = AtomicBool::new(true);
+    let ended = process
+        .reap_by_or_cut(Instant::now() + OUTER_BOUND, &stop, OUTER_BOUND)
+        .unwrap();
+    assert_eq!(ended, Ended::Exited);
+    assert_eq!(
+        process
+            .exit_status()
+            .unwrap()
+            .and_then(|status| status.code()),
+        Some(CHILD_EXIT_CODE)
+    );
+}
+
 fn stderr_child_program(mode: &str) -> WorkerProgram {
     let mut program = WorkerProgram::production().unwrap();
     program.executable = std::env::current_exe().unwrap();
