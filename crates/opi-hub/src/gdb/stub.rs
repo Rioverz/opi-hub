@@ -1,5 +1,6 @@
 //! gdbstub behind opi-hub packet filter (packet matrix, record section 7)
 
+use std::borrow::Cow;
 use std::convert::Infallible;
 use std::fmt::Write as _;
 
@@ -15,6 +16,10 @@ use super::target::{HubTarget, MonitorCommand};
 
 const MONITOR_PREFIX: &[u8] = b"qRcmd,";
 const VCONT_ACTIONS: &[u8] = b"vCont;";
+// Bare qSupported (no feature list), which gdbstub cannot parse
+const BARE_SUPPORTED: &[u8] = b"qSupported";
+// Same request with the empty list spelt out (multiprocess off)
+const NO_FEATURES: &[u8] = b"qSupported:multiprocess-";
 // Line printed before error for unknown monitor command
 const MONITOR_HELP: &str =
     "Supported monitor commands: reset, reset halt, accept-user-file [check]\n";
@@ -105,6 +110,8 @@ pub(super) struct Stub {
     target: HubTarget,
     // None only while feeding a packet or after failure
     machine: Option<GdbStubStateMachine<'static, HubTarget, Outbox>>,
+    // False until the entering packet is answered
+    answered: bool,
 }
 
 impl Stub {
@@ -119,6 +126,7 @@ impl Stub {
         Ok(Self {
             target,
             machine: Some(machine),
+            answered: false,
         })
     }
 
@@ -126,6 +134,7 @@ impl Stub {
     ///
     /// May block on session worker (run off async threads)
     pub(super) fn answer(&mut self, packet: &Packet) -> Result<Answer, StubError> {
+        let entering = !std::mem::replace(&mut self.answered, true);
         if let Some(bytes) = filtered(packet.body()) {
             return Ok(Answer {
                 bytes,
@@ -133,7 +142,7 @@ impl Stub {
             });
         }
         let mut machine = self.machine.take().ok_or(StubError::WrongState)?;
-        for byte in &packet.raw {
+        for byte in for_gdbstub(packet, entering).iter() {
             machine = match machine {
                 GdbStubStateMachine::Idle(idle) => idle
                     .incoming_data(&mut self.target, *byte)
@@ -190,6 +199,16 @@ impl Stub {
         };
         self.machine = Some(machine);
         Ok(bytes)
+    }
+}
+
+// Packet bytes gdbstub reads (a bare entering qSupported gets its empty list)
+// Later in the session gdbstub refuses it as before, which ends the client
+fn for_gdbstub(packet: &Packet, entering: bool) -> Cow<'_, [u8]> {
+    if entering && packet.body() == BARE_SUPPORTED {
+        Cow::Owned(framed(&[NO_FEATURES]))
+    } else {
+        Cow::Borrowed(&packet.raw)
     }
 }
 
