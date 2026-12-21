@@ -507,17 +507,38 @@ fn a_worker_that_cannot_be_run_keeps_its_os_error_kind() {
     }
 }
 
-// Source check (child outliving a kill cannot be made in a test)
+// Source check of src but tests.rs (no test makes a kill-proof child)
 #[test]
 fn production_code_never_waits_on_a_child_without_a_bound() {
-    let source = include_str!("lib.rs");
-    let production = source
-        .split("#[cfg(test)]")
-        .next()
-        .expect("lib.rs has text");
-    assert!(production.len() < source.len(), "no test module to cut at");
-    for call in [".wait()", ".wait_with_output()"] {
-        assert!(!production.contains(call), "{call} in production code");
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rust_sources(&src, &mut files);
+    files.retain(|path| *path != src.join("tests.rs"));
+    files.sort();
+    for known in ["lib.rs", "scripted.rs", "hub_run.rs", "rerun.rs"] {
+        assert!(
+            files.contains(&src.join(known)),
+            "{known} not read under {}",
+            src.display()
+        );
+    }
+    for path in &files {
+        let source = std::fs::read_to_string(path).unwrap();
+        for call in [".wait()", ".wait_with_output()"] {
+            assert!(!source.contains(call), "{call} in {}", path.display());
+        }
+    }
+}
+
+// Every .rs file under dir, subfolders included
+fn rust_sources(dir: &std::path::Path, files: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_sources(&path, files);
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files.push(path);
+        }
     }
 }
 

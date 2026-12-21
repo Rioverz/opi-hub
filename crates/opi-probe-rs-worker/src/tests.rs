@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -11,9 +12,9 @@ use probe_rs::probe::fake_probe::{FakeProbe, MockCoreHandles};
 use probe_rs::{MemoryInterface, Permissions, Session};
 
 use opi_protocol::{
-    DetachState, FlashRegion, ImageFormat, ImageRun, ProbeProtocol, ResetAfterProgram,
-    TargetStateKnowledge, TargetTransport, WorkerCommand, WorkerDetachReason, WorkerErrorCode,
-    WorkerReply,
+    DetachState, FlashOutcome, FlashRegion, ImageFormat, ImageRun, ProbeProtocol,
+    ResetAfterProgram, TargetStateKnowledge, TargetTransport, WorkerCommand, WorkerDetachReason,
+    WorkerErrorCode, WorkerReply,
 };
 
 use crate::adapter::open_session;
@@ -3050,6 +3051,121 @@ fn only_an_attach_or_detach_forgets_the_last_rtt_block() {
             "{command:?}"
         );
     }
+}
+
+// Only reads and status keep the erase mark (a new command must be
+// classified before it compiles)
+#[test]
+fn only_reads_and_status_keep_the_erase_mark() {
+    for command in &every_worker_command() {
+        let keeps = matches!(
+            command,
+            WorkerCommand::Hello { .. }
+                | WorkerCommand::Cancel { .. }
+                | WorkerCommand::Status
+                | WorkerCommand::ReadMemory { .. }
+                | WorkerCommand::ReadRegister { .. }
+                | WorkerCommand::ListRegisters
+                | WorkerCommand::DescribeTarget
+        );
+        assert_eq!(
+            crate::adapter::keeps_erase_mark(command),
+            keeps,
+            "{command:?}"
+        );
+    }
+}
+
+// Skip only with verify on and every chunk in the joined erased ranges;
+// a skip the command asked for stays
+#[test]
+fn a_program_skips_the_erase_only_with_verify_on_and_every_chunk_erased() {
+    use crate::flash::skips_erase;
+    // Chunks, verify, erased ranges, skips
+    type Row<'a> = (&'a [Range<u64>], bool, Option<&'a [Range<u64>]>, bool);
+    let banks = [0x0800_0000..0x0810_0000, 0x0810_0000..0x0820_0000];
+    let inside = [0x0800_0000..0x0800_0400, 0x0800_0800..0x0800_0C00];
+    let crossing = [0x0800_0000..0x0800_0400, 0x080F_F000..0x0810_1000];
+    let outside = [0x0800_0000..0x0800_0400, 0x1FF0_0000..0x1FF0_0020];
+    let last = [0x0800_0000..0x0800_0400, 0x081F_FC00..0x0820_0000];
+    let rows: [Row<'_>; 7] = [
+        (&inside, true, Some(&banks), true),
+        (&crossing, true, Some(&banks), true),
+        (&last, true, Some(&banks), true),
+        (&inside, false, Some(&banks), false),
+        (&inside, true, None, false),
+        (&outside, true, Some(&banks), false),
+        (&inside, true, Some(&[]), false),
+    ];
+    for (chunks, verify, erased, skips) in rows {
+        assert_eq!(
+            skips_erase(false, verify, chunks, erased),
+            skips,
+            "{chunks:x?} verify {verify} erased {erased:x?}"
+        );
+        assert!(skips_erase(true, verify, chunks, erased));
+    }
+}
+
+// Only a finished whole-main erase marks the main ranges
+#[test]
+fn only_a_finished_erase_sets_the_mark() {
+    use crate::flash::erase_mark;
+    let session = fake_session("STM32F072RB");
+    let map = &session.target().memory_map;
+    let main = erase_ranges(map).unwrap();
+    assert_eq!(
+        erase_mark(&WorkerReply::erased(Vec::new()), map),
+        Some(main)
+    );
+    assert_eq!(erase_mark(&WorkerReply::erased(Vec::new()), &[]), None);
+    let refused = error_text(
+        WorkerErrorCode::FlashEraseFailed,
+        "x",
+        TargetStateKnowledge::Known,
+    );
+    assert_eq!(erase_mark(&refused, map), None);
+    for outcome in [
+        FlashOutcome::Programmed,
+        FlashOutcome::Verified,
+        FlashOutcome::VerifyFailed,
+    ] {
+        let result = WorkerReply::FlashResult {
+            bytes_written: 0,
+            outcome,
+            restarted: false,
+            rtt_control_block: None,
+            warnings: Vec::new(),
+        };
+        assert_eq!(erase_mark(&result, map), None, "{outcome:?}");
+    }
+}
+
+// Every command but the kept ones ends the mark, a program uses it once,
+// and a stopping worker drops it (attach and detect open a probe: the
+// keep test covers them)
+#[test]
+fn the_mark_is_kept_by_a_read_and_used_once() {
+    let marked = || ProbeRsAdapter {
+        erased: Some(vec![0x0800_0000..0x0801_0000, 0x0801_0000..0x0802_0000]),
+        ..ProbeRsAdapter::default()
+    };
+    for command in every_worker_command() {
+        if matches!(
+            command,
+            WorkerCommand::Attach { .. } | WorkerCommand::Detect { .. }
+        ) {
+            continue;
+        }
+        let keeps = crate::adapter::keeps_erase_mark(&command);
+        let mut adapter = marked();
+        let name = format!("{command:?}");
+        adapter.execute(command);
+        assert_eq!(adapter.erased.is_some(), keeps, "{name}");
+    }
+    let mut adapter = marked();
+    adapter.release();
+    assert_eq!(adapter.erased, None);
 }
 
 // Run on halted core reads status once, resumes once, acks right after

@@ -1,4 +1,5 @@
 //! probe-rs adapter (open, attach, detect, commands, wire protocol)
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -32,7 +33,9 @@ use crate::failure::{
     speed_refused,
 };
 use crate::families::TargetRegistry;
-use crate::flash::{ProgramImage, erase_refusal, longest_flash_step, read_memory, write_memory};
+use crate::flash::{
+    ProgramImage, erase_mark, erase_refusal, longest_flash_step, read_memory, write_memory,
+};
 use crate::pin::probe_rs_version;
 use crate::probe_time::{OPEN_TIME, PROBE_SCOPES, PROBE_TIME, probed};
 use crate::probe_warn::WarnCounts;
@@ -208,6 +211,40 @@ pub(crate) fn forgets_last_rtt_block(command: &WorkerCommand) -> bool {
     }
 }
 
+/// Whether a command keeps the erase mark (writes no flash, runs no core)
+pub(crate) fn keeps_erase_mark(command: &WorkerCommand) -> bool {
+    match command {
+        WorkerCommand::Hello { .. }
+        | WorkerCommand::Cancel { .. }
+        | WorkerCommand::Status
+        | WorkerCommand::ReadMemory { .. }
+        | WorkerCommand::ReadRegister { .. }
+        | WorkerCommand::ListRegisters
+        | WorkerCommand::DescribeTarget => true,
+        WorkerCommand::Attach { .. }
+        | WorkerCommand::Detach
+        | WorkerCommand::FlashProgram { .. }
+        | WorkerCommand::FlashErase { .. }
+        | WorkerCommand::FlashEraseRange { .. }
+        | WorkerCommand::Halt { .. }
+        | WorkerCommand::Run
+        | WorkerCommand::Step
+        | WorkerCommand::Reset
+        | WorkerCommand::ResetHalt { .. }
+        | WorkerCommand::WriteMemory { .. }
+        | WorkerCommand::WriteRegister { .. }
+        | WorkerCommand::BreakpointSet { .. }
+        | WorkerCommand::BreakpointClear { .. }
+        | WorkerCommand::WatchpointSet { .. }
+        | WorkerCommand::WatchpointClear { .. }
+        | WorkerCommand::Shutdown
+        | WorkerCommand::Detect { .. }
+        | WorkerCommand::RttAttach { .. }
+        | WorkerCommand::RttPoll { .. }
+        | WorkerCommand::RttWrite { .. } => false,
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct ProbeRsAdapter {
     pub(crate) session: Option<Session>,
@@ -224,6 +261,8 @@ pub(crate) struct ProbeRsAdapter {
     pub(crate) warns: Arc<WarnCounts>,
     // Reset read from DHCSR not yet reported by a status
     pub(crate) reset_latch: ResetLatch,
+    // Main ranges a whole-main erase left blank, until a command that may change flash
+    pub(crate) erased: Option<Vec<Range<u64>>>,
     // Bench lag before the named command (lag-hook builds only)
     #[cfg(feature = "lag-hook")]
     pub(crate) lag: Option<(String, std::time::Duration)>,
@@ -254,6 +293,12 @@ impl WorkerAdapter for ProbeRsAdapter {
         // Last attached block a reset clears
         let block = reset_block(&command, self.rtt_last);
         let forgets = forgets_last_rtt_block(&command);
+        // A command that may change flash ends the mark; the next program takes it
+        let erased = if keeps_erase_mark(&command) {
+            None
+        } else {
+            self.erased.take()
+        };
         // Drop RTT handle whether command succeeds or fails
         let ends = command.ends_rtt_handle();
         if ends {
@@ -284,8 +329,9 @@ impl WorkerAdapter for ProbeRsAdapter {
             }
             WorkerCommand::Detect { transport } => self.detect_target(transport),
             // Answer refused erase before probe is needed
-            command => erase_refusal(&command)
-                .unwrap_or_else(|| self.execute_attached(command, running, block)),
+            command => erase_refusal(&command).unwrap_or_else(|| {
+                self.execute_attached(command, running, block, erased.as_deref())
+            }),
         };
         // Commanded reset is no news (reset latched before it is dropped)
         if ends {
@@ -320,6 +366,7 @@ impl WorkerAdapter for ProbeRsAdapter {
         self.session = None;
         self.watchpoint_units = 0;
         self.rtt = None;
+        self.erased = None;
     }
 }
 
@@ -511,6 +558,7 @@ impl ProbeRsAdapter {
         command: WorkerCommand,
         running: &Running<'_>,
         block: Option<u64>,
+        erased: Option<&[Range<u64>]>,
     ) -> WorkerReply {
         let Some(session) = self.session.as_mut() else {
             return error_text(
@@ -606,11 +654,16 @@ impl ProbeRsAdapter {
                     verify,
                     reset,
                     skip_erase,
+                    erased,
                     self.rtt_last,
                 )
             }
             // Authorization and region checked in execute
-            WorkerCommand::FlashErase { .. } => flash_erase(session, running),
+            WorkerCommand::FlashErase { .. } => {
+                let reply = flash_erase(session, running);
+                self.erased = erase_mark(&reply, &session.target().memory_map);
+                reply
+            }
             WorkerCommand::FlashEraseRange { address, length } => {
                 flash_erase_range(session, running, address, length)
             }
