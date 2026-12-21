@@ -19,15 +19,6 @@ pub(crate) enum HubWorker {
 }
 
 impl HubWorker {
-    // Mark worker hub-stopped (unscaled stop waits, test workers no-op)
-    pub(crate) fn hub_stop(&self) {
-        match self {
-            Self::Supervisor(worker) => worker.hub_stop(),
-            #[cfg(any(test, feature = "test-support"))]
-            Self::Scripted(_) | Self::Tape(_) => {}
-        }
-    }
-
     // Stop in-flight command now (scripted cancel is no-op)
     pub(crate) fn abort(&self) {
         match self {
@@ -138,6 +129,14 @@ impl SessionWorker for HubWorker {
             Self::Scripted(worker) => worker.tag_session(session),
             #[cfg(any(test, feature = "test-support"))]
             Self::Tape(worker) => worker.tag_session(session),
+        }
+    }
+
+    fn hub_stop(&self) {
+        match self {
+            Self::Supervisor(worker) => worker.hub_stop(),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Scripted(_) | Self::Tape(_) => {}
         }
     }
 }

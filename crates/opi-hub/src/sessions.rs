@@ -71,6 +71,7 @@ pub(crate) use events::{
 pub(crate) use events::{MAX_OVERFLOW_SESSIONS, MissedInSession};
 #[cfg(test)]
 pub(crate) use flow::recover;
+pub(crate) use flow::shut_down_closing;
 pub(crate) use flow::wire_word;
 pub(crate) use flow::{
     AttachFailure, Claim, CommandTiming, FlashRestart, FlashedBlock, HubAccess, NextDrain,
@@ -276,6 +277,9 @@ pub struct SessionHub<W: SessionWorker> {
     committed_cause: Option<HubStopCause>,
     /// Decision time of a stop a call committed (its stop line)
     call_decision: Option<Duration>,
+    /// Workers stopping outside the slots, by key (a hub stop reaches them)
+    closing: Vec<(u64, W)>,
+    next_closing: u64,
     /// Flash-uncertain records of the state file, one per probe and target
     flash_records: Vec<long_op::FlashUncertainRecord>,
     /// Probe and target pairs whose record an attach logged in this hub life
@@ -339,6 +343,8 @@ impl<W: SessionWorker> SessionHub<W> {
             stop_causes: HashMap::new(),
             committed_cause: None,
             call_decision: None,
+            closing: Vec::new(),
+            next_closing: 1,
             flash_records: Vec::new(),
             records_logged: HashSet::new(),
             closed: HashSet::new(),

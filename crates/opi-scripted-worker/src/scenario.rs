@@ -89,6 +89,8 @@ pub(super) enum Scenario {
     /// Main flash plus a second flash region outside boot flash
     SecondFlashRegion,
     SlowCore,
+    /// Shutdown answered at once, the process exits late
+    SlowExit,
     SlowHello,
     SlowRead,
     SlowRecovery,
@@ -129,7 +131,7 @@ pub(super) enum Scenario {
 }
 
 impl Scenario {
-    pub(super) const ALL: [Scenario; 112] = [
+    pub(super) const ALL: [Scenario; 113] = [
         Self::AttachBlockOnce,
         Self::BlockOnDetach,
         Self::Crash,
@@ -242,6 +244,7 @@ impl Scenario {
         Self::VerifyProgressPastIdle,
         Self::StallInVerify,
         Self::TimeoutOnLaterStatus,
+        Self::SlowExit,
     ];
 
     // Command-line name (kebab-case, only place names are written)
@@ -326,6 +329,7 @@ impl Scenario {
             Self::RttPollLostOnce => "rtt-poll-lost-once",
             Self::SecondFlashRegion => "second-flash-region",
             Self::SlowCore => "slow-core",
+            Self::SlowExit => "slow-exit",
             Self::SlowHello => "slow-hello",
             Self::SlowRead => "slow-read",
             Self::SlowRecovery => "slow-recovery",
