@@ -100,6 +100,8 @@ pub(crate) fn classify(
                 (WorkerErrorCode::TargetOperationFailed, Known)
             }
         },
+        // From<ArmError> lifts the alignment refusal to the top level
+        probe_rs::Error::MemoryNotAligned(_) => (WorkerErrorCode::AccessFault, Known),
         _ if refusal_in_chain(failure) => (WorkerErrorCode::AccessFault, Known),
         _ => unknown,
     }

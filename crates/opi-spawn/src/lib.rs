@@ -740,7 +740,24 @@ impl WorkerProcess {
     ///
     /// Waits bounded time for its last stderr lines to be forwarded
     pub fn reap_by(&mut self, until: Instant) -> io::Result<Ended> {
-        let ended = if wait_until(&mut self.child, until)?.is_some() {
+        // A stop never set: the cut is never taken
+        self.reap_by_or_cut(until, &AtomicBool::new(false), Duration::ZERO)
+    }
+
+    /// Wait for exit until `until`, cut to `cut` after a set `stop`, kill past it, reap either way
+    ///
+    /// Waits bounded time for its last stderr lines to be forwarded
+    pub fn reap_by_or_cut(
+        &mut self,
+        until: Instant,
+        stop: &AtomicBool,
+        cut: Duration,
+    ) -> io::Result<Ended> {
+        let mut status = wait_or_stop(&mut self.child, until, Some(stop))?;
+        if status.is_none() {
+            status = wait_until(&mut self.child, until.min(Instant::now() + cut))?;
+        }
+        let ended = if status.is_some() {
             Ended::Exited
         } else {
             kill_and_reap(&mut self.child)?;

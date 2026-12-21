@@ -327,6 +327,7 @@ impl ScriptedAdapter {
             | Scenario::SlowRead
             | Scenario::SlowCore
             | Scenario::SlowRecovery
+            | Scenario::SlowExit
             | Scenario::SlowShutdown
             | Scenario::SlowStatus
             | Scenario::SlowWrite
@@ -746,6 +747,7 @@ impl WorkerAdapter for ScriptedAdapter {
             | Scenario::SlowRead
             | Scenario::SlowCore
             | Scenario::SlowRecovery
+            | Scenario::SlowExit
             | Scenario::SlowShutdown
             | Scenario::SlowStatus
             | Scenario::SlowWrite

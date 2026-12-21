@@ -24,6 +24,8 @@ mod voltage;
 pub use cold_start::COLD_START_BUDGET;
 pub(crate) use cold_start::ColdStarts;
 use driver::Driver;
+#[cfg(test)]
+pub(crate) use marks::ProbeMark;
 pub(crate) use marks::{KillPath, ProbeMarks};
 pub(crate) use stopping::CancelWaits;
 use stopping::{Asker, StopWhy, Stopper};
@@ -921,13 +923,12 @@ fn stop(
     let envelope = envelope(generation, WorkerCommand::Shutdown);
     let sent = Instant::now();
     let result = exchange(worker, &envelope, bound, None, waits).map(|_| ());
-    // Cut exit wait to unscaled release bound on a later hub stop
-    let until = if deadlines != clock.base && clock.hub_stopped() {
-        (sent + bound).min(Instant::now() + clock.base.release_bound())
-    } else {
-        sent + bound
-    };
-    let (stop, reap) = match worker.process.reap_by(until) {
+    // A hub stop cuts the exit wait to the unscaled release bound, also mid-wait
+    let reap =
+        worker
+            .process
+            .reap_by_or_cut(sent + bound, &clock.hub_stop, clock.base.release_bound());
+    let (stop, reap) = match reap {
         Ok(Ended::Exited) if result.is_ok() => (Stop::Released, String::new()),
         Ok(Ended::Exited) => (Stop::Exited, String::new()),
         Ok(Ended::Killed) => (Stop::Killed, String::new()),
