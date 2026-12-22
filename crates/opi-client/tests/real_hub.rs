@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt, StreamExt};
 
 use opi_client::{
-    Client, ClientError, Direction, Event, Events, Options, Session, connect_discovered_pinned,
-    connect_pinned,
+    Client, ClientError, Direction, Event, Events, FaultCause, FaultStatus, Options, Session,
+    connect_discovered_pinned, connect_pinned,
 };
 use opi_hub::{
     CommandDeadlines, HubLog, HubServerTask, InstanceGuard, LifecycleError, SupervisorConfig,
@@ -473,6 +473,74 @@ async fn the_debug_calls_give_typed_results_from_a_real_hub() {
         assert!(ack.unwrap().ok);
     }
     client.close().await;
+}
+
+/// Arm fault status block: CFSR, HFSR, DFSR, MMFAR, BFAR (Armv7-M B3.2.15-B3.2.18)
+const FAULT_STATUS: u64 = 0xE000_ED28;
+/// DACCVIOL, MMARVALID, PRECISERR, BFARVALID and INVSTATE
+const FAULT_CFSR: u32 = 1 << 1 | 1 << 7 | 1 << 9 | 1 << 15 | 1 << 17;
+/// FORCED
+const FAULT_HFSR: u32 = 1 << 30;
+const FAULT_DFSR: u32 = 0x0000_0002;
+const FAULT_MMFAR: u32 = 0x2000_1004;
+const FAULT_BFAR: u32 = 0x4002_3800;
+
+// Fault status: one 32-bit read of 20 bytes, decoded, and readable without control
+#[tokio::test]
+async fn the_fault_status_is_one_read_decoded_and_readable_without_control() {
+    let (hub, holder, frames) = on_hub("success", "cli-0").await;
+    let (session, _) =
+        bounded(holder.attach(SCRIPTED_PROBE, Some("STM32F072RB"), None, true, None))
+            .await
+            .unwrap();
+    let words: Vec<u8> = [FAULT_CFSR, FAULT_HFSR, FAULT_DFSR, FAULT_MMFAR, FAULT_BFAR]
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    bounded(session.write_memory(FAULT_STATUS, words, None))
+        .await
+        .unwrap();
+
+    let before = frames.lock().unwrap().len();
+    let status = bounded(session.read_fault_status()).await.unwrap();
+    let expected = FaultStatus {
+        cfsr: FAULT_CFSR,
+        hfsr: FAULT_HFSR,
+        mmfar: Some(FAULT_MMFAR),
+        bfar: Some(FAULT_BFAR),
+    };
+    assert_eq!(status, expected);
+    assert_eq!(
+        status.causes(),
+        [
+            FaultCause::Daccviol {
+                address: Some(FAULT_MMFAR)
+            },
+            FaultCause::Preciserr {
+                address: Some(FAULT_BFAR)
+            },
+            FaultCause::Invstate,
+            FaultCause::Forced,
+        ]
+    );
+    let sent: Vec<Value> = frames.lock().unwrap()[before..]
+        .iter()
+        .filter(|(direction, _)| *direction == Direction::Sent)
+        .map(|(_, text)| serde_json::from_str::<Value>(text).unwrap())
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["method"], "debug.read_memory");
+    assert_eq!(sent[0]["params"]["address"], FAULT_STATUS);
+    assert_eq!(sent[0]["params"]["length"], 20);
+    assert_eq!(sent[0]["params"]["access_width"], 32);
+
+    let watcher = client_named(&hub, Some("cli-1")).await;
+    let read = bounded(watcher.session(session.id()).read_fault_status())
+        .await
+        .unwrap();
+    assert_eq!(read, expected);
+    watcher.close().await;
+    holder.close().await;
 }
 
 // Program and erase give typed flash results (JTAG, no named target)

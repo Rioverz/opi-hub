@@ -1,5 +1,6 @@
 //! Session handle (session calls, call with events)
 
+use std::io;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -21,7 +22,11 @@ use opi_protocol::{
 
 use crate::client::Bound;
 use crate::error::Fault;
-use crate::{Client, ClientError, Event, Events};
+use crate::fault_status::{
+    BFAR_WORD, CFSR_WORD, FAULT_STATUS_BASE, FAULT_STATUS_LENGTH, FAULT_STATUS_WORD_BYTES,
+    HFSR_WORD, MMFAR_WORD,
+};
+use crate::{Client, ClientError, Event, Events, FaultStatus};
 
 tokio::task_local! {
     // Active call with events (closure task only)
@@ -195,6 +200,44 @@ impl<'client> Session<'client> {
             access_width,
         };
         self.client.call::<DebugReadMemory>(params).await
+    }
+
+    /// Read and decode the Arm fault status (CFSR, HFSR, MMFAR, BFAR) in one read of 32-bit words
+    ///
+    /// Never halts, runs or writes the target, and reads in any run state; the result does not
+    /// depend on why the core stopped. On an Armv6-M or Armv8-M Baseline core the range is
+    /// reserved: the hub's error comes back, or the read gives zeros, which look the same as a
+    /// core with no fault. A reply of other than 20 bytes is a transport error.
+    pub async fn read_fault_status(&self) -> Result<FaultStatus, ClientError> {
+        let block = self
+            .read_memory(
+                FAULT_STATUS_BASE,
+                FAULT_STATUS_LENGTH,
+                Some(AccessWidth::Bits32),
+            )
+            .await?;
+        let data = block.data;
+        if data.len() != FAULT_STATUS_LENGTH {
+            return Err(ClientError::transport(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "fault status read gave {} bytes, expected {FAULT_STATUS_LENGTH}",
+                    data.len()
+                ),
+            )));
+        }
+        let word = |index: usize| {
+            let start = index * FAULT_STATUS_WORD_BYTES;
+            let mut bytes = [0; FAULT_STATUS_WORD_BYTES];
+            bytes.copy_from_slice(&data[start..start + FAULT_STATUS_WORD_BYTES]);
+            u32::from_le_bytes(bytes)
+        };
+        Ok(FaultStatus::from_words(
+            word(CFSR_WORD),
+            word(HFSR_WORD),
+            word(MMFAR_WORD),
+            word(BFAR_WORD),
+        ))
     }
 
     pub async fn write_memory(

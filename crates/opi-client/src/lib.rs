@@ -5,6 +5,7 @@ mod client;
 mod endpoint;
 mod error;
 mod events;
+mod fault_status;
 mod pinned;
 mod pins;
 mod reader;
@@ -21,4 +22,5 @@ pub use client::{
 pub use endpoint::{HUB_URL_VARIABLE, KEY_FILE_VARIABLE, hub_url_from};
 pub use error::{AccessError, ClientError, UnsafeReason, accept_failed_checks, error_reading};
 pub use events::{Event, Events};
+pub use fault_status::{FaultCause, FaultStatus};
 pub use session::Session;
