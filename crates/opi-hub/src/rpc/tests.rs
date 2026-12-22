@@ -289,7 +289,9 @@ fn every_hub_error() -> Vec<SessionError> {
         SessionError::ObserverReadInFlight,
         SessionError::NoOperationInFlight,
         SessionError::StaleGeneration,
-        SessionError::SessionDetached,
+        SessionError::SessionDetached {
+            under_reset_hint: false,
+        },
         SessionError::TargetRecovering,
         SessionError::MutationRefused(MutationRefusal::NoTarget),
         SessionError::MutationRefused(MutationRefusal::IdentityNotExact),
@@ -331,7 +333,7 @@ fn every_hub_error() -> Vec<SessionError> {
             | SessionError::ObserverReadInFlight
             | SessionError::NoOperationInFlight
             | SessionError::StaleGeneration
-            | SessionError::SessionDetached
+            | SessionError::SessionDetached { .. }
             | SessionError::TargetRecovering
             | SessionError::MutationRefused(_)
             | SessionError::UserFileCheckFailed(_)
@@ -3843,7 +3845,9 @@ fn session_state_and_attach_failures_map_to_their_frozen_codes() {
     for error in [
         SessionError::Coordination(CoordinationError::AlreadyAttached),
         SessionError::UnknownSession,
-        SessionError::SessionDetached,
+        SessionError::SessionDetached {
+            under_reset_hint: false,
+        },
     ] {
         assert_eq!(
             hub_failure(RpcId::Number(1), &error).error.unwrap().code,
@@ -3884,7 +3888,9 @@ fn every_session_state_refusal_names_its_reason() {
             "stop",
         ),
         (
-            SessionError::SessionDetached,
+            SessionError::SessionDetached {
+                under_reset_hint: false,
+            },
             "session_detached",
             "reattach",
         ),
@@ -12306,7 +12312,9 @@ fn a_replacing_error_keeps_its_row_and_adds_only_the_flash_members() {
     // Recovery, replacement start and command loss
     let replacing = [
         SessionError::StaleGeneration,
-        SessionError::SessionDetached,
+        SessionError::SessionDetached {
+            under_reset_hint: false,
+        },
         SessionError::ProbeNeedsReplug {
             probe: "scripted-probe".into(),
             error: "probe open failed".into(),

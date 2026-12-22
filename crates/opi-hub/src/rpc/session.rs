@@ -65,7 +65,7 @@ pub(super) fn execute_detach(
         ) {
             Ok(pending) => break pending,
             // Loss landed after the first check (close it as that would)
-            Err(SessionError::TargetRecovering | SessionError::SessionDetached) => {}
+            Err(SessionError::TargetRecovering | SessionError::SessionDetached { .. }) => {}
             Err(error) => return session_reply(id, &error, Method::SessionDetach),
         }
     };

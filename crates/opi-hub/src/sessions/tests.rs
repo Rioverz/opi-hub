@@ -2137,7 +2137,9 @@ fn a_busy_waiter_gets_the_detach_or_the_rebuild_refusal() {
         (
             HubLoss::ProbeDisconnected,
             true,
-            SessionError::SessionDetached,
+            SessionError::SessionDetached {
+                under_reset_hint: false,
+            },
         ),
         (
             HubLoss::OutcomeUncertain,
@@ -3133,7 +3135,9 @@ fn refusals_other_than_the_key_record_no_event() {
     assert_eq!(
         hub.begin_command(session, &owner, Method::DebugWriteMemory, &write)
             .err(),
-        Some(SessionError::SessionDetached)
+        Some(SessionError::SessionDetached {
+            under_reset_hint: false,
+        })
     );
     assert_eq!(hub.last_event_seq(), seq);
     assert_eq!(hub.next_operation_id, next);
@@ -4567,7 +4571,9 @@ fn a_rebuilt_session_is_detached_when_the_repeated_attach_does_not_verify() {
                 Method::DebugHalt,
                 command_policy(&WorkerCommand::Halt { timeout_ms: 100 })
             ),
-            Err(SessionError::SessionDetached)
+            Err(SessionError::SessionDetached {
+                under_reset_hint: false,
+            })
         );
         assert!(matches!(
             hub.close_without_worker(session, &observer),
@@ -10244,7 +10250,9 @@ fn commands_during_a_rebuild_are_refused_then_answered_by_how_it_ends() {
             if detaches {
                 assert_eq!(
                     answer.err(),
-                    Some(SessionError::SessionDetached),
+                    Some(SessionError::SessionDetached {
+                        under_reset_hint: false,
+                    }),
                     "{kind:?}"
                 );
             } else {

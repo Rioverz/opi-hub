@@ -491,3 +491,116 @@ fn a_user_target_attach_logs_one_user_file_line_and_a_builtin_none() {
     let builtin = &stderr[stderr.find("case STM32F030C8 start").unwrap()..];
     assert!(!builtin.contains(" (user target file): "), "{builtin}");
 }
+
+// The sentence a failed hot re-attach of an under-reset session adds
+const UNDER_RESET_HINT: &str = "the automatic re-attach after the worker was lost ran without reset and failed, so attach again under reset";
+
+// Case: name, attached under reset, replacement fails to start
+const HINT_CASES: [(&str, bool, bool); 3] = [
+    ("under-reset", true, false),
+    ("hot", false, false),
+    ("under-reset-start-failed", true, true),
+];
+
+// Child half: attach, lose the worker, fail the re-attach, then read
+fn run_hint_cases() {
+    for (name, under_reset, start_fails) in HINT_CASES {
+        let mut hub = test_hub();
+        let owner = ConnectionCredential::issue();
+        let command = WorkerCommand::Attach {
+            target: Some("STM32F072RB".into()),
+            transport: Some(opi_protocol::TargetTransport::Swd),
+            under_reset,
+            speed_khz: None,
+            semihosting: false,
+        };
+        let reservation = test_driver::reserve_probe(&mut hub, "a").unwrap();
+        let record = probe("a");
+        let worker = test_driver::start_reserved_worker(&mut hub, &reservation, &record).unwrap();
+        let reply = worker.execute(command.clone()).unwrap();
+        let attachment = Attachment {
+            target: Some(f072()),
+            command: Some(command.clone()),
+            facts: SessionFacts::from_attached(&command, &reply),
+            reported: None,
+        };
+        let session = hub
+            .install_reserved(reservation, record, attachment, worker, &owner, true)
+            .unwrap();
+        let script = Arc::clone(hub.workers.script());
+        eprintln!("case {name} session {session}");
+        script.set_start_fails(start_fails);
+        script.fail_next_attaches(1, WorkerErrorCode::AccessFault);
+        let _ = test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed);
+        let read = test_driver::execute_command(
+            &mut hub,
+            session,
+            &owner,
+            Method::DebugReadMemory,
+            read_command(),
+        );
+        let error = read.expect_err(name);
+        eprintln!("refusal {error}");
+        let Err(feed) = hub.semihosting_feed(session) else {
+            panic!("{name}: semihosting.read served a detached session");
+        };
+        eprintln!("semihosting.read refused: {feed}");
+        eprintln!("case {name} done");
+    }
+}
+
+// A failed hot re-attach of an under-reset session says to attach again
+// under reset, on the refusals (semihosting.read too) and in the hub log; a hot session and a
+// replacement that does not start keep today's refusal and no hint line
+#[test]
+fn a_failed_hot_reattach_of_an_under_reset_session_says_attach_under_reset() {
+    const TEST: &str = "sessions::log_lines_tests::a_failed_hot_reattach_of_an_under_reset_session_says_attach_under_reset";
+    if std::env::var_os(CHILD).is_some() {
+        run_hint_cases();
+        return;
+    }
+    let stderr = child_stderr(TEST, CHILD, CHILD_BOUND, false);
+    for (name, under_reset, start_fails) in HINT_CASES {
+        let (part, session) = case_part(&stderr, name);
+        let hinted = under_reset && !start_fails;
+        let refusal = if hinted {
+            format!("session is detached; {UNDER_RESET_HINT}")
+        } else {
+            "session is detached; attach again".to_owned()
+        };
+        assert_eq!(
+            lines_from(part, "refusal "),
+            [format!("refusal {refusal}")],
+            "{name}: {part}"
+        );
+        // semihosting.read refuses with the same text
+        let feed = "semihosting.read refused: ";
+        assert_eq!(
+            lines_from(part, feed),
+            [format!("{feed}{refusal}")],
+            "{name}: {part}"
+        );
+        let expected = if hinted {
+            vec![format!("rebuild: {session}: {UNDER_RESET_HINT}")]
+        } else {
+            Vec::new()
+        };
+        // Only the hint line has "rebuild: <session>: "
+        let hint_head = format!("rebuild: {session}: ");
+        assert_eq!(lines_from(part, &hint_head), expected, "{name}: {part}");
+        // The hint is on the two refusals and the log line only
+        let hints = part.matches(UNDER_RESET_HINT).count();
+        assert_eq!(hints, if hinted { 3 } else { 0 }, "{name}: {part}");
+        // The session detaches once; the hint line follows its detach line
+        let recovers = lines_from(part, "recover: session ");
+        assert_eq!(recovers.len(), 1, "{name}: {part}");
+        if let Some(hint) = expected.first() {
+            let detach = format!("rebuild: session {session} detached ");
+            let detached = part.find(detach.as_str()).expect(&detach);
+            assert!(
+                detached < part.find(hint.as_str()).unwrap(),
+                "{name}: {part}"
+            );
+        }
+    }
+}

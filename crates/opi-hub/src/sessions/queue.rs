@@ -58,9 +58,7 @@ impl<W: SessionWorker> SessionHub<W> {
         summary: Option<OperationSummary>,
     ) -> Result<u64, SessionError> {
         self.refuse_closed(credential.connection_id())?;
-        if self.is_detached(session)? {
-            return Err(SessionError::SessionDetached);
-        }
+        self.refuse_detached(session)?;
         let operation_id = self.next_operation_id;
         self.next_operation_id += 1;
         self.coordinator.enqueue_owned(

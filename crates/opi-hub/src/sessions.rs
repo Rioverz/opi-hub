@@ -117,6 +117,19 @@ pub(crate) use state::{
     execution_of, status_of,
 };
 
+// Way back for an under-reset session whose hot re-attach failed
+// (refusal and hub log); a rebuild never resets the target
+const UNDER_RESET_HINT: &str = "the automatic re-attach after the worker was lost ran without reset and failed, so attach again under reset";
+
+// What the SessionDetached refusal tells the user to do
+fn detached_action(under_reset_hint: bool) -> &'static str {
+    if under_reset_hint {
+        UNDER_RESET_HINT
+    } else {
+        "attach again"
+    }
+}
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SessionError {
     #[error(transparent)]
@@ -150,8 +163,9 @@ pub enum SessionError {
     NoOperationInFlight,
     #[error("stale worker generation")]
     StaleGeneration,
-    #[error("session is detached; attach again")]
-    SessionDetached,
+    /// Hint only for an under-reset session whose hot re-attach failed
+    #[error("session is detached; {}", detached_action(*.under_reset_hint))]
+    SessionDetached { under_reset_hint: bool },
     /// Rebuild running (old worker stopped, replacement not in yet)
     #[error("Debug-link recovery is in progress.")]
     TargetRecovering,
@@ -600,6 +614,11 @@ impl<W: SessionWorker> SessionHub<W> {
 
     pub fn is_detached(&self, session: SessionId) -> Result<bool, SessionError> {
         Ok(self.runtime(session)?.phase.state() == SessionState::Detached)
+    }
+
+    /// Err(SessionDetached) when the session is detached
+    pub(crate) fn refuse_detached(&self, session: SessionId) -> Result<(), SessionError> {
+        self.runtime(session)?.refuse_detached()
     }
 
     // Detached session whose probe claim is gone (read-only record)
