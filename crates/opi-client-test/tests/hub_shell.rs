@@ -574,6 +574,19 @@ fn heartbeats_stop(log: &Path, bound: Duration) -> bool {
     false
 }
 
+// Whether the worker writes its exit marker within bound
+// The marker comes just before the exit, so a heartbeat pause is no exit
+fn marker_written(marker: &Path, bound: Duration) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < bound {
+        if lines_of(marker, "stopped") > 0 {
+            return true;
+        }
+        thread::sleep(SCRIPTED_HEARTBEAT);
+    }
+    false
+}
+
 // Blocked worker with closed stdin ends by deadline plus release bound
 // Drop of process handle closes stdin without killing worker
 #[test]
@@ -584,8 +597,12 @@ fn a_blocked_scripted_worker_ends_when_its_stdin_closes() {
     drop(worker);
     // Logs kept on failure, message names worker left running
     assert!(
-        heartbeats_stop(&log, blocked_stop_bound()),
+        marker_written(&marker, blocked_stop_bound()),
         "the worker still runs after its stdin closed"
+    );
+    assert!(
+        heartbeats_stop(&log, blocked_stop_bound()),
+        "heartbeats go on after the exit marker"
     );
     assert_eq!(lines_of(&marker, "stopped"), 1);
     drop(output);
@@ -607,11 +624,16 @@ fn a_blocked_scripted_worker_ends_when_the_process_that_started_it_is_killed() {
     }
     let dir = kill_a_child_that_started_a_worker(ORPHAN_TEST, ORPHAN_CHILD_DIR);
     let log = dir.join("commands");
+    let marker = dir.join("exit");
     assert!(
-        heartbeats_stop(&log, blocked_stop_bound()),
+        marker_written(&marker, blocked_stop_bound()),
         "the worker still runs after its parent was killed"
     );
-    assert_eq!(lines_of(&dir.join("exit"), "stopped"), 1);
+    assert!(
+        heartbeats_stop(&log, blocked_stop_bound()),
+        "heartbeats go on after the exit marker"
+    );
+    assert_eq!(lines_of(&marker, "stopped"), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
