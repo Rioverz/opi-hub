@@ -16,7 +16,7 @@ are removed.
 | upstream commit | `92325c7a4ec8a9141ba00a03438b055608628135` (upstream `master`, an exact upstream master commit) |
 | OPI fork repo (production) | `https://github.com/Rioverz/opi-engine` |
 | OPI fork branch | `opi/main` |
-| OPI fork revision | `d6c005021919302f5d0d7ef99377af1e4e1f334f` |
+| OPI fork revision | `82c61739a3fda4c2ace235ad1eea47218852ae9d` |
 | legacy vendored core (input) | `<legacy>/vendor/probe-rs-0.32.0-opi` in a local copy of the legacy OPI workspace (`.cargo_vcs_info` sha1 `48f5e4d5…`; historical input only, not the production fork) |
 
 The `origin` remote is OPI's own production fork; `upstream` names the
@@ -30,7 +30,7 @@ series on the approved base is `opi/main`.
 
 The synchronized OPI probe-rs fork exists and is published at
 `https://github.com/Rioverz/opi-engine`, branch `opi/main`, revision
-`d6c005021…`, with the local and remote branch tips synchronized. It carries the
+`82c61739a…`, with the local and remote branch tips synchronized. It carries the
 OPI patch stack directly on top of the pinned upstream base `92325c7a4…`, an exact
 upstream master commit (the workspace
 version there is still 0.32.0). The previous publication on this base was branch
@@ -43,7 +43,7 @@ pinned — it is not upgraded or rebased without a separate rebaseline decision.
 
 ### Downstream commit stack
 
-The fork adds exactly nineteen OPI commits on top of the upstream base, in order:
+The fork adds exactly twenty-four OPI commits on top of the upstream base, in order:
 
 | Order | Commit | Patch ids | Upstream equivalent | Change |
 | --- | --- | --- | --- | --- |
@@ -66,14 +66,19 @@ The fork adds exactly nineteen OPI commits on top of the upstream base, in order
 | 16 | `91ff057874ce364cf742551487cb19ba462fcfb1` | OPI-RESET-HALT-TIMEOUT | — | Cortex-M reset and halt waits the timeout its caller gives |
 | 17 | `336f8f08d6acaa529461346e4356e95ceaccc51c` | OPI-STATUS-KEEPS-PC-WRITE | — | on RISC-V and Xtensa a status read keeps a PC write |
 | 18 | `71b04b3cd3197fabd60ca6feb3883825d836f6b9` | OPI-CMSISDAP-CLAIM-ERROR, OPI-STLINK-CLAIM-ONCE | — | tests restored |
-| 19 | `d6c005021919302f5d0d7ef99377af1e4e1f334f` | OPI-GDB-MAP-GAPS | — | the GDB memory map lists the addresses the target data leaves out as RAM (fork tip) |
+| 19 | `d6c005021919302f5d0d7ef99377af1e4e1f334f` | OPI-GDB-MAP-GAPS | — | the GDB memory map lists the addresses the target data leaves out as RAM |
+| 20 | `468815e79fb0cc1f974b8c8eb82a358526bb81a5` | OPI-UNWIND-EXCEPTION-LEAF | — | the stack unwinder goes on past a leaf function an exception interrupted |
+| 21 | `6f3946df35a6927daaa132f5f693b28ef11ce152` | OPI-UNWIND-STACK-REALIGN | — | the ARMv6-M and ARMv7-M unwinder skips the realignment word of an exception frame |
+| 22 | `68df3e128909fcc956a507c47154675a72ca6e77` | OPI-SEMIHOSTING-CALL-AFTER-RUN | — | a semihosting call is forgotten once the core runs, and reused only at its own program counter |
+| 23 | `fd59b3568fcc95c6dd3700a7a0add4d025f391d9` | OPI-MEMMANAGE-CAUSE | — | a MemManage fault names its own cause |
+| 24 | `82c61739a3fda4c2ace235ad1eea47218852ae9d` | OPI-UNWIND-PROCESS-STACK | — | the ARMv6-M and ARMv7-M unwinder reads an exception frame on the process stack from PSP (fork tip) |
 
 The table is read by `tools/probe_rs_update.py`: full SHAs only, and every patch
 id must have its section under "Patch inventory". An upstream equivalent is an
 upstream commit carrying the same change; when the update target contains it,
 the updater skips that row as already upstream.
 
-`92325c7a4…` is an ancestor of the fork tip `d6c005021…`. The root
+`92325c7a4…` is an ancestor of the fork tip `82c61739a…`. The root
 `Cargo.toml` pins the fork revision; no per-target hashes are kept (removed
 2026-12-01).
 
@@ -389,6 +394,71 @@ No other core file differs for this change; it is additive and defaults to
 | Removal condition | remove when upstream's GDB memory map covers the addresses the target data leaves out |
 | Kind | probe-rs defect (found by OPI): GDB refused reads outside the listed regions |
 | opi-hub workaround avoided | a hub-side rewrite of the memory map the fork crate builds |
+
+### OPI-UNWIND-EXCEPTION-LEAF — unwind past a leaf function an exception interrupted
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `468815e7…` |
+| Purpose | A leaf function keeps its return address in LR and its unwind info has no rule for it. The unwinder read a missing rule as "no caller" for every frame but the first, so a backtrace that reached an exception handler from a function the handler called ended at the interrupted leaf. The exception frame holds the live LR of the interrupted function, so that function is now unwound like the first frame. A later frame without a return address rule still ends the backtrace. If the interrupted function has no caller and its LR is stale, wrong frames can follow it, as when the core is halted in such a function. |
+| Files | `probe-rs-debug/src/debug_info/unwind.rs`, `probe-rs-debug/src/debug_info.rs` (tests) and `changelog/fixed-unwind-interrupted-leaf.md` |
+| Tests | the `probe-rs-debug` unit tests `an_interrupted_leaf_unwinds_to_its_caller`, `a_caller_without_a_return_address_rule_ends_the_unwind`, `only_the_interrupted_frame_may_lack_a_return_address_rule` and `a_leaf_interrupted_by_a_handler_without_debug_info_unwinds_to_its_caller`; on an STM32H743, walks through an interrupt and a fault that stopped a leaf function |
+| Upstream issue/PR | none |
+| Removal condition | remove when upstream unwinds a leaf function that an exception interrupted |
+| Kind | probe-rs defect (found by OPI): the callers of an interrupted leaf function were missing from the backtrace |
+| opi-hub workaround avoided | a limit in the `debug.stack_trace` contract text |
+
+### OPI-UNWIND-STACK-REALIGN — skip the realignment word of an exception frame
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `6f3946df…` |
+| Purpose | On exception entry the core pushes one padding word when the stack pointer is not 8-byte aligned, and sets bit 9 of the stacked xPSR. The ARMv6-M and ARMv7-M unwinder ignored that bit: the stack pointer of the interrupted function came out 4 bytes too low, and its callers could be wrong. The padding word is now counted for standard and FPU exception frames, as the ARMv8-M code already does. |
+| Files | `probe-rs-debug/src/exception_handling/armv6m_armv7m_shared.rs`, `probe-rs-debug/src/exception_handling/{armv6m.rs, armv7m.rs}` (tests) and `changelog/fixed-unwind-realigned-exception-frame.md` |
+| Tests | the `probe-rs-debug` unit tests `the_interrupted_stack_pointer_skips_the_realign_word` of ARMv6-M and ARMv7-M; no hardware run had a realigned frame |
+| Upstream issue/PR | none |
+| Removal condition | remove when upstream's ARMv6-M and ARMv7-M unwinder counts the padding word |
+| Kind | probe-rs defect (found by OPI): wrong stack pointer after a realigned exception frame |
+| opi-hub workaround avoided | none |
+
+### OPI-SEMIHOSTING-CALL-AFTER-RUN — forget a semihosting call once the core runs
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `68df3e12…` |
+| Purpose | A decoded semihosting call was kept until the core's own `step()` or `reset()`. When the core ran on without them, for example through a target reset, or after a write to the program counter and a run, the next halt reported the old call again: the debugger saw a call or an exit that the target never made. The status of a running core now forgets the call, and a halt reuses a kept call only at the program counter it was decoded at; at another address the call is decoded again. A step's own status polls do not forget the call, because the step can halt at the same `BKPT` again. ARMv7-A/R and RISC-V cores follow the same rule. A core that restarts and halts at the same program counter within one status poll is still not told apart. |
+| Files | `probe-rs/src/architecture/arm/core/{armv6m.rs, armv7m.rs, armv8m.rs, armv7ar.rs, cortex_m.rs, mod.rs}`, `probe-rs/src/architecture/riscv/mod.rs`, `probe-rs/src/architecture/arm/core/cortex_m/tests/{semihosting_cache.rs, simulated_core.rs}` (tests) and `changelog/fixed-semihosting-call-after-run.md` |
+| Tests | the `probe-rs` unit tests `a_call_is_forgotten_once_the_core_is_seen_not_halted`, `a_breakpoint_at_another_address_is_not_the_kept_call`, `a_call_still_halted_on_is_decoded_once`, `a_step_past_a_call_does_not_decode_it_again` and `armv7a_running_core_forgets_the_halt`; on an STM32H743, a reproduction of a GDB load and continue after a semihosting exit no longer reports the old exit |
+| Upstream issue/PR | port of upstream commit `8dac9151…` of the open upstream PR #4886 (cache part only) |
+| Removal condition | remove when upstream merges PR #4886 or an equal fix and the fork rebases onto it |
+| Kind | probe-rs defect (also fixed upstream, not merged): a stale semihosting call was reported after the core ran on |
+| opi-hub workaround avoided | a limit in the text of the semihosting console that OPI is adding (a GDB load and continue could report the old exit) |
+
+### OPI-MEMMANAGE-CAUSE — name the cause of a MemManage fault
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `fd59b356…` |
+| Purpose | The exception handler frame of a MemManage fault looked up a UsageFault cause in CFSR. It read "Unknown", or named a UsageFault cause when a UsageFault bit was also set. It now reads the MemManage bits, which name the cause, such as a data access violation, with the faulting address when MMFAR holds a valid one. ARMv7-M and ARMv8-M had the same mistake. |
+| Files | `probe-rs-debug/src/exception_handling/{armv7m.rs, armv8m.rs}` (fix and tests) and `changelog/fixed-memmanage-fault-cause.md` |
+| Tests | the `probe-rs-debug` unit tests `a_mem_manage_fault_names_its_own_cause` and `a_mem_manage_fault_without_a_valid_address_names_no_address` of ARMv7-M and ARMv8-M |
+| Upstream issue/PR | none (a fix is drafted for upstream, not sent) |
+| Removal condition | remove when upstream reads the MemManage bits for a MemManage fault |
+| Kind | probe-rs defect (found by OPI): a MemManage fault named no cause or the wrong one |
+| opi-hub workaround avoided | none |
+
+### OPI-UNWIND-PROCESS-STACK — read an exception frame on the process stack from PSP
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `82c61739…` |
+| Purpose | When an exception interrupts a thread that runs on the process stack (PSP), the core pushes the exception frame on PSP and runs the handler on MSP. The ARMv6-M and ARMv7-M unwinder always read the frame at SP, the main stack, so the interrupted function, such as an RTOS task, and its callers were wrong. The unwinder now picks the stack from bit 2 of EXC_RETURN, and the caller's stack pointer starts at the frame it read, as the ARMv8-M code already does. A frame on PSP with no PSP value is an error. |
+| Files | `probe-rs-debug/src/exception_handling/armv6m_armv7m_shared.rs` (fix and tests), `probe-rs-debug/src/debug_info.rs`, its snapshot `stm32h743_psp_exception` and the fixture files `probe-rs-debug/tests/debug-unwind-tests/stm32h743_psp_exception.{coredump, elf}` (tests) and `changelog/fixed-unwind-exception-on-process-stack.md` |
+| Tests | the `probe-rs-debug` unit tests `an_interrupted_process_stack_thread_is_read_from_its_own_stack`, `code_interrupted_on_the_main_stack_is_read_from_the_main_stack` and `a_process_stack_frame_without_a_psp_value_is_an_error`, and the `full_unwind` case `stm32h743_psp_exception`, made from an STM32H743 capture |
+| Upstream issue/PR | none for ARMv6-M and ARMv7-M; upstream PR #3546 fixed the same for ARMv8-M, and this commit takes its approach |
+| Removal condition | remove when upstream's ARMv6-M and ARMv7-M unwinder reads a PSP frame from PSP |
+| Kind | probe-rs defect (found by OPI): wrong interrupted function and callers for an exception taken from a PSP thread |
+| opi-hub workaround avoided | none |
 
 ### OPI-CMSISDAP-LATE-STALE-INFO — ignore a late stale DAP_Info reply at open
 

@@ -323,7 +323,6 @@ Each is a contract fact of 1.0.
     locked up or unknown) is refused -32012 (`core_not_halted`): halt it first.
   - A walk may end early, for example on a link lost in the middle of it; the last frame may carry the debug
     engine's text. After a lost link the session's next command reports the loss.
-  - After an interrupt or a fault the stack can end at the interrupted function, with `truncated` false.
   - An ELF of another build than the one the target runs gives a wrong stack, not an error.
   - Any connection on the session may call it, with or without the control lease.
 - **Uploads (`upload.create`, `upload.append`, `upload.discard`, added in 0.3.0):**
