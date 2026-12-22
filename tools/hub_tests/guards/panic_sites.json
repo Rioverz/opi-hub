@@ -1,5 +1,6 @@
 {
   "excluded": [
+    "crates/opi-client/src/fault_status/tests.rs",
     "crates/opi-client/src/pins/tests.rs",
     "crates/opi-client/src/tests.rs",
     "crates/opi-client/src/tests/pinned.rs",

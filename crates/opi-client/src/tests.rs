@@ -4631,3 +4631,67 @@ async fn a_hub_without_start_within_gets_no_member() {
     assert_eq!(reads.len(), 1, "{reads:?}");
     assert!(reads[0].get("start_within_ms").is_none(), "{}", reads[0]);
 }
+
+// Fault status block of other than 20 bytes is a transport error; hub error unchanged
+#[tokio::test]
+async fn a_fault_status_reply_of_another_length_is_invalid_data_and_a_hub_error_comes_back() {
+    // Reads get the scripted blocks, then an error; any other call its contract result
+    async fn next_read(socket: &mut Server) -> Value {
+        loop {
+            let call = request(socket).await.unwrap();
+            let method = call["method"].as_str().unwrap();
+            if method == "debug.read_memory" {
+                return call;
+            }
+            reply(socket, &call["id"], any_result(method)).await;
+        }
+    }
+    // 16 and 24 zero bytes
+    let blocks = [
+        "AAAAAAAAAAAAAAAAAAAAAA==",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ];
+    let client = connected(LONG_READ_TIMEOUT, move |mut socket| async move {
+        for data in blocks {
+            let read = next_read(&mut socket).await;
+            let block = json!({"address": 0xE000_ED28_u64, "data": data, "truncated": false});
+            reply(&mut socket, &read["id"], block).await;
+        }
+        let read = next_read(&mut socket).await;
+        let error = json!({"code": -32602, "message": "bad params"});
+        send(
+            &mut socket,
+            json!({"jsonrpc": "2.0", "id": read["id"], "error": error}),
+        )
+        .await;
+        answer_all(&mut socket).await;
+    })
+    .await;
+    let session = client.session(SESSION.parse().unwrap());
+    for length in [16, 24] {
+        let result = timeout(CASE_BOUND, session.read_fault_status())
+            .await
+            .expect("the call never ended");
+        let Err(ClientError::Transport(cause)) = &result else {
+            panic!("expected Transport, got {result:?}");
+        };
+        let error = cause
+            .downcast_ref::<std::io::Error>()
+            .expect("the cause is an io::Error");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        // The plan fixes both lengths in the text, not its wording
+        let text = error.to_string();
+        assert!(
+            text.contains(&length.to_string()) && text.contains("20"),
+            "{text}"
+        );
+    }
+    let result = timeout(CASE_BOUND, session.read_fault_status())
+        .await
+        .expect("the call never ended");
+    assert!(
+        matches!(&result, Err(ClientError::Hub { code: ErrorCode::InvalidParams, message, .. }) if message == "bad params"),
+        "{result:?}"
+    );
+    client.close().await;
+}
