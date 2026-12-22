@@ -299,6 +299,8 @@ pub(crate) enum Fault {
     },
     #[error("the opi-hub URL {0} names no host and port")]
     Address(String),
+    #[error("cannot read the file to upload: {0}")]
+    UploadRead(#[source] std::io::Error),
     #[error(
         "this client has not attached, acquired or forced control, so it knows no connection id"
     )]

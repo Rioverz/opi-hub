@@ -18,9 +18,10 @@ use opi_protocol::{
     OperationPhase, RegisterValue, SessionAcquireControl, SessionCapabilities, SessionDetach,
     SessionDetachResult, SessionForceControl, SessionForceControlParams, SessionForceControlResult,
     SessionId, SessionOperationParams, SessionParams, SessionReadParams, SessionReleaseControl,
-    SessionReleaseControlResult, SessionStatus, UserFileAcceptance, WatchAccess,
+    SessionReleaseControlResult, SessionStatus, UploadId, UserFileAcceptance, WatchAccess,
 };
 
+use crate::Upload;
 use crate::client::Bound;
 use crate::error::Fault;
 use crate::fault_status::{
@@ -61,6 +62,12 @@ impl Watch {
             Mark::Refused
         }
     }
+}
+
+// Image bytes in the call, or an upload that holds them
+enum Image {
+    Bytes(Vec<u8>),
+    Upload(UploadId),
 }
 
 /// Session on one Client
@@ -327,6 +334,25 @@ impl<'client> Session<'client> {
         self.mutate::<DebugLoadDebugInfo>(params).await
     }
 
+    /// As `load_debug_info`, the ELF from an upload of this client
+    ///
+    /// A load uses the upload up. After a refusal the dropped guard
+    /// has opi-client discard the upload on its next call
+    pub async fn load_debug_info_upload(
+        &self,
+        upload: Upload<'_>,
+    ) -> Result<DebugLoadDebugInfoResult, ClientError> {
+        let params = DebugLoadDebugInfoParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            elf: None,
+            upload: Some(upload.id()),
+        };
+        let loaded = self.mutate::<DebugLoadDebugInfo>(params).await?;
+        upload.used_up();
+        Ok(loaded)
+    }
+
     /// Program flash image
     ///
     /// Base address and verify omitted when None (opi-hub defaults)
@@ -340,7 +366,36 @@ impl<'client> Session<'client> {
         base_address: Option<u64>,
         verify: Option<bool>,
     ) -> Result<FlashResult, ClientError> {
+        self.program_with(format, Image::Bytes(image), base_address, verify, None)
+            .await
+    }
+
+    /// As `program`, the image from an upload of this client
+    ///
+    /// The upload stays open (a resend with acceptance names it again)
+    pub async fn program_upload(
+        &self,
+        format: ImageFormat,
+        upload: &Upload<'_>,
+        base_address: Option<u64>,
+        verify: Option<bool>,
+    ) -> Result<FlashResult, ClientError> {
+        let image = Image::Upload(upload.id());
         self.program_with(format, image, base_address, verify, None)
+            .await
+    }
+
+    /// As `program_upload`, accepting the failed checks of the user file
+    pub async fn program_upload_accepted(
+        &self,
+        format: ImageFormat,
+        upload: &Upload<'_>,
+        base_address: Option<u64>,
+        verify: Option<bool>,
+        acceptance: UserFileAcceptance,
+    ) -> Result<FlashResult, ClientError> {
+        let image = Image::Upload(upload.id());
+        self.program_with(format, image, base_address, verify, Some(acceptance))
             .await
     }
 
@@ -353,6 +408,7 @@ impl<'client> Session<'client> {
         verify: Option<bool>,
         acceptance: UserFileAcceptance,
     ) -> Result<FlashResult, ClientError> {
+        let image = Image::Bytes(image);
         self.program_with(format, image, base_address, verify, Some(acceptance))
             .await
     }
@@ -360,17 +416,21 @@ impl<'client> Session<'client> {
     async fn program_with(
         &self,
         format: ImageFormat,
-        image: Vec<u8>,
+        image: Image,
         base_address: Option<u64>,
         verify: Option<bool>,
         accept_failed_checks: Option<UserFileAcceptance>,
     ) -> Result<FlashResult, ClientError> {
+        let (image, upload) = match image {
+            Image::Bytes(bytes) => (Some(bytes), None),
+            Image::Upload(upload) => (None, Some(upload)),
+        };
         let params = FlashProgramParams {
             session_id: self.id,
             client_id: Some(self.client.name().to_owned()),
             format,
-            image: Some(image),
-            upload: None,
+            image,
+            upload,
             base_address,
             verify,
             accept_failed_checks,
