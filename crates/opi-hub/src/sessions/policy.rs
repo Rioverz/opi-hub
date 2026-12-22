@@ -169,7 +169,10 @@ pub(crate) fn changes_target(method: Method) -> bool {
         | Method::RttUnsubscribe
         | Method::RttRead
         | Method::DebugLoadDebugInfo
-        | Method::DebugStackTrace => false,
+        | Method::DebugStackTrace
+        | Method::UploadCreate
+        | Method::UploadAppend
+        | Method::UploadDiscard => false,
     }
 }
 

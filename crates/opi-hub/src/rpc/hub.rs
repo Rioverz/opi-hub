@@ -764,7 +764,10 @@ fn read_effect(kind: Method) -> ReadEffect {
         | Method::RttUnsubscribe
         | Method::RttRead
         | Method::DebugLoadDebugInfo
-        | Method::DebugStackTrace => ReadEffect::None,
+        | Method::DebugStackTrace
+        | Method::UploadCreate
+        | Method::UploadAppend
+        | Method::UploadDiscard => ReadEffect::None,
     }
 }
 

@@ -1,0 +1,8 @@
+{
+  "id": 40,
+  "jsonrpc": "2.0",
+  "method": "upload.create",
+  "params": {
+    "client_id": "cli"
+  }
+}

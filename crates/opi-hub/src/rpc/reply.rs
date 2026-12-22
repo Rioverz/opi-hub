@@ -187,7 +187,10 @@ pub(super) fn render_reply(
         | Method::GdbInfo
         | Method::RttSubscribe
         | Method::RttUnsubscribe
-        | Method::RttRead => return Err(unexpected(&reply)),
+        | Method::RttRead
+        | Method::UploadCreate
+        | Method::UploadAppend
+        | Method::UploadDiscard => return Err(unexpected(&reply)),
     })
 }
 

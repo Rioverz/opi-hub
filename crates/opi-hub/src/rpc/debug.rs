@@ -200,17 +200,27 @@ pub(super) fn load_debug_info_job(caller: Caller<'_>, request: RpcRequest) -> Di
         return refused;
     }
     let (id, params) = (request.id, request.params.as_ref());
-    // Check method params first, then session
-    let elf = match required_str(&id, params, "elf") {
-        Ok(elf) => elf,
+    // Method params and the upload first, then session
+    let source = match super::upload::image_source(caller, &id, params, "elf") {
+        Ok(source) => source,
         Err(refused) => return (*refused).into(),
     };
-    super::operation::session_job(caller, id, params, move |call| load_debug_info(call, elf))
+    super::operation::session_job(caller, id, params, move |call| {
+        load_debug_info(call, source)
+    })
 }
 
 // Check session and control, stage ELF, then send command
 // No file written on refusal, loaded file stays with worker
-fn load_debug_info(call: super::operation::JobCall, elf: String) -> RpcResponse {
+// A loaded upload is used up (it leaves its connection)
+fn load_debug_info(
+    call: super::operation::JobCall,
+    source: super::flash::ImageSource,
+) -> RpcResponse {
+    let upload = match &source {
+        super::flash::ImageSource::Upload(upload, _) => Some(*upload),
+        super::flash::ImageSource::Base64(_) | super::flash::ImageSource::Runs(_) => None,
+    };
     let command = |elf_path| WorkerCommand::LoadDebugInfo { elf_path };
     let unstaged = command(String::new());
     if let Err(error) = call.state.with_hub(|h| {
@@ -218,7 +228,6 @@ fn load_debug_info(call: super::operation::JobCall, elf: String) -> RpcResponse 
     }) {
         return session_reply(call.id, &error, call.method);
     }
-    let source = super::flash::ImageSource::Base64(elf);
     let staged = match call
         .state
         .images
@@ -228,7 +237,8 @@ fn load_debug_info(call: super::operation::JobCall, elf: String) -> RpcResponse 
         Ok(staged) => staged,
         Err(error) => return session_reply(call.id, &error.into(), call.method),
     };
-    execute_worker(
+    let connection = call.credential.connection_id();
+    let reply = execute_worker(
         &call.state,
         &call.credential,
         call.method,
@@ -240,5 +250,12 @@ fn load_debug_info(call: super::operation::JobCall, elf: String) -> RpcResponse 
         call.cutoff,
         None,
         Some(staged),
-    )
+    );
+    // After a refusal the upload stays for a retry or a discard
+    if let Some(upload) = upload
+        && reply.error.is_none()
+    {
+        call.state.uploads.used_up(connection, upload);
+    }
+    reply
 }

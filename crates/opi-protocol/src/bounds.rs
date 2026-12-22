@@ -30,6 +30,7 @@ pub const CONNECT_BOUND: Duration = Duration::from_secs(2);
 ///
 /// Bytes of its JSON text, one frame or several
 /// Base64 grows bytes by 4/3, so about 12 MiB of image or ELF fit
+/// A larger file goes in pieces (`upload.append`)
 pub const MAX_REQUEST_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 /// GDB reply write wait for client to take a byte (guards control)
 ///
@@ -161,7 +162,10 @@ pub fn honours_start_within(method: Method) -> bool {
         | Method::GdbInfo
         | Method::RttSubscribe
         | Method::RttUnsubscribe
-        | Method::RttRead => false,
+        | Method::RttRead
+        | Method::UploadCreate
+        | Method::UploadAppend
+        | Method::UploadDiscard => false,
     }
 }
 
@@ -295,7 +299,10 @@ impl HubBounds {
             | Method::SessionReleaseControl
             | Method::SessionForceControl
             | Method::GdbInfo
-            | Method::RttUnsubscribe => fixed(self.deadlines.short),
+            | Method::RttUnsubscribe
+            | Method::UploadCreate
+            | Method::UploadAppend
+            | Method::UploadDiscard => fixed(self.deadlines.short),
             // Stop decision waits a core class per flash cancel answer, and
             // a second caller waits for a running decision first
             Method::HubStop => fixed(self.deadlines.core * 2),

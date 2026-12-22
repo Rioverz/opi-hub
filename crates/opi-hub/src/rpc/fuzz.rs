@@ -192,6 +192,7 @@ pub(super) fn reply_text(response: &RpcResponse) -> String {
 
 /// Disconnect as connection loop end does (no leftovers, failure ignored)
 pub(super) fn end_connection(state: &RpcState, credential: &ConnectionCredential) {
+    state.uploads.close(credential.connection_id());
     let mut state = state.lock();
     let _ = state.hub.disconnect(credential.connection_id());
     state.hub.connection_done(credential.connection_id());

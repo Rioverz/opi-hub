@@ -215,6 +215,21 @@
           "budget_ms": 135070,
           "method": "rtt.write",
           "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 21000,
+          "method": "upload.create",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 21000,
+          "method": "upload.append",
+          "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 21000,
+          "method": "upload.discard",
+          "restarts_on_progress": false
         }
       ]
     },

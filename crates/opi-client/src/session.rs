@@ -321,7 +321,8 @@ impl<'client> Session<'client> {
         let params = DebugLoadDebugInfoParams {
             session_id: self.id,
             client_id: Some(self.client.name().to_owned()),
-            elf: elf.to_vec(),
+            elf: Some(elf.to_vec()),
+            upload: None,
         };
         self.mutate::<DebugLoadDebugInfo>(params).await
     }
@@ -368,7 +369,8 @@ impl<'client> Session<'client> {
             session_id: self.id,
             client_id: Some(self.client.name().to_owned()),
             format,
-            image,
+            image: Some(image),
+            upload: None,
             base_address,
             verify,
             accept_failed_checks,

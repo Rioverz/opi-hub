@@ -1,0 +1,11 @@
+{
+  "id": 41,
+  "jsonrpc": "2.0",
+  "method": "upload.append",
+  "params": {
+    "client_id": "cli",
+    "data": "f0VMRg==",
+    "offset": 0,
+    "upload_id": 3
+  }
+}

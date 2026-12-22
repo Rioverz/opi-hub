@@ -52,7 +52,17 @@ BYTES_B64 = {"type": "string", "contentEncoding": "base64",
              "description": "base64-encoded bytes"}
 # Same value as MAX_REQUEST_MESSAGE_BYTES in opi-protocol
 REQUEST_LIMIT = ("One request message is at most 16 MiB (16777216 bytes); "
-                 "base64 grows bytes by 4/3, so {} holds about 12 MiB.")
+                 "base64 grows bytes by 4/3, so {} holds about 12 MiB. "
+                 "A larger file goes in pieces as an upload (upload.create).")
+# Same values as MAX_OPEN_UPLOADS and UPLOAD_PIECE_BYTES in opi-protocol
+MAX_OPEN_UPLOADS = 4
+UPLOAD_PIECE_BYTES = 1024 * 1024
+UPLOAD_ID = {"type": "integer", "minimum": 1,
+             "description": "upload_id from upload.create on this connection"}
+# Exactly one of the inline bytes and an upload
+IMAGE_OR_UPLOAD = ("Give exactly one of {} and upload: upload names an "
+                   "upload of this connection that holds the whole file, "
+                   "else -32602.")
 IMAGE_FORMATS = ["elf", "hex", "raw"]
 FLASH_OUTCOMES = ["programmed", "verified", "verify_failed", "erased"]
 BREAKPOINT_KINDS = ["hardware", "software"]
@@ -869,6 +879,8 @@ NEGOTIATE_BUDGETS_MS = [
     ("flash.program", 141070),
     ("flash.erase", 141070), ("gdb.info", 21000), ("rtt.subscribe", 227070),
     ("rtt.unsubscribe", 21000), ("rtt.read", 26000), ("rtt.write", 135070),
+    ("upload.create", 21000), ("upload.append", 21000),
+    ("upload.discard", 21000),
 ]
 NEGOTIATE_FLASH_BUDGET = {"added_ms": 135070, "step_margin_ms": 2000}
 
@@ -1619,8 +1631,10 @@ METHODS: list[tuple] = [
      "loaded before stays. The ELF is not compared with the target's flash: "
      "load the ELF of the image the target runs. While a client holds the "
      "control lease only that client may call it; with no holder it runs as a "
-     "one-shot. " + REQUEST_LIMIT.format("elf"),
-     _sess({"elf": BYTES_B64}, ["elf"]),
+     "one-shot. " + REQUEST_LIMIT.format("elf") + " "
+     + IMAGE_OR_UPLOAD.format("elf") + " A load uses the upload up (it "
+     "leaves the connection); after a refusal it stays.",
+     _sess({"elf": BYTES_B64, "upload": UPLOAD_ID}),
      sref("DebugInfoLoaded"), MUTATE_ERRS),
     ("debug.stack_trace",
      "Walk the call stack of the halted core with the debug info loaded by "
@@ -1647,13 +1661,16 @@ METHODS: list[tuple] = [
      "runs, or whose Arm build attributes name an architecture the session's "
      "core cannot run, is refused -32019 before any erase. A session whose status has no flash_step_ms is refused "
      "-32021 (data.code no_flash_step) before the worker is asked. "
-     + REQUEST_LIMIT.format("image") + " " + USER_FILE_GATE,
+     + REQUEST_LIMIT.format("image") + " " + IMAGE_OR_UPLOAD.format("image")
+     + " The upload stays after the call, so a resend with "
+     "accept_failed_checks names it again. " + USER_FILE_GATE,
      _sess({"format": {"type": "string", "enum": IMAGE_FORMATS},
             "image": BYTES_B64,
+            "upload": UPLOAD_ID,
             "base_address": {"oneOf": [HEX_ADDR, {"type": "null"}]},
             "verify": {"type": "boolean", "default": True},
             "accept_failed_checks": USER_FILE_ACCEPTANCE},
-           ["format", "image"]),
+           ["format"]),
      sref("FlashResult"),
      MUTATE_ERRS + ["FlashGateRejected", "CapabilityUnavailable"]),
     ("flash.erase", "Erase a region. The erase_token must name the session's "
@@ -1770,6 +1787,44 @@ METHODS: list[tuple] = [
       "required": ["channel", "bytes_written"],
       "properties": {"channel": U32, "bytes_written": U32}},
      MUTATE_ERRS),
+
+    # Uploads (one file in pieces, held for the connection, no session)
+    ("upload.create",
+     "Open an upload: an empty file opi-hub holds for this connection. "
+     f"A connection holds at most {MAX_OPEN_UPLOADS} open uploads; a "
+     "further create is refused -32602 until one is discarded or used up. "
+     "An upload is known only on the connection that made it and goes "
+     "when that connection ends; a command started with it keeps its "
+     "file until that command ends. A file that cannot be made is "
+     "refused -32012 (data.code image_staging_failed).",
+     _params({"client_id": {"type": ["string", "null"]}}, []),
+     {"type": "object", "additionalProperties": False,
+      "required": ["upload_id"], "properties": {"upload_id": UPLOAD_ID}},
+     ["InvalidParams", "InvalidState"]),
+    ("upload.append",
+     "Write one piece at the end of an upload. offset must be the "
+     "upload's length before the piece, else -32602 and nothing is "
+     "written; data that is not base64 is refused the same way. opi-client "
+     f"sends pieces of {UPLOAD_PIECE_BYTES} bytes (" + str(UPLOAD_PIECE_BYTES // (1024 * 1024))
+     + " MiB), so each request stays well under the message limit. An "
+     "upload of another connection, or one discarded or used up, is "
+     "refused -32602. A piece that cannot be written is refused -32012 "
+     "(data.code image_staging_failed) and leaves the file as it was. "
+     "Returns the upload's length after the piece.",
+     _params({"upload_id": UPLOAD_ID, "offset": U64, "data": BYTES_B64,
+              "client_id": {"type": ["string", "null"]}},
+             ["upload_id", "offset", "data"]),
+     {"type": "object", "additionalProperties": False,
+      "required": ["length"], "properties": {"length": U64}},
+     ["InvalidParams", "InvalidState"]),
+    ("upload.discard",
+     "Close an upload of this connection; its file goes (once a command "
+     "started with it has ended). An unknown upload is refused -32602.",
+     _params({"upload_id": UPLOAD_ID,
+              "client_id": {"type": ["string", "null"]}}, ["upload_id"]),
+     {"type": "object", "additionalProperties": False,
+      "required": ["upload_id"], "properties": {"upload_id": UPLOAD_ID}},
+     ["InvalidParams"]),
 ]
 
 
@@ -2830,6 +2885,26 @@ def _rpc_fixtures() -> dict[str, dict]:
         "jsonrpc": "2.0", "id": 5,
         "result": {"frames": STACK_FRAMES_EXAMPLE, "truncated": False}}
 
+    fx["req_flash_program_upload"] = {
+        "jsonrpc": "2.0", "id": 43, "method": "flash.program",
+        "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",
+                   "format": "elf", "upload": 3}}
+    fx["req_upload_create"] = {
+        "jsonrpc": "2.0", "id": 40, "method": "upload.create",
+        "params": {"client_id": "cli"}}
+    fx["res_upload_create"] = {
+        "jsonrpc": "2.0", "id": 40, "result": {"upload_id": 3}}
+    fx["req_upload_append"] = {
+        "jsonrpc": "2.0", "id": 41, "method": "upload.append",
+        "params": {"upload_id": 3, "offset": 0, "data": "f0VMRg==",
+                   "client_id": "cli"}}
+    fx["res_upload_append"] = {
+        "jsonrpc": "2.0", "id": 41, "result": {"length": 4}}
+    fx["req_upload_discard"] = {
+        "jsonrpc": "2.0", "id": 42, "method": "upload.discard",
+        "params": {"upload_id": 3}}
+    fx["res_upload_discard"] = {
+        "jsonrpc": "2.0", "id": 42, "result": {"upload_id": 3}}
     fx["req_flash_program"] = {
         "jsonrpc": "2.0", "id": 6, "method": "flash.program",
         "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",

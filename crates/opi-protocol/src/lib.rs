@@ -23,6 +23,7 @@ mod run_dir;
 mod session;
 mod target;
 mod timing;
+mod upload;
 mod version;
 mod worker_error;
 mod worker_flags;
@@ -44,7 +45,8 @@ pub use call::{
     SessionAcquireControl, SessionAttach, SessionCapabilities, SessionControlChanged,
     SessionDetach, SessionFileLine, SessionForceControl, SessionList, SessionOperation,
     SessionReleaseControl, SessionStateChanged, SessionSubscribe, SessionSubscriptionOverflowed,
-    SessionTargetRecovered, TargetList, TargetResolve, TargetSearch,
+    SessionTargetRecovered, TargetList, TargetResolve, TargetSearch, UploadAppend, UploadCreate,
+    UploadDiscard,
 };
 pub use control::{ControlHold, ForceApproval, OwnerKind, Principal};
 pub use deadlines::{
@@ -122,6 +124,10 @@ pub use target::{
     TargetListResult, TargetProvenance, TargetResolveParams, TargetSearchParams, TargetTransport,
 };
 pub use timing::{TIMING_ENV, timing_clock_ms, timing_enabled, timing_enabled_by};
+pub use upload::{
+    MAX_OPEN_UPLOADS, UPLOAD_PIECE_BYTES, UploadAppendParams, UploadAppended, UploadCreateParams,
+    UploadCreated, UploadDiscardParams, UploadDiscarded, UploadId,
+};
 pub use version::{
     HubNegotiateParams, HubNegotiateResult, JSONRPC_VERSION, RPC_API_VERSION, WORKER_IPC_VERSION,
     api_compatible,
