@@ -114,7 +114,7 @@ pub enum AccessError {
     /// Key file named by path of another account, never read
     #[error(
         "{} belongs to OS account {owner}, so the client cannot trust the opi-hub identity in it and sent nothing. \
-         Verify the hub once: run `opi hub doctor` where the hub runs, then `opi hub trust --fingerprint \
+         Verify the hub once: run `opi doctor` where the hub runs, then `opi hub trust --fingerprint \
          <fingerprint>` here. Or copy access.key to a file only this account can read and set \
          OPI_HUB_KEY_FILE to it; a copy must be made again after each hub start.",
         path.display()
@@ -131,7 +131,7 @@ pub enum AccessError {
     /// Listener key differs from the pin this account saved for the file
     #[error(
         "the program at {url} shows opi-hub key {presented}, but this account trusts {saved}, so the client sent it \
-         nothing. If the hub identity was changed on purpose, verify it again: run `opi hub doctor` where \
+         nothing. If the hub identity was changed on purpose, verify it again: run `opi doctor` where \
          the hub runs, then `opi hub trust --fingerprint <fingerprint>` here."
     )]
     SavedPinMismatch {

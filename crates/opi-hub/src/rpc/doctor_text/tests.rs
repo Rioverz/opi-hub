@@ -49,7 +49,7 @@ fn linux_permission_text_carries_the_rule_and_its_commands() {
             "sudo udevadm trigger",
             "sudo usermod -aG plugdev",
             "sudo groupadd plugdev",
-            "opi hub doctor",
+            "opi doctor",
         ] {
             assert!(message.contains(command), "{command}: {message}");
         }
@@ -95,7 +95,7 @@ fn windows_text_for_a_listed_probe_in_error_names_zadig() {
         "WinUSB",
         "debug interface",
         "other debug tools",
-        "opi hub doctor",
+        "opi doctor",
     ] {
         assert!(message.contains(phrase), "{phrase}: {message}");
     }
