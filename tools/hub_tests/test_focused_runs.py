@@ -980,7 +980,7 @@ def _linux_only(check: str) -> list[str]:
 class HostOsTests(unittest.TestCase):
     def test_a_linux_host_names_each_windows_only_assertion_and_judges_the_rest(self) -> None:
         passing = ev.Verdict(True, "PASS")
-        for check, invalid, judged in (("mock-host-windows", 8, 264), ("static-tooling", 3, 18)):
+        for check, invalid, judged in (("mock-host-windows", 8, 266), ("static-tooling", 3, 18)):
             module = {"mock": mock}.get(registry.CHECK_SPECS[check][0], static)
             with patch.patch.object(module, "execute", return_value=ev.ExecutionResult()) as execute, \
                     patch.patch.object(hub_test.ev, "evaluate", return_value=passing):

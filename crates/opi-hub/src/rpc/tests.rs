@@ -306,7 +306,13 @@ fn every_hub_error() -> Vec<SessionError> {
         SessionError::WatchpointRefused(WatchpointRefusal::WatchpointNotSet),
         SessionError::CapabilityRefused(crate::CapabilityRefusal::SoftwareBreakpoints),
         SessionError::CapabilityRefused(crate::CapabilityRefusal::Watchpoints),
-        SessionError::RttBlockMismatch,
+        SessionError::RttBlockMismatch(crate::sessions::RttBlockRefusal {
+            asked: opi_protocol::RttScan::Exact {
+                address: 0x2000_1000,
+            },
+            held: opi_protocol::RttScan::Ram,
+            found: Some(0x2000_0000),
+        }),
         SessionError::RttChannelMissing,
         SessionError::RttNotSubscribed,
         SessionError::NoFlashStep("sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e".parse().unwrap()),
@@ -340,7 +346,7 @@ fn every_hub_error() -> Vec<SessionError> {
             | SessionError::BreakpointRefused(_)
             | SessionError::WatchpointRefused(_)
             | SessionError::CapabilityRefused(_)
-            | SessionError::RttBlockMismatch
+            | SessionError::RttBlockMismatch(_)
             | SessionError::RttChannelMissing
             | SessionError::RttNotSubscribed
             | SessionError::NoFlashStep(_)
@@ -9840,6 +9846,43 @@ async fn rtt_bounds_are_refused_at_dispatch_before_any_worker_call() {
         "rtt.unsubscribe",
         &json!({"session_id": session, "channel": -1}),
     );
+}
+
+// Over RPC an exact block equal to the one the session's RAM scan found
+// joins; another block answers -32602 naming the session's scan and block
+#[tokio::test(flavor = "multi_thread")]
+async fn rtt_subscribe_at_the_found_block_joins_and_another_block_is_refused_naming_it() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let state = rtt_state();
+    let owner = ConnectionCredential::issue();
+    let session = attached_session_id(&state, &owner).to_string();
+    subscribe_rtt(&state, &owner, &session, 0);
+    // The scripted worker's RAM scan finds its block here
+    let found = 0x2000_0400_u64;
+    let joined = rtt_request(
+        &state,
+        &ConnectionCredential::issue(),
+        "rtt.subscribe",
+        json!({"session_id": session, "channel": 0, "control_block": {"address": found}}),
+    )
+    .await;
+    assert_eq!(joined["result"]["channel"], 0, "{joined}");
+    let other = rtt_request(
+        &state,
+        &ConnectionCredential::issue(),
+        "rtt.subscribe",
+        json!({"session_id": session, "channel": 0, "control_block": {"address": 0x2000_0000_u64}}),
+    )
+    .await;
+    assert_eq!(other["error"]["code"], -32602, "{other}");
+    assert_eq!(
+        other["error"]["message"],
+        "control_block exact 0x20000000 differs from the RTT block of this session: \
+         RAM scan, found at 0x20000400",
+        "{other}"
+    );
+    assert_eq!(other["error"]["data"]["code"], "invalid_params", "{other}");
+    assert_eq!(other["error"]["data"]["action"], "fix_request", "{other}");
 }
 
 // Each stopped value only in its case, wait 0 answers at once

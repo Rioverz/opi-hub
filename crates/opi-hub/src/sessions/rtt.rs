@@ -201,6 +201,14 @@ impl RttSession {
             .map(|handle| handle.channels.as_slice())
     }
 
+    // Block address this generation's handle found (None: none yet)
+    fn found_block(&self, generation: u64) -> Option<u64> {
+        self.handle
+            .as_ref()
+            .filter(|handle| handle.generation == generation)
+            .and_then(|handle| handle.block)
+    }
+
     fn lists(&self, generation: u64, channel: u32) -> bool {
         self.channels(generation)
             .is_some_and(|channels| has_channel(channels, channel))
@@ -510,6 +518,9 @@ impl RttSession {
     }
 
     /// Record subscription and make ring (block refused when it differs)
+    ///
+    /// An exact joiner at the block the session's scan found joins; the
+    /// session keeps its recorded scan
     pub(super) fn subscribe(
         &mut self,
         generation: u64,
@@ -517,10 +528,21 @@ impl RttSession {
         channel: u32,
         scan: RttScan,
     ) -> Result<RttSubscribe, SessionError> {
-        if self.block.is_some_and(|block| block != scan) {
-            return Err(SessionError::RttBlockMismatch);
+        match self.block {
+            None => self.block = Some(scan),
+            Some(held) if held == scan => {}
+            Some(held) => {
+                let found = self.found_block(generation);
+                let at_found = matches!(scan, RttScan::Exact { address } if found == Some(address));
+                if !at_found {
+                    return Err(SessionError::RttBlockMismatch(RttBlockRefusal {
+                        asked: scan,
+                        held,
+                        found,
+                    }));
+                }
+            }
         }
-        self.block = Some(scan);
         let made_ring = !self.feeds.contains_key(&channel);
         self.feeds
             .entry(channel)

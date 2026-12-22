@@ -183,8 +183,8 @@ pub enum SessionError {
     /// Flash on a session whose worker reported no flash step
     #[error("session {0} reports no flash step; flash refused")]
     NoFlashStep(SessionId),
-    #[error("control_block differs from the RTT block of this session")]
-    RttBlockMismatch,
+    #[error("{0}")]
+    RttBlockMismatch(RttBlockRefusal),
     #[error("the RTT control block does not list this up channel")]
     RttChannelMissing,
     #[error("this connection is not subscribed to this RTT channel")]
@@ -228,6 +228,48 @@ pub enum BreakpointRefusal {
 pub enum WatchpointRefusal {
     WatchpointUnitsExhausted { limit: u32 },
     WatchpointNotSet,
+}
+
+/// RTT block a refused subscribe asked for and the one the session uses
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RttBlockRefusal {
+    /// Scan the refused subscribe asked for (`Ram` when `control_block` was absent)
+    pub asked: opi_protocol::RttScan,
+    /// Scan the session records (its first subscriber's)
+    pub held: opi_protocol::RttScan,
+    /// Address this generation's handle found (None: not found yet)
+    pub found: Option<u64>,
+}
+
+impl std::fmt::Display for RttBlockRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "control_block {} differs from the RTT block of this session: {}",
+            scan_text(self.asked, true),
+            scan_text(self.held, false)
+        )?;
+        // An exact block is its own address; a scan names what it found
+        if matches!(self.held, opi_protocol::RttScan::Exact { .. }) {
+            return Ok(());
+        }
+        match self.found {
+            Some(address) => write!(f, ", found at {address:#010x}"),
+            None => f.write_str(", not found yet"),
+        }
+    }
+}
+
+// Scan words of an RTT block refusal (asked: a RAM scan was control_block absent)
+fn scan_text(scan: opi_protocol::RttScan, asked: bool) -> String {
+    match scan {
+        opi_protocol::RttScan::Ram if asked => "absent (RAM scan)".to_owned(),
+        opi_protocol::RttScan::Ram => "RAM scan".to_owned(),
+        opi_protocol::RttScan::Range(range) => {
+            format!("range {:#010x}..{:#010x}", range.start(), range.end())
+        }
+        opi_protocol::RttScan::Exact { address } => format!("exact {address:#010x}"),
+    }
 }
 
 /// Owned resource a command changes on success

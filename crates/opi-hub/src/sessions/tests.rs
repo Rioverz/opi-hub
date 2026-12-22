@@ -8671,11 +8671,11 @@ fn a_refused_subscribe_leaves_no_subscription_ring_or_poll() {
     subscribe_ram(&mut hub, session, &owner, 0);
     let from = sent_count(&hub);
     let other = RttScan::Exact {
-        address: 0x2000_0000,
+        address: 0x2000_1000,
     };
     assert!(matches!(
         test_driver::rtt_subscribe(&mut hub, session, &observer, 0, other),
-        Err(SessionError::RttBlockMismatch)
+        Err(SessionError::RttBlockMismatch(_))
     ));
     assert!(sent_since(&hub, from).is_empty());
     assert!(matches!(
@@ -8686,6 +8686,261 @@ fn a_refused_subscribe_leaves_no_subscription_ring_or_poll() {
     let from = sent_count(&hub);
     subscribe_ram(&mut hub, session, &observer, 1);
     assert!(sent_since(&hub, from).is_empty());
+}
+
+// Text of a refused subscribe (panics on any other answer)
+fn block_refusal_text(refused: Result<opi_protocol::RttSubscribed, SessionError>) -> String {
+    match refused {
+        Err(error @ SessionError::RttBlockMismatch(_)) => error.to_string(),
+        other => panic!("expected rtt block mismatch, got {other:?}"),
+    }
+}
+
+// An exact joiner at the block the session's RAM scan found joins and reads
+// the same channel; the session's scan stays the first subscriber's RAM scan
+#[test]
+fn an_exact_joiner_at_the_found_block_joins_and_reads_the_same_channel() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = rtt_session(&mut hub, &owner);
+    // The scripted RAM attach finds the block at the start of its default RAM
+    subscribe_ram(&mut hub, session, &owner, 0);
+    let joiner = ConnectionCredential::issue();
+    let found = RttScan::Exact {
+        address: 0x2000_0000,
+    };
+    let join_result = test_driver::rtt_subscribe(&mut hub, session, &joiner, 0, found);
+    assert!(join_result.is_ok(), "{join_result:?}");
+    target_writes(&hub, 0, b"same stream");
+    tick(&mut hub, session);
+    let (owner_bytes, _, _) = read_rtt(&mut hub, session, &owner, 0, 0);
+    let (joiner_bytes, _, _) = read_rtt(&mut hub, session, &joiner, 0, 0);
+    assert_eq!(owner_bytes, b"same stream");
+    assert_eq!(joiner_bytes, owner_bytes);
+    // The recorded scan did not become the joiner's: RAM still joins, and a
+    // refusal still names the RAM scan
+    let third = ConnectionCredential::issue();
+    subscribe_ram(&mut hub, session, &third, 1);
+    let other = RttScan::Exact {
+        address: 0x2000_1000,
+    };
+    let refused = test_driver::rtt_subscribe(&mut hub, session, &third, 0, other);
+    assert_eq!(
+        block_refusal_text(refused),
+        "control_block exact 0x20001000 differs from the RTT block of this session: \
+         RAM scan, found at 0x20000000"
+    );
+}
+
+// An exact joiner at another block is refused before any worker call and
+// subscribes nothing; the refusal names the session's scan and its found
+// block, or says not found yet while the session has no block
+#[test]
+fn an_exact_joiner_at_another_block_is_refused_naming_the_session_block() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = rtt_session(&mut hub, &owner);
+    subscribe_ram(&mut hub, session, &owner, 0);
+    let joiner = ConnectionCredential::issue();
+    let other = RttScan::Exact {
+        address: 0x2000_1000,
+    };
+    let from = sent_count(&hub);
+    let refused = test_driver::rtt_subscribe(&mut hub, session, &joiner, 0, other);
+    assert_eq!(
+        block_refusal_text(refused),
+        "control_block exact 0x20001000 differs from the RTT block of this session: \
+         RAM scan, found at 0x20000000"
+    );
+    assert!(sent_since(&hub, from).is_empty());
+    assert!(matches!(
+        test_driver::rtt_window(&mut hub, session, &joiner, 0, 0),
+        Err(SessionError::RttNotSubscribed)
+    ));
+    // A poll refusal saying the block is gone drops the handle; the owner stays
+    hub.workers.script().rtt().poll_error = Some(WorkerError::Typed {
+        code: WorkerErrorCode::RttNotAttached,
+        message: "scripted poll refusal".into(),
+        target_state_uncertain: TargetStateKnowledge::Known,
+    });
+    tick(&mut hub, session);
+    hub.workers.script().rtt().poll_error = None;
+    let (_, _, attached) = test_driver::rtt_window(&mut hub, session, &owner, 0, 0).unwrap();
+    assert!(!attached);
+    let found_before = RttScan::Exact {
+        address: 0x2000_0000,
+    };
+    let from = sent_count(&hub);
+    let early = test_driver::rtt_subscribe(&mut hub, session, &joiner, 0, found_before);
+    assert_eq!(
+        block_refusal_text(early),
+        "control_block exact 0x20000000 differs from the RTT block of this session: \
+         RAM scan, not found yet"
+    );
+    assert!(sent_since(&hub, from).is_empty());
+    assert!(matches!(
+        test_driver::rtt_window(&mut hub, session, &joiner, 0, 0),
+        Err(SessionError::RttNotSubscribed)
+    ));
+    // Once the session's scan finds the block again, the same joiner joins
+    tick(&mut hub, session);
+    let (_, _, attached) = test_driver::rtt_window(&mut hub, session, &owner, 0, 0).unwrap();
+    assert!(attached);
+    let join_result = test_driver::rtt_subscribe(&mut hub, session, &joiner, 0, found_before);
+    assert!(join_result.is_ok(), "{join_result:?}");
+}
+
+// After a rebuild, before the new attach answers, the session has not
+// found its block: an exact joiner at the old block is refused "not found
+// yet"; a member that joined there and subscribes again is refused the same
+// way and keeps its subscription
+#[test]
+fn an_exact_joiner_after_a_rebuild_is_refused_until_the_new_attach() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = rtt_session(&mut hub, &owner);
+    subscribe_ram(&mut hub, session, &owner, 0);
+    let found = RttScan::Exact {
+        address: 0x2000_0000,
+    };
+    let member = ConnectionCredential::issue();
+    let join_result = test_driver::rtt_subscribe(&mut hub, session, &member, 0, found);
+    assert!(join_result.is_ok(), "{join_result:?}");
+    let generation = hub.generation(session).unwrap();
+    test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
+    assert!(hub.generation(session).unwrap() > generation);
+    let (_, _, attached) = test_driver::rtt_window(&mut hub, session, &owner, 0, 0).unwrap();
+    assert!(
+        !attached,
+        "attached before the new generation's attach answered"
+    );
+    let not_yet = "control_block exact 0x20000000 differs from the RTT block of this session: \
+                   RAM scan, not found yet";
+    let joiner = ConnectionCredential::issue();
+    let from = sent_count(&hub);
+    let refused = test_driver::rtt_subscribe(&mut hub, session, &joiner, 0, found);
+    assert_eq!(block_refusal_text(refused), not_yet);
+    let again = test_driver::rtt_subscribe(&mut hub, session, &member, 0, found);
+    assert_eq!(block_refusal_text(again), not_yet);
+    assert!(sent_since(&hub, from).is_empty());
+    assert!(matches!(
+        test_driver::rtt_window(&mut hub, session, &joiner, 0, 0),
+        Err(SessionError::RttNotSubscribed)
+    ));
+    let kept = test_driver::rtt_window(&mut hub, session, &member, 0, 0);
+    assert!(kept.is_ok(), "the refusal dropped the member: {kept:?}");
+}
+
+// When the block is lost and the session's next scan finds another one, a
+// member that joined at the old exact address stays subscribed and reads
+// the new block; the old address no longer joins
+#[test]
+fn an_exact_member_follows_the_block_the_next_scan_finds() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = ram_session(&mut hub, &owner, h743_ram(vec![DTCM_BLOCK]));
+    subscribe_ram(&mut hub, session, &owner, 0);
+    let member = ConnectionCredential::issue();
+    let old = RttScan::Exact {
+        address: DTCM_BLOCK,
+    };
+    let join_result = test_driver::rtt_subscribe(&mut hub, session, &member, 0, old);
+    assert!(join_result.is_ok(), "{join_result:?}");
+    // The block moves, then a poll refusal says the old one is gone
+    hub.workers.script().rtt().ram = Some(h743_ram(vec![AXI_BLOCK]));
+    hub.workers.script().rtt().poll_error = Some(WorkerError::Typed {
+        code: WorkerErrorCode::RttNotAttached,
+        message: "scripted poll refusal".into(),
+        target_state_uncertain: TargetStateKnowledge::Known,
+    });
+    tick(&mut hub, session);
+    hub.workers.script().rtt().poll_error = None;
+    // The poll scans again one step a tick, then attaches at the block the
+    // pass found: one pass of steps and one tick more
+    let pass = steps_over(&H743_RAM).len();
+    for step in 0.. {
+        let (_, _, attached) = test_driver::rtt_window(&mut hub, session, &member, 0, 0).unwrap();
+        if attached {
+            break;
+        }
+        assert!(step <= pass, "the next scan did not attach in one pass");
+        tick(&mut hub, session);
+    }
+    target_writes(&hub, 0, b"new block");
+    tick(&mut hub, session);
+    let (member_bytes, _, _) = read_rtt(&mut hub, session, &member, 0, 0);
+    assert_eq!(member_bytes, b"new block");
+    let joiner = ConnectionCredential::issue();
+    let refused = test_driver::rtt_subscribe(&mut hub, session, &joiner, 0, old);
+    assert_eq!(
+        block_refusal_text(refused),
+        "control_block exact 0x20002000 differs from the RTT block of this session: \
+         RAM scan, found at 0x24001000"
+    );
+    let new = RttScan::Exact { address: AXI_BLOCK };
+    let join_result = test_driver::rtt_subscribe(&mut hub, session, &joiner, 0, new);
+    assert!(join_result.is_ok(), "{join_result:?}");
+}
+
+// The refusal text names the asked block and the session's, as the D3 table
+#[test]
+fn an_rtt_block_refusal_names_the_asked_block_and_the_session_block() {
+    let a = 0x2000_0000;
+    let b = 0x2000_1000;
+    let exact = |address| RttScan::Exact { address };
+    let range = |start, end| RttScan::Range(opi_protocol::RttRange::new(start, end).unwrap());
+    let held_range = range(0x2000_0000, 0x2001_0000);
+    let asked_range = range(0x2001_0000, 0x2002_0000);
+    let prefix =
+        |asked: &str| format!("control_block {asked} differs from the RTT block of this session: ");
+    for (asked, held, found, text) in [
+        (
+            exact(b),
+            RttScan::Ram,
+            Some(a),
+            prefix("exact 0x20001000") + "RAM scan, found at 0x20000000",
+        ),
+        (
+            exact(a),
+            RttScan::Ram,
+            None,
+            prefix("exact 0x20000000") + "RAM scan, not found yet",
+        ),
+        (
+            exact(b),
+            held_range,
+            Some(a),
+            prefix("exact 0x20001000") + "range 0x20000000..0x20010000, found at 0x20000000",
+        ),
+        (
+            exact(a),
+            held_range,
+            None,
+            prefix("exact 0x20000000") + "range 0x20000000..0x20010000, not found yet",
+        ),
+        (
+            exact(b),
+            exact(a),
+            Some(a),
+            prefix("exact 0x20001000") + "exact 0x20000000",
+        ),
+        (
+            RttScan::Ram,
+            exact(a),
+            Some(a),
+            prefix("absent (RAM scan)") + "exact 0x20000000",
+        ),
+        (
+            asked_range,
+            RttScan::Ram,
+            Some(a),
+            prefix("range 0x20010000..0x20020000") + "RAM scan, found at 0x20000000",
+        ),
+    ] {
+        let refusal = RttBlockRefusal { asked, held, found };
+        assert_eq!(refusal.to_string(), text, "{refusal:?}");
+        assert_eq!(SessionError::RttBlockMismatch(refusal).to_string(), text);
+    }
 }
 
 // Subscriber gone before its first attach answers leaves no block
