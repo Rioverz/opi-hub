@@ -13,13 +13,13 @@ use crate::{
     HubStopResult, HubStoppingParams, MemoryBlock, Method, ProbeListResult, ProbeTemperatureResult,
     ProbeVtrefParams, ProbeVtrefResult, RegisterValue, RttReadParams, RttSubscribeParams,
     RttSubscribed, RttText, RttUnsubscribeParams, RttUnsubscribed, RttWriteParams, RttWritten,
-    SessionAttachParams, SessionAttachResult, SessionControlChangedParams, SessionDetachResult,
-    SessionForceControlParams, SessionForceControlResult, SessionListResult,
-    SessionOperationParams, SessionParams, SessionReadParams, SessionReleaseControlResult,
-    SessionSnapshot, SessionStateChangedParams, SessionStatus, SessionSubscriptionOverflowedParams,
-    SessionTargetRecoveredParams, TargetIdentity, TargetListResult, TargetResolveParams,
-    TargetSearchParams, UploadAppendParams, UploadAppended, UploadCreateParams, UploadCreated,
-    UploadDiscardParams, UploadDiscarded,
+    SemihostingReadParams, SemihostingText, SessionAttachParams, SessionAttachResult,
+    SessionControlChangedParams, SessionDetachResult, SessionForceControlParams,
+    SessionForceControlResult, SessionListResult, SessionOperationParams, SessionParams,
+    SessionReadParams, SessionReleaseControlResult, SessionSnapshot, SessionStateChangedParams,
+    SessionStatus, SessionSubscriptionOverflowedParams, SessionTargetRecoveredParams,
+    TargetIdentity, TargetListResult, TargetResolveParams, TargetSearchParams, UploadAppendParams,
+    UploadAppended, UploadCreateParams, UploadCreated, UploadDiscardParams, UploadDiscarded,
 };
 
 /// Contract method with its params and result types
@@ -108,6 +108,9 @@ calls! {
     /// Piece lands at the upload's end (offset names that length)
     UploadAppend => UploadAppend, UploadAppendParams, UploadAppended;
     UploadDiscard => UploadDiscard, UploadDiscardParams, UploadDiscarded;
+    ///
+    /// Wait holds the next request on this connection (as `rtt.read`)
+    SemihostingRead => SemihostingRead, SemihostingReadParams, SemihostingText;
 }
 
 /// One frozen notification (`name()` is its contract string)

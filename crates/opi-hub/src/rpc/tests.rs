@@ -749,7 +749,7 @@ fn a_method_that_takes_no_params_refuses_any_params_member() {
 }
 
 // Accepted member names match contract per method
-// 6 take no params, 39 take some, 24 of those list client_id
+// 6 take no params, 40 take some, 24 of those list client_id
 #[test]
 fn every_method_s_member_names_are_the_contract_s() {
     let contract = opi_protocol::frozen_openrpc();
@@ -777,7 +777,7 @@ fn every_method_s_member_names_are_the_contract_s() {
             }
         }
     }
-    assert_eq!((none, some, labelled), (6, 39, 24));
+    assert_eq!((none, some, labelled), (6, 40, 24));
 }
 
 // hub.stop bad params refused -32602, unnegotiated -32014
@@ -6067,6 +6067,7 @@ fn attach_job(state: &RpcState, target: Option<&str>) -> ResolveJob {
             under_reset: true,
             speed_khz: None,
             hold: true,
+            semihosting: false,
         }),
     }
 }
@@ -16624,4 +16625,228 @@ fn an_overflow_notice_counts_semihosting_exits() {
         params["other_sessions"]["halts"],
         json!({"semihosting_exit": 3, "unknown": 1})
     );
+}
+
+// Semihosting session of the scripted worker (nothing polls it)
+fn semihosting_state(owner: &ConnectionCredential) -> (RpcState, crate::SessionId) {
+    let config = SupervisorConfig {
+        program: WorkerProgram::scripted(scripted_worker(), &["semihosting-console"]),
+        ..scripted_worker_config()
+    };
+    let state = RpcState::with_supervisor(config, shipped_catalog());
+    let attached = call_as(
+        &state,
+        owner,
+        &mut Negotiation::Accepted,
+        "session.attach",
+        Some(json!({"client_id": "cli", "probe": "scripted-probe",
+            "under_reset": true, "semihosting": true})),
+    );
+    let session = attached["result"]["status"]["session_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{attached}"))
+        .parse()
+        .unwrap();
+    (state, session)
+}
+
+fn push_console(
+    state: &RpcState,
+    session: crate::SessionId,
+    stream: opi_protocol::SemihostingStream,
+    bytes: &[u8],
+) {
+    let report = opi_protocol::SemihostingReport {
+        pieces: vec![opi_protocol::SemihostingPiece {
+            stream,
+            bytes: bytes.to_vec(),
+        }],
+        calls: 1,
+        unsupported: 0,
+        exit: None,
+    };
+    state.lock().hub.push_semihosting(session, &report);
+}
+
+async fn read_console(state: &RpcState, who: &ConnectionCredential, params: Value) -> Value {
+    let reply = rtt_request(state, who, "semihosting.read", params.clone()).await;
+    assert!(reply["result"].is_object(), "{params}: {reply}");
+    reply["result"].clone()
+}
+
+// One read holds one stream, order across streams kept, observer reads
+#[tokio::test]
+async fn semihosting_read_gives_one_stream_a_window_in_written_order() {
+    use opi_protocol::SemihostingStream::{Stderr, Stdout};
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let owner = ConnectionCredential::issue();
+    let (state, id) = semihosting_state(&owner);
+    let observer = ConnectionCredential::issue();
+    let session = id.to_string();
+    let read = |from: Value| json!({"session_id": session, "from": from, "max_bytes": 100});
+    let empty = read_console(&state, &observer, read("oldest".into())).await;
+    assert_eq!(
+        empty,
+        json!({"text": "", "stream": "stdout", "next": 0, "lost": 0,
+            "unsupported": 0, "stopped": "timeout"})
+    );
+    for (stream, bytes) in [
+        (Stdout, &b"ab"[..]),
+        (Stdout, b"cd"),
+        (Stderr, b"E\xff"),
+        (Stdout, b"f"),
+    ] {
+        push_console(&state, id, stream, bytes);
+    }
+    for (from, text, stream, next, stopped) in [
+        (0, "abcd", "stdout", 4, "epoch"),
+        (4, "E\u{fffd}", "stderr", 6, "epoch"),
+        (6, "f", "stdout", 7, "timeout"),
+        (7, "", "stdout", 7, "timeout"),
+    ] {
+        let got = read_console(&state, &observer, read(from.into())).await;
+        assert_eq!(
+            got,
+            json!({"text": text, "stream": stream, "next": next, "lost": 0,
+                "unsupported": 0, "stopped": stopped})
+        );
+    }
+}
+
+// Ring keeps the newest bytes, a read from before counts the rest
+#[tokio::test]
+async fn semihosting_text_past_the_ring_is_the_newest_with_a_lost_count() {
+    const RING: usize = 128 * 1024;
+    const OVER: usize = 1000;
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let owner = ConnectionCredential::issue();
+    let (state, id) = semihosting_state(&owner);
+    let written: Vec<u8> = (b'a'..=b'z').cycle().take(RING + OVER).collect();
+    for part in written.chunks(4096) {
+        push_console(&state, id, opi_protocol::SemihostingStream::Stdout, part);
+    }
+    let mut from = 0_u64;
+    let mut lost = Vec::new();
+    let mut text = String::new();
+    while from < written.len() as u64 {
+        let read = read_console(
+            &state,
+            &owner,
+            json!({"session_id": id.to_string(), "from": from, "max_bytes": 65_536}),
+        )
+        .await;
+        lost.push(read["lost"].as_u64().unwrap());
+        text.push_str(read["text"].as_str().unwrap());
+        from = read["next"].as_u64().unwrap();
+    }
+    assert_eq!(lost, [OVER as u64, 0]);
+    assert!(text.as_bytes() == &written[OVER..], "not the newest text");
+}
+
+// Waiting read answers when text comes, not at its wait end
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_semihosting_read_wakes_on_text() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let owner = ConnectionCredential::issue();
+    let (state, id) = semihosting_state(&owner);
+    let pushing = state.clone();
+    let late = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        push_console(
+            &pushing,
+            id,
+            opi_protocol::SemihostingStream::Stderr,
+            b"now",
+        );
+    });
+    let started = std::time::Instant::now();
+    let read = read_console(
+        &state,
+        &owner,
+        json!({"session_id": id.to_string(), "from": 0, "max_bytes": 3, "wait_ms": 10_000}),
+    )
+    .await;
+    assert_eq!(
+        (&read["text"], &read["stream"], &read["stopped"]),
+        (&json!("now"), &json!("stderr"), &json!("bytes"))
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    late.await.unwrap();
+}
+
+// Bounds, unknown members and an offset past the end are -32602
+// Unknown session answers as rtt.read does
+#[tokio::test]
+async fn semihosting_read_refusals_answer_as_rtt_read() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let owner = ConnectionCredential::issue();
+    let (state, id) = semihosting_state(&owner);
+    let base = json!({"session_id": id.to_string(), "from": 0, "max_bytes": 8});
+    for members in [
+        json!({"max_bytes": 0}),
+        json!({"max_bytes": 65_537}),
+        json!({"wait_ms": 10_001}),
+        json!({"idle_ms": 0}),
+        json!({"wait_ms": 10, "idle_ms": 11}),
+        json!({"idle_ms": 1}),
+        json!({"from": 1}),
+        json!({"from": "newest"}),
+        json!({"channel": 0}),
+    ] {
+        let params = with_members(base.clone(), &members);
+        refused_at_once(&state, &owner, "semihosting.read", &params);
+    }
+    let detached = call_as(
+        &state,
+        &owner,
+        &mut Negotiation::Accepted,
+        "session.detach",
+        Some(json!({"session_id": id.to_string(), "client_id": "cli"})),
+    );
+    assert!(detached.get("result").is_some(), "{detached}");
+    let ours = rtt_request(&state, &owner, "semihosting.read", base.clone()).await;
+    let rtt = with_members(base, &json!({"channel": 0}));
+    let theirs = rtt_request(&state, &owner, "rtt.read", rtt).await;
+    assert!(ours["error"].is_object(), "{ours}");
+    assert_eq!(ours["error"], theirs["error"]);
+}
+
+// Poll that served a call makes the next poll due at once
+// One that served none keeps the interval
+#[test]
+fn a_poll_that_served_a_semihosting_call_is_followed_at_once() {
+    const INTERVAL: Duration = Duration::from_mins(1);
+    for (calls, at_once) in [(1, true), (0, false)] {
+        let workers = ScriptedWorkerFactory::default();
+        let mut hub = TestHub::new(
+            ScriptedDiscoverySource::probes(vec![probe_record("a", "A")]),
+            workers.clone(),
+        );
+        let owner = ConnectionCredential::issue();
+        let attach = opi_protocol::WorkerCommand::Attach {
+            target: Some("STM32F072RB".into()),
+            transport: Some(opi_protocol::TargetTransport::Swd),
+            under_reset: false,
+            speed_khz: None,
+            semihosting: true,
+        };
+        let session = test_driver::attach_target(&mut hub, "a", &owner, attach).unwrap();
+        workers
+            .script()
+            .set_status(Ok(opi_protocol::WorkerReply::Status {
+                run_state: opi_protocol::WorkerRunState::Running,
+                stop_reason: None,
+                reset_seen: false,
+                semihosting: Some(opi_protocol::SemihostingReport {
+                    pieces: Vec::new(),
+                    calls,
+                    unsupported: 0,
+                    exit: None,
+                }),
+            }));
+        let mut next = std::time::Instant::now();
+        operation::poll_session(&mut hub, session, INTERVAL, &mut next).unwrap();
+        let due = next <= std::time::Instant::now();
+        assert_eq!(due, at_once, "{calls} calls");
+    }
 }

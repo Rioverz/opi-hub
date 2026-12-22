@@ -1,15 +1,17 @@
 //! RTT methods (subscribe, unsubscribe, read with its wait)
 
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use opi_protocol::{
-    RttControlBlock, RttReadParams, RttStopped, RttSubscribeParams, RttText, RttUnsubscribeParams,
-    RttUnsubscribed, RttWriteParams,
+    RttControlBlock, RttFrom, RttReadLimit, RttReadParams, RttStopped, RttSubscribeParams, RttText,
+    RttUnsubscribeParams, RttUnsubscribed, RttWaitMs, RttWriteParams, SemihostingReadParams,
+    SemihostingText,
 };
 use tokio::time::Instant;
 
 use crate::ConnectionId;
-use crate::sessions::{RttFeed, RttWindow, incomplete_tail, subscribe_rtt};
+use crate::sessions::{RttFeed, RttWindow, incomplete_tail, key_stream, subscribe_rtt};
 
 use super::*;
 
@@ -82,6 +84,34 @@ pub(super) fn unsubscribe(
     }
 }
 
+/// Refusal of a console read or join on a session without the option
+pub(super) const SEMIHOSTING_OFF: &str = "semihosting is off for this session";
+
+// Feed a read waits on (RTT channel or semihosting console)
+#[derive(Debug, Clone, Copy)]
+enum FeedSource {
+    Rtt { channel: u32 },
+    Semihosting,
+}
+
+const IDLE_OVER_WAIT: &str = "idle_ms must not exceed wait_ms";
+
+// Read position, length and waits of one read
+#[derive(Clone, Copy)]
+struct ReadAsk {
+    from: RttFrom,
+    max_bytes: RttReadLimit,
+    wait_ms: RttWaitMs,
+    idle_ms: Option<NonZeroU32>,
+}
+
+impl ReadAsk {
+    fn idle_over_wait(&self) -> bool {
+        self.idle_ms
+            .is_some_and(|idle| idle.get() > self.wait_ms.ms())
+    }
+}
+
 // rtt.read (refusals answer at once and the wait runs on its task)
 pub(super) fn read(
     state: &RpcState,
@@ -93,11 +123,14 @@ pub(super) fn read(
         Ok(params) => params,
         Err(refused) => return (*refused).into(),
     };
-    if params
-        .idle_ms
-        .is_some_and(|idle| idle.get() > params.wait_ms.ms())
-    {
-        return invalid_params(id, "idle_ms must not exceed wait_ms").into();
+    let ask = ReadAsk {
+        from: params.from,
+        max_bytes: params.max_bytes,
+        wait_ms: params.wait_ms,
+        idle_ms: params.idle_ms,
+    };
+    if ask.idle_over_wait() {
+        return invalid_params(id, IDLE_OVER_WAIT).into();
     }
     let connection = credential.connection_id();
     let (session, channel) = (params.session_id, params.channel);
@@ -106,7 +139,52 @@ pub(super) fn read(
         Ok((feed, ..)) => feed,
         Err(error) => return session_reply(id, &error, Method::RttRead).into(),
     };
-    let (from, end) = feed.with_ring(|ring| (ring.offset(params.from), ring.end()));
+    let source = FeedSource::Rtt { channel };
+    wait_on(state, credential, id, session, source, feed, ask)
+}
+
+// semihosting.read (rtt.read's bounds and wait on the session console)
+pub(super) fn semihosting_read(
+    state: &RpcState,
+    credential: &ConnectionCredential,
+    request: RpcRequest,
+) -> Dispatched {
+    let id = request.id;
+    let params: SemihostingReadParams = match typed(&id, request.params.as_ref()) {
+        Ok(params) => params,
+        Err(refused) => return (*refused).into(),
+    };
+    let ask = ReadAsk {
+        from: params.from,
+        max_bytes: params.max_bytes,
+        wait_ms: params.wait_ms,
+        idle_ms: params.idle_ms,
+    };
+    if ask.idle_over_wait() {
+        return invalid_params(id, IDLE_OVER_WAIT).into();
+    }
+    let session = params.session_id;
+    let found = state.lock().hub.semihosting_feed(session);
+    let feed = match found {
+        Ok(Some((feed, ..))) => feed,
+        Ok(None) => return invalid_params(id, SEMIHOSTING_OFF).into(),
+        Err(error) => return session_reply(id, &error, Method::SemihostingRead).into(),
+    };
+    let source = FeedSource::Semihosting;
+    wait_on(state, credential, id, session, source, feed, ask)
+}
+
+// Wait on a found feed (a start past the end refused)
+fn wait_on(
+    state: &RpcState,
+    credential: &ConnectionCredential,
+    id: RpcId,
+    session: SessionId,
+    source: FeedSource,
+    feed: Arc<RttFeed>,
+    ask: ReadAsk,
+) -> Dispatched {
+    let (from, end) = feed.with_ring(|ring| (ring.offset(ask.from), ring.end()));
     if from > end {
         return invalid_params(id, "from is past the newest byte").into();
     }
@@ -114,13 +192,13 @@ pub(super) fn read(
         id,
         state: state.clone(),
         session,
-        connection,
-        channel,
+        connection: credential.connection_id(),
+        source,
         feed,
         from,
-        max: params.max_bytes.get(),
-        wait: params.wait_ms.get(),
-        idle: params
+        max: ask.max_bytes.get(),
+        wait: ask.wait_ms.get(),
+        idle: ask
             .idle_ms
             .map(|idle| Duration::from_millis(idle.get().into())),
     }))
@@ -132,7 +210,7 @@ pub(super) struct RttWait {
     pub(super) state: RpcState,
     session: SessionId,
     connection: ConnectionId,
-    channel: u32,
+    source: FeedSource,
     feed: Arc<RttFeed>,
     from: u64,
     max: usize,
@@ -189,42 +267,82 @@ impl RttWait {
 
     // Ended feed answers with session state (closed or detached)
     fn ended(&self) -> RpcResponse {
-        let fed = self
-            .state
-            .lock()
-            .hub
-            .rtt_feed(self.session, self.connection, self.channel);
+        let locked = self.state.lock();
+        let (fed, method, ended) = match self.source {
+            FeedSource::Rtt { channel } => (
+                locked
+                    .hub
+                    .rtt_feed(self.session, self.connection, channel)
+                    .map(|_| ()),
+                Method::RttRead,
+                "rtt ring ended while its session goes on",
+            ),
+            FeedSource::Semihosting => (
+                locked.hub.semihosting_feed(self.session).map(|_| ()),
+                Method::SemihostingRead,
+                "semihosting feed ended while its session goes on",
+            ),
+        };
         match fed {
-            Err(error) => session_reply(self.id.clone(), &error, Method::RttRead),
-            Ok(_) => internal_error(self.id.clone(), "rtt ring ended while its session goes on"),
+            Err(error) => session_reply(self.id.clone(), &error, method),
+            Ok(()) => internal_error(self.id.clone(), ended),
         }
     }
 
-    // Reply with session epoch and handle read under opi-hub lock now
+    // Reply with what the source adds, read under opi-hub lock now
     fn reply(&self, window: &RttWindow, stopped: RttStopped) -> RpcResponse {
-        let fed = self
-            .state
-            .lock()
-            .hub
-            .rtt_feed(self.session, self.connection, self.channel);
-        let (session_epoch, attached) = match fed {
-            Ok((_, epoch, attached)) => (epoch, attached),
-            Err(error) => return session_reply(self.id.clone(), &error, Method::RttRead),
-        };
-        let epoch = if window.bytes.is_empty() {
-            session_epoch
-        } else {
-            window.epoch
-        };
-        let text = RttText {
-            text: String::from_utf8_lossy(&window.bytes).into_owned(),
-            next: window.start + window.bytes.len() as u64,
-            lost: window.lost,
-            epoch,
-            stopped: stopped.into(),
-            attached,
-        };
-        RpcResponse::success(self.id.clone(), encoded(&text))
+        let text = String::from_utf8_lossy(&window.bytes).into_owned();
+        let next = window.start + window.bytes.len() as u64;
+        match self.source {
+            FeedSource::Rtt { channel } => {
+                let fed = self
+                    .state
+                    .lock()
+                    .hub
+                    .rtt_feed(self.session, self.connection, channel);
+                let (session_epoch, attached) = match fed {
+                    Ok((_, epoch, attached)) => (epoch, attached),
+                    Err(error) => {
+                        return session_reply(self.id.clone(), &error, Method::RttRead);
+                    }
+                };
+                let epoch = if window.bytes.is_empty() {
+                    session_epoch
+                } else {
+                    window.epoch
+                };
+                let text = RttText {
+                    text,
+                    next,
+                    lost: window.lost,
+                    epoch,
+                    stopped: stopped.into(),
+                    attached,
+                };
+                RpcResponse::success(self.id.clone(), encoded(&text))
+            }
+            FeedSource::Semihosting => {
+                let fed = self.state.lock().hub.semihosting_feed(self.session);
+                let (unsupported, exit) = match fed {
+                    Ok(Some((_, unsupported, exit))) => (unsupported, exit),
+                    Ok(None) => return invalid_params(self.id.clone(), SEMIHOSTING_OFF),
+                    Err(error) => {
+                        return session_reply(self.id.clone(), &error, Method::SemihostingRead);
+                    }
+                };
+                // Empty window keys the newest kept text (stdout when none)
+                let text = SemihostingText {
+                    text,
+                    stream: key_stream(window.epoch).into(),
+                    next,
+                    lost: window.lost,
+                    unsupported,
+                    exit,
+                    stopped: stopped.into(),
+                };
+                RpcResponse::success(self.id.clone(), encoded(&text))
+            }
+        }
     }
 }
 

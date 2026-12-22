@@ -532,6 +532,7 @@ impl Client {
             hold,
             under_reset,
             speed_khz,
+            semihosting: false,
         };
         self.call::<SessionAttach>(params).await
     }

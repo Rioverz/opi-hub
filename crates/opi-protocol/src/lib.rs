@@ -42,7 +42,7 @@ pub use call::{
     DebugSetBreakpoint, DebugSetWatchpoint, DebugStackTrace, DebugStep, DebugWriteMemory,
     DebugWriteRegister, FlashErase, FlashProgram, FlashProgress, GdbInfo, GetSessionStatus,
     HubNegotiate, HubStatus, HubStop, HubStopping, Notice, Notification, ProbeList,
-    ProbeTemperature, ProbeVtref, RttRead, RttSubscribe, RttUnsubscribe, RttWrite,
+    ProbeTemperature, ProbeVtref, RttRead, RttSubscribe, RttUnsubscribe, RttWrite, SemihostingRead,
     SessionAcquireControl, SessionAttach, SessionCapabilities, SessionControlChanged,
     SessionDetach, SessionFileLine, SessionForceControl, SessionList, SessionOperation,
     SessionReleaseControl, SessionStateChanged, SessionSubscribe, SessionSubscriptionOverflowed,
@@ -109,7 +109,7 @@ pub use run_dir::{
     SESSION_FILE_SUFFIX, SESSIONS_DIR, SegmentHeader, SessionFileName, discovery_path_in,
     families_file_digest, families_file_name,
 };
-pub use semihosting::{SemihostingExit, SemihostingStream};
+pub use semihosting::{SemihostingExit, SemihostingReadParams, SemihostingStream, SemihostingText};
 pub use session::{
     Capabilities, ControlHow, ControlOwner, ControlRole, DetachOutcome, GdbDoorWithheld,
     GdbInfoParams, GdbInfoResult, HaltCounts, InFlightOperation, InvalidSessionId, Lenient,

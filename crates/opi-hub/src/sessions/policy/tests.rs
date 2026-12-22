@@ -80,7 +80,8 @@ fn sent_command(method: Method) -> Option<WorkerCommand> {
         | Method::RttRead
         | Method::UploadCreate
         | Method::UploadAppend
-        | Method::UploadDiscard => return None,
+        | Method::UploadDiscard
+        | Method::SemihostingRead => return None,
     })
 }
 

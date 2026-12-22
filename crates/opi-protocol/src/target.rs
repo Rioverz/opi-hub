@@ -99,6 +99,9 @@ pub struct SessionAttachParams {
         skip_serializing_if = "Option::is_none"
     )]
     pub speed_khz: Option<u32>,
+    /// Serve semihosting console calls (absent is off, written only when on)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub semihosting: bool,
 }
 
 /// Largest kHz whose Hz value fits the 32-bit CMSIS-DAP clock field

@@ -728,6 +728,7 @@ fn session_attach_params_are_closed_and_target_is_optional() {
             hold: true,
             under_reset: false,
             speed_khz: None,
+            semihosting: false,
         }
     );
     let null_target =
@@ -769,6 +770,7 @@ fn session_attach_hold_is_written_only_when_false() {
         hold: true,
         under_reset: false,
         speed_khz: None,
+        semihosting: false,
     };
     let encoded = serde_json::to_value(&holding).unwrap();
     assert!(encoded.get("hold").is_none(), "{encoded}");
@@ -2176,6 +2178,7 @@ fn the_calls_table_holds_every_typed_method_in_table_order() {
             Method::UploadCreate,
             Method::UploadAppend,
             Method::UploadDiscard,
+            Method::SemihostingRead,
         ]
     );
     for ((method, params, result), name, want_params, want_result) in hub_and_target_calls() {
@@ -2237,7 +2240,7 @@ fn upload_calls() -> [(CallTypes, &'static str, std::any::TypeId, std::any::Type
     ]
 }
 
-fn rtt_calls() -> [(CallTypes, &'static str, std::any::TypeId, std::any::TypeId); 4] {
+fn rtt_calls() -> [(CallTypes, &'static str, std::any::TypeId, std::any::TypeId); 5] {
     use std::any::TypeId;
     [
         (
@@ -2263,6 +2266,12 @@ fn rtt_calls() -> [(CallTypes, &'static str, std::any::TypeId, std::any::TypeId)
             "rtt.write",
             TypeId::of::<RttWriteParams>(),
             TypeId::of::<RttWritten>(),
+        ),
+        (
+            call_types::<SemihostingRead>(),
+            "semihosting.read",
+            TypeId::of::<SemihostingReadParams>(),
+            TypeId::of::<SemihostingText>(),
         ),
     ]
 }
@@ -4740,7 +4749,7 @@ fn every_method_has_its_call_bound_formula() {
             // Two core waits, one per stop decision
             Method::HubStop => fixed(2 * core + margin),
             // Read waits at most its cap, then the margin
-            Method::RttRead => fixed(Duration::from_secs(10) + margin),
+            Method::RttRead | Method::SemihostingRead => fixed(Duration::from_secs(10) + margin),
             Method::SessionStatus | Method::DebugReset | Method::RttWrite => {
                 fixed(d + recovery + margin)
             }
@@ -7634,4 +7643,69 @@ fn a_semihosting_report_carries_raw_bytes_and_the_exit_status() {
         let back: WorkerReply = serde_json::from_value(wire).unwrap();
         assert_eq!(back, status);
     }
+}
+
+// Attach option absent reads false and is written only when true
+#[test]
+fn the_semihosting_attach_option_is_absent_unless_true() {
+    let off: SessionAttachParams =
+        serde_json::from_value(serde_json::json!({"probe": "p"})).unwrap();
+    assert!(!off.semihosting);
+    let text = serde_json::to_value(&off).unwrap();
+    assert!(text.get("semihosting").is_none(), "{text}");
+    let on: SessionAttachParams =
+        serde_json::from_value(serde_json::json!({"probe": "p", "semihosting": true})).unwrap();
+    assert!(on.semihosting);
+    assert_eq!(serde_json::to_value(&on).unwrap()["semihosting"], true);
+}
+
+// Read params take the from forms of rtt.read, no unknown member
+#[test]
+fn semihosting_read_params_take_from_forms_and_refuse_unknown_members() {
+    const SESSION: &str = "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e";
+    for from in [
+        serde_json::json!(7),
+        serde_json::json!("oldest"),
+        serde_json::json!("latest"),
+    ] {
+        let params: SemihostingReadParams = serde_json::from_value(serde_json::json!({
+            "session_id": SESSION, "from": from, "max_bytes": 64
+        }))
+        .unwrap_or_else(|error| panic!("{from}: {error}"));
+        let back = serde_json::to_value(&params).unwrap();
+        assert_eq!(back["from"], from);
+    }
+    for bad in [
+        serde_json::json!({"session_id": SESSION, "from": 0, "max_bytes": 64, "channel": 0}),
+        serde_json::json!({"session_id": SESSION, "from": 0, "max_bytes": 0}),
+        serde_json::json!({"session_id": SESSION, "from": 0, "max_bytes": 65537}),
+        serde_json::json!({"session_id": SESSION, "from": "newest", "max_bytes": 64}),
+    ] {
+        assert!(
+            serde_json::from_value::<SemihostingReadParams>(bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+// Result reads both streams, an exit, and an unknown stream leniently
+#[test]
+fn semihosting_text_reads_streams_exit_and_unknown_values() {
+    let text: SemihostingText = serde_json::from_value(serde_json::json!({
+        "text": "hi\n", "stream": "stderr", "next": 3, "lost": 0, "unsupported": 2,
+        "exit": {"success": false, "reason": 131_073, "exit_status": 4},
+        "stopped": "idle"
+    }))
+    .unwrap();
+    assert_eq!(text.stream.known(), Some(&SemihostingStream::Stderr));
+    let exit = text.exit.unwrap();
+    assert!(!exit.success);
+    assert_eq!(exit.exit_status, Some(4));
+    assert_eq!(exit.subcode, None);
+    let later: SemihostingText = serde_json::from_value(serde_json::json!({
+        "text": "", "stream": "stdlog", "next": 0, "lost": 0, "unsupported": 0, "stopped": "later"
+    }))
+    .unwrap();
+    assert!(later.stream.known().is_none());
+    assert!(later.exit.is_none());
 }

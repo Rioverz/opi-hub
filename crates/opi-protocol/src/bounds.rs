@@ -165,7 +165,8 @@ pub fn honours_start_within(method: Method) -> bool {
         | Method::RttRead
         | Method::UploadCreate
         | Method::UploadAppend
-        | Method::UploadDiscard => false,
+        | Method::UploadDiscard
+        | Method::SemihostingRead => false,
     }
 }
 
@@ -314,7 +315,9 @@ impl HubBounds {
                 data: RttWriteData::default(),
             }),
             // Wait cap (not scaled by opi-hub bounds)
-            Method::RttRead => fixed(Duration::from_millis(MAX_RTT_WAIT_MS.into())),
+            Method::RttRead | Method::SemihostingRead => {
+                fixed(Duration::from_millis(MAX_RTT_WAIT_MS.into()))
+            }
             // Detach is restart plus shutdown, never rebuild (release bound)
             Method::SessionDetach => worker(WorkerCommand::Detach),
             // Caller probe timeout capped at the halt envelope

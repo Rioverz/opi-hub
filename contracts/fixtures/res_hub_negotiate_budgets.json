@@ -230,6 +230,11 @@
           "budget_ms": 21000,
           "method": "upload.discard",
           "restarts_on_progress": false
+        },
+        {
+          "budget_ms": 26000,
+          "method": "semihosting.read",
+          "restarts_on_progress": false
         }
       ]
     },

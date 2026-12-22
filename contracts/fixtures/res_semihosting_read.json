@@ -1,0 +1,12 @@
+{
+  "id": 36,
+  "jsonrpc": "2.0",
+  "result": {
+    "lost": 0,
+    "next": 6,
+    "stopped": "timeout",
+    "stream": "stdout",
+    "text": "hello\n",
+    "unsupported": 1
+  }
+}

@@ -888,7 +888,7 @@ NEGOTIATE_BUDGETS_MS = [
     ("flash.erase", 141070), ("gdb.info", 21000), ("rtt.subscribe", 227070),
     ("rtt.unsubscribe", 21000), ("rtt.read", 26000), ("rtt.write", 135070),
     ("upload.create", 21000), ("upload.append", 21000),
-    ("upload.discard", 21000),
+    ("upload.discard", 21000), ("semihosting.read", 26000),
 ]
 NEGOTIATE_FLASH_BUDGET = {"added_ms": 135070, "step_margin_ms": 2000}
 
@@ -1508,7 +1508,15 @@ METHODS: list[tuple] = [
                                  "probe driver default; a clock the "
                                  "driver refuses fails the attach with "
                                  "DetectionFailed unsupported_speed; a "
-                                 "join may not name it"}},
+                                 "join may not name it"},
+              "semihosting": {
+                  "type": "boolean", "default": False,
+                  "description": "true has the worker answer the "
+                                 "firmware's semihosting console calls "
+                                 "while a client's run or reset runs the "
+                                 "core (read them with semihosting.read); "
+                                 "a join asking true of a session attached "
+                                 "without it is refused InvalidParams"}},
              ["probe"]),
      sref("AttachResult"), ["InvalidParams", "InvalidState", "UnknownTarget",
                             "DetectionFailed",
@@ -1833,6 +1841,47 @@ METHODS: list[tuple] = [
      {"type": "object", "additionalProperties": False,
       "required": ["upload_id"], "properties": {"upload_id": UPLOAD_ID}},
      ["InvalidParams"]),
+
+    # Semihosting console (session attached with semihosting true)
+    ("semihosting.read", "Read the semihosting console text of a session "
+     "attached with semihosting true. The worker answers the firmware's "
+     "console calls (SYS_WRITE0, SYS_WRITEC, SYS_WRITE on the :tt handles) "
+     "while a client's run or reset runs the core, with no breakpoint "
+     "halt seen. Other calls are not served and are counted in "
+     "unsupported. A firmware exit halts the core "
+     "with stop reason semihosting_exit and sets exit, the exit of the "
+     "current run: a reset, run, step or flash clears it, and so does a "
+     "reset the hub did not start once a status poll sees it (Cortex-M "
+     "only). from, max_bytes, "
+     "wait_ms, idle_ms, next, lost and stopped work as in rtt.read; text "
+     "is of one stream, and stopped epoch means the next text is of the "
+     "other stream. Text the firmware wrote that is not UTF-8 is replaced "
+     "by U+FFFD. A session without the option is refused InvalidParams. "
+     "A semihosting build is for debug sessions only: with no debugger "
+     "its first call faults.",
+     _sess({"from": {"oneOf": [U64, {"type": "string",
+                                     "enum": ["oldest", "latest"]}]},
+            "max_bytes": {"type": "integer", "minimum": 1,
+                          "maximum": MAX_RTT_READ_BYTES},
+            "wait_ms": {"type": "integer", "minimum": 0,
+                        "maximum": MAX_RTT_WAIT_MS, "default": 0},
+            "idle_ms": {"type": "integer", "minimum": 1,
+                        "maximum": MAX_RTT_WAIT_MS,
+                        "description": "at most wait_ms"}},
+           ["from", "max_bytes"], client=False),
+     {"type": "object", "additionalProperties": False,
+      "required": ["text", "stream", "next", "lost", "unsupported",
+                   "stopped"],
+      "properties": {"text": {"type": "string"},
+                     "stream": {"type": "string",
+                                "enum": ["stdout", "stderr"]},
+                     "next": U64, "lost": U64,
+                     "unsupported": {**U64, "description": "calls not "
+                                     "served since the attach"},
+                     "exit": SEMIHOSTING_EXIT,
+                     "stopped": {"type": "string",
+                                 "enum": ["bytes", "epoch", "idle", "timeout"]}}},
+     ["InvalidParams", "InvalidState"]),
 ]
 
 
@@ -3042,6 +3091,14 @@ def _rpc_fixtures() -> dict[str, dict]:
                   "data": {"code": "rtt_not_subscribed",
                            "action": "fix_request", "origin": "hub",
                            "target_state_uncertain": False}}}
+    fx["req_semihosting_read"] = {
+        "jsonrpc": "2.0", "id": 36, "method": "semihosting.read",
+        "params": {"session_id": SESSION_ID_EXAMPLE, "from": "oldest",
+                   "max_bytes": 4096, "wait_ms": 500}}
+    fx["res_semihosting_read"] = {
+        "jsonrpc": "2.0", "id": 36,
+        "result": {"text": "hello\n", "stream": "stdout", "next": 6,
+                   "lost": 0, "unsupported": 1, "stopped": "timeout"}}
     fx["req_rtt_unsubscribe"] = {
         "jsonrpc": "2.0", "id": 32, "method": "rtt.unsubscribe",
         "params": {"session_id": SESSION_ID_EXAMPLE, "channel": 0}}

@@ -1029,6 +1029,10 @@ pub(super) fn poll_session<W: SessionWorker>(
         } else {
             started + interval
         };
+        // Served semihosting calls: the next tick is now (no new sleep)
+        if hub.with(|h| h.take_repoll(session)) {
+            *next_tick = started;
+        }
         // Drain claim picks the wait (stop read before it)
         return Some(std::time::Duration::ZERO);
     }

@@ -763,6 +763,7 @@ fn read_effect(kind: Method) -> ReadEffect {
         | Method::RttSubscribe
         | Method::RttUnsubscribe
         | Method::RttRead
+        | Method::SemihostingRead
         | Method::DebugLoadDebugInfo
         | Method::DebugStackTrace
         | Method::UploadCreate

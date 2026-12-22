@@ -3062,10 +3062,15 @@ fn a_broken_pipe_is_closed() {
 #[tokio::test]
 async fn a_pinged_session_list_waits_past_every_fixed_bound_until_the_silence_net() {
     let bounds = tiny_bounds();
-    // RTT read bound is a wait cap and not a hub bound
+    // Read bounds of RTT and semihosting are wait caps, not hub bounds
     let longest = opi_protocol::Method::ALL
         .into_iter()
-        .filter(|method| *method != opi_protocol::Method::RttRead)
+        .filter(|method| {
+            !matches!(
+                method,
+                opi_protocol::Method::RttRead | opi_protocol::Method::SemihostingRead
+            )
+        })
         .filter_map(|method| bounds.call_bound(method))
         .map(|bound| bound.limit)
         .max()

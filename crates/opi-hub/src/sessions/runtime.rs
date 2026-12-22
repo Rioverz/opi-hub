@@ -140,6 +140,66 @@ pub(super) struct Runtime<W> {
     pub(super) rtt: RttSession,
     // Re-attach try owed after a failed one (session stays recovering)
     pub(super) reattach_retry: Option<ReattachRetry<W>>,
+    // Present when the first attach asked for semihosting
+    pub(super) semihosting: Option<SemihostingConsole>,
+}
+
+/// Semihosting console of a session (lives as long as the session)
+///
+/// Feed run key is the stream ([`stream_key`]), never an RTT epoch
+#[derive(Debug)]
+pub(crate) struct SemihostingConsole {
+    pub(super) feed: Arc<RttFeed>,
+    pub(super) unsupported: u64,
+    pub(super) exit: Option<SemihostingExit>,
+    // Calls served since the last poll (next poll runs at once)
+    pub(super) repoll: bool,
+}
+
+impl SemihostingConsole {
+    // Console of an attach that asked for it (None otherwise)
+    pub(super) fn of_attach(attach: Option<&WorkerCommand>) -> Option<Self> {
+        matches!(
+            attach,
+            Some(WorkerCommand::Attach {
+                semihosting: true,
+                ..
+            })
+        )
+        .then(|| Self {
+            feed: Arc::new(RttFeed::new()),
+            unsupported: 0,
+            exit: None,
+            repoll: false,
+        })
+    }
+}
+
+/// Feed run key of a stream
+pub(crate) fn stream_key(stream: SemihostingStream) -> u64 {
+    match stream {
+        SemihostingStream::Stdout => 0,
+        SemihostingStream::Stderr => 1,
+    }
+}
+
+/// Stream of a feed run key (only `stream_key` writes keys)
+pub(crate) fn key_stream(key: u64) -> SemihostingStream {
+    if key == stream_key(SemihostingStream::Stderr) {
+        SemihostingStream::Stderr
+    } else {
+        SemihostingStream::Stdout
+    }
+}
+
+impl<W> Runtime<W> {
+    // End RTT and console feeds (wakes waiting reads)
+    pub(super) fn end_feeds(&self) {
+        self.rtt.end();
+        if let Some(console) = &self.semihosting {
+            console.feed.end();
+        }
+    }
 }
 
 /// Status exchange claimed on worker slot
