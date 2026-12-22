@@ -592,8 +592,8 @@ opi-cli picks the exit for a hub error in this order:
   a bad argument, with nothing sent; a failed connect; a timed-out read; a connection lost mid-call; `busy`, when
   another changing call of the server runs on the session, with nothing sent and the message naming it; and
   `outcome_uncertain`, when a change on the session ended with its outcome unknown. After `outcome_uncertain` no further
-  change to the target is sent on that session until `debug_stop_reason`, `memory_read` or `register_read` answers on
-  it. This `outcome_uncertain` is opi-mcp's own, not the hub's session loss reason of that name.
+  change to the target is sent on that session until `opi_debug_stop_reason`, `opi_memory_read` or `opi_register_read`
+  answers on it. This `outcome_uncertain` is opi-mcp's own, not the hub's session loss reason of that name.
 
 ### 4.3 GDB
 
