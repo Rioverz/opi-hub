@@ -1,5 +1,5 @@
 //! Client against in-process opi-hub with shipped catalog
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -10,7 +10,8 @@ use opi_client::{
     connect_discovered_pinned, connect_pinned,
 };
 use opi_hub::{
-    CommandDeadlines, HubLog, HubServerTask, InstanceGuard, LifecycleError, SupervisorConfig,
+    CatalogConfig, CommandDeadlines, EndpointConfig, HubLog, HubServer, HubServerTask,
+    HubTargetCatalog, InstanceGuard, LifecycleError, OriginPolicy, RpcState, SupervisorConfig,
     TestAccess, TestSocket, WorkerProgram, dial_task, install_hub_log, log_to_file, read_discovery,
     spawn_test_hub, spawn_tls_test_hub, unix_time_ms,
 };
@@ -19,10 +20,11 @@ use opi_protocol::{
     DebugWriteMemoryParams, DiscoveryRecord, EraseToken, ErrorCode, FlashOutcome, FlashProgram,
     FlashProgramParams, FlashRegion, ForceApproval, HubNegotiate, HubNegotiateParams,
     HubStateReason, HubStatus, HubStop, HubStopParams, HubStopResult, ImageFormat, Lenient,
-    MethodBudget, OperationPhase, OwnerKind, ProbeList, ProbeVtref, ProbeVtrefParams,
-    RPC_API_VERSION, RpcErrorData, SessionAcquireControl, SessionAttach, SessionAttachParams,
-    SessionAttachResult, SessionId, SessionList, SessionParams, TargetList, TargetResolve,
-    TargetResolveParams, TargetSearch, TargetSearchParams, TargetTransport, WatchAccess,
+    MAX_OPEN_UPLOADS, MethodBudget, OperationPhase, OwnerKind, ProbeList, ProbeVtref,
+    ProbeVtrefParams, RPC_API_VERSION, RpcErrorData, SessionAcquireControl, SessionAttach,
+    SessionAttachParams, SessionAttachResult, SessionId, SessionList, SessionParams, TargetList,
+    TargetResolve, TargetResolveParams, TargetSearch, TargetSearchParams, TargetTransport,
+    UPLOAD_PIECE_BYTES, UserFileAcceptance, UserFileCheck, WatchAccess,
 };
 use opi_spawn::scripted_worker;
 use serde_json::Value;
@@ -3114,5 +3116,247 @@ async fn stack_trace_returns_typed_frames_to_any_client() {
     assert_eq!(cut.frames, whole.frames[..2]);
     assert!(cut.truncated);
     other.close().await;
+    client.close().await;
+}
+
+// Uploads
+
+// Hub staging images in <state_dir>/images, scripted worker with args
+async fn image_hub(args: &[&str], state_dir: &Path) -> HubServerTask {
+    image_hub_with(args, state_dir, &state_dir.join("no-user-targets")).await
+}
+
+// As image_hub, with the user target files of this folder
+async fn image_hub_with(args: &[&str], state_dir: &Path, user_targets: &Path) -> HubServerTask {
+    let catalog = HubTargetCatalog::load(&CatalogConfig {
+        user_target_dir: user_targets.to_owned(),
+    })
+    .unwrap();
+    let config = hub_config(
+        WorkerProgram::scripted(scripted_worker(), args),
+        CommandDeadlines::FROZEN,
+    );
+    HubServer::for_test(
+        EndpointConfig::exact("127.0.0.1:0".parse().unwrap()).unwrap(),
+        OriginPolicy::default(),
+        RpcState::with_supervisor(config, Arc::new(catalog)).with_image_dir(state_dir),
+    )
+    .unwrap()
+    .spawn()
+    .await
+    .unwrap()
+}
+
+// Files in the hub image folder (none for a missing folder)
+fn image_files(state_dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(state_dir.join("images")).map_or_else(
+        |_| Vec::new(),
+        |entries| entries.flatten().map(|entry| entry.path()).collect(),
+    )
+}
+
+// Offset of a sent upload.append text (read without parsing the piece)
+fn append_offset(text: &str) -> Option<u64> {
+    if !text.contains(r#""method":"upload.append""#) {
+        return None;
+    }
+    let (_, rest) = text.split_once(r#""offset":"#)?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// Wait bound of the 40 MiB upload (ten pieces, unoptimized test build)
+const LARGE_UPLOAD_BOUND: Duration = Duration::from_mins(2);
+
+// 40 MiB file, over one message, goes up in pieces at offsets 0, P, 2P..
+// While the worker holds its flash the hub holds that one file, byte-equal
+#[tokio::test]
+async fn a_forty_mib_file_goes_up_in_ordered_pieces_and_reaches_the_worker_byte_equal() {
+    const FILE_BYTES: usize = 40 << 20;
+    // Bytes differ by position (period 251, prime to the piece size)
+    // Made before the hub runs on this runtime
+    let file: Vec<u8> = (0..FILE_BYTES)
+        .map(|at| u8::try_from(at % 251).unwrap())
+        .collect();
+    const { assert!(FILE_BYTES > opi_protocol::MAX_REQUEST_MESSAGE_BYTES) };
+    let dir = tempfile::tempdir().unwrap();
+    let gate = dir.path().join("gate");
+    std::fs::create_dir_all(&gate).unwrap();
+    let state_dir = dir.path().join("state");
+    let hub = image_hub(
+        &["success", "--flash-gate", gate.to_str().unwrap()],
+        &state_dir,
+    )
+    .await;
+    let offsets = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&offsets);
+    let mut options = Options::default();
+    options.observer = Some(Arc::new(move |direction, text: &str| {
+        if direction == Direction::Sent
+            && let Some(offset) = append_offset(text)
+        {
+            seen.lock().unwrap().push(offset);
+        }
+    }));
+    let client = client_at(&hub, options).await;
+    let upload = tokio::time::timeout(LARGE_UPLOAD_BOUND, client.upload(&file[..]))
+        .await
+        .expect("the upload never ended")
+        .unwrap();
+    assert_eq!(upload.length(), u64::try_from(FILE_BYTES).unwrap());
+    let piece = u64::try_from(UPLOAD_PIECE_BYTES).unwrap();
+    let pieces = u64::try_from(FILE_BYTES.div_ceil(UPLOAD_PIECE_BYTES)).unwrap();
+    let ordered: Vec<u64> = (0..pieces).map(|at| at * piece).collect();
+    assert_eq!(*offsets.lock().unwrap(), ordered);
+
+    let (session, _) =
+        bounded(client.attach(SCRIPTED_PROBE, Some("STM32F072RB"), None, true, None))
+            .await
+            .unwrap();
+    let flash = bounded(session.program_upload(ImageFormat::Raw, &upload, Some(FLASH), None));
+    let held = async {
+        poll_until(|| !held_at_gate(&gate).is_empty()).await;
+        let files = image_files(&state_dir);
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(
+            std::fs::read(&files[0]).unwrap() == file,
+            "the file the worker holds differs from the one sent"
+        );
+        open_gate(&gate);
+    };
+    let (programmed, ()) = tokio::join!(flash, held);
+    let programmed = programmed.unwrap();
+    assert_eq!(
+        programmed.bytes_written,
+        Some(u64::try_from(FILE_BYTES).unwrap())
+    );
+    bounded(upload.discard()).await.unwrap();
+    assert_eq!(image_files(&state_dir), Vec::<PathBuf>::new());
+    client.close().await;
+}
+
+// Upload guards dropped without a discard are discarded first on the
+// client's next request, so a create refused at the cap then opens
+#[tokio::test]
+async fn dropped_upload_guards_are_discarded_before_the_clients_next_request() {
+    let (_hub, client, frames) = on_hub("success", "agent-a").await;
+    let mut open = Vec::new();
+    for _ in 0..MAX_OPEN_UPLOADS {
+        open.push(bounded(client.upload(&b"x"[..])).await.unwrap());
+    }
+    let refused = bounded(client.upload(&b"x"[..]))
+        .await
+        .expect_err("an upload past the cap opened");
+    assert_eq!(code_of(&refused), ErrorCode::InvalidParams, "{refused}");
+    assert_eq!(sent_of(&frames, "upload.discard"), 0);
+    drop(open);
+    let upload = bounded(client.upload(&b"x"[..])).await.unwrap();
+    assert_eq!(sent_of(&frames, "upload.discard"), MAX_OPEN_UPLOADS);
+    bounded(upload.discard()).await.unwrap();
+    client.close().await;
+}
+
+// A reader that fails at its first read
+struct FailingReader;
+
+impl tokio::io::AsyncRead for FailingReader {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Err(std::io::Error::other("the disk went away")))
+    }
+}
+
+// A read that fails part way discards the upload before upload returns
+// (one piece sent, then the read of the second fails)
+#[tokio::test]
+async fn a_read_that_fails_part_way_discards_the_upload_and_names_the_read() {
+    const TAIL_BYTES: usize = 10;
+    let (_hub, client, frames) = on_hub("success", "agent-a").await;
+    let file = vec![0x5A_u8; UPLOAD_PIECE_BYTES + TAIL_BYTES];
+    let reader = tokio::io::AsyncReadExt::chain(&file[..], FailingReader);
+    let failed = bounded(client.upload(reader))
+        .await
+        .expect_err("an upload with a failed read succeeded");
+    assert!(
+        failed
+            .to_string()
+            .contains("cannot read the file to upload"),
+        "{failed}"
+    );
+    assert_eq!(sent_of(&frames, "upload.append"), 1);
+    assert_eq!(sent_of(&frames, "upload.discard"), 1);
+    client.close().await;
+}
+
+// STM32F0 correction whose NVM region lies over its RAM (regions_overlap)
+fn overlapping_correction() -> String {
+    include_str!("../../opi-target-catalog/tests/fixtures/catalog/corrected-family.yaml").replacen(
+        "        cores: [main]\n",
+        "        cores: [main]\n      - !Nvm\n        range:\n          start: 0x20000000\n          end: 0x20001000\n        cores: [main]\n",
+        1,
+    )
+}
+
+// Typed program by upload refused by a user file check runs once the
+// checks are accepted with the same guard; a loaded upload is used up
+// (no discard owed for it)
+#[tokio::test]
+async fn a_typed_upload_programs_once_accepted_and_a_loaded_one_is_used_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let user_targets = dir.path().join("user-targets");
+    std::fs::create_dir_all(&user_targets).unwrap();
+    std::fs::write(
+        user_targets.join("stm32f0-correction.yaml"),
+        overlapping_correction(),
+    )
+    .unwrap();
+    let state_dir = dir.path().join("state");
+    let hub = image_hub_with(&["success"], &state_dir, &user_targets).await;
+    let (_hub, client, frames) = recorded_on(hub, "agent-a").await;
+    let (session, _) =
+        bounded(client.attach(SCRIPTED_PROBE, Some("STM32F072RB"), None, true, None))
+            .await
+            .unwrap();
+    let image = [0x5a_u8, 0xa5, 0x5a, 0xa5];
+    let upload = bounded(client.upload(&image[..])).await.unwrap();
+    let refused = bounded(session.program_upload(ImageFormat::Raw, &upload, Some(FLASH), None))
+        .await
+        .expect_err("a failing user file check was passed");
+    assert_eq!(code_of(&refused), ErrorCode::FlashGateRejected, "{refused}");
+    assert_eq!(
+        data_of(&refused).code.as_deref(),
+        Some("user_file_check_failed")
+    );
+    let acceptance = UserFileAcceptance {
+        target: "STM32F072RB".into(),
+        checks: vec![UserFileCheck::RegionsOverlap],
+    };
+    let programmed = bounded(session.program_upload_accepted(
+        ImageFormat::Raw,
+        &upload,
+        Some(FLASH),
+        None,
+        acceptance,
+    ))
+    .await
+    .unwrap();
+    assert_eq!(programmed.bytes_written, Some(4));
+    bounded(upload.discard()).await.unwrap();
+
+    let elf = b"\x7fELF\x01\x01\x01\x00\xa5\xa5\xa5\xa5";
+    let upload = bounded(client.upload(&elf[..])).await.unwrap();
+    let loaded = bounded(session.load_debug_info_upload(upload))
+        .await
+        .unwrap();
+    assert_eq!(loaded.elf_bytes, 12);
+    let discards = sent_of(&frames, "upload.discard");
+    bounded(session.read_memory(RAM, 4, None)).await.unwrap();
+    assert_eq!(sent_of(&frames, "upload.discard"), discards);
+    let kept = image_files(&state_dir);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read(&kept[0]).unwrap(), elf);
     client.close().await;
 }

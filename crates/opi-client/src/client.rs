@@ -15,7 +15,7 @@ use opi_protocol::{
     MAX_REQUEST_MESSAGE_BYTES, Method, MethodBudgets, OPERATOR_TOKEN_FILE, PENDING_REQUEST_LIMIT,
     RPC_API_VERSION, RpcErrorData, RpcId, RpcRequest, RunState, SessionAttach, SessionAttachParams,
     SessionAttachResult, SessionId, SessionReadParams, SessionSnapshot, SessionSubscribe,
-    TargetTransport, honours_start_within,
+    TargetTransport, UploadDiscard, UploadDiscardParams, UploadId, honours_start_within,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -224,6 +224,8 @@ pub struct Client {
     ///
     /// Second subscribe moves opi-hub read position past unsent events
     subscribing: Mutex<()>,
+    /// Uploads dropped without a discard (sent before the next call)
+    owed_discards: std::sync::Mutex<Vec<UploadId>>,
 }
 
 /// Open WebSocket and negotiate API version
@@ -279,6 +281,7 @@ where
         subscribed,
         stopped,
         subscribing: Mutex::new(()),
+        owed_discards: std::sync::Mutex::default(),
     };
     let params = HubNegotiateParams {
         client_api_version: RPC_API_VERSION.to_owned(),
@@ -623,8 +626,47 @@ impl Client {
         Ok(events)
     }
 
-    // Send call (route installed at result, progress session)
+    // Upload dropped without a discard (sent before the next call)
+    pub(crate) fn owe_discard(&self, upload: UploadId) {
+        self.owed().push(upload);
+    }
+
+    fn owed(&self) -> std::sync::MutexGuard<'_, Vec<UploadId>> {
+        self.owed_discards
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    // Owed discards, taken out at once (lock never held over an await)
+    // Their answers never change the call they go before
+    async fn send_owed_discards(&self) {
+        let owed = std::mem::take(&mut *self.owed());
+        for upload_id in owed {
+            let params = UploadDiscardParams {
+                upload_id,
+                client_id: Some(self.name.clone()),
+            };
+            Box::pin(self.send_now::<UploadDiscard>(params, None, None, Bound::Method))
+                .await
+                .ok();
+        }
+    }
+
+    // Send call after the owed discards
     async fn send<C: Call>(
+        &self,
+        params: C::Params,
+        route: Option<Route>,
+        progress: Option<SessionId>,
+        bound: Bound,
+    ) -> Result<C::Result, ClientError> {
+        self.send_owed_discards().await;
+        self.send_now::<C>(params, route, progress, bound).await
+    }
+
+    // Send call (route installed at result, progress session)
+    // Owed discards are not sent here (a discard never adds to them)
+    async fn send_now<C: Call>(
         &self,
         params: C::Params,
         route: Option<Route>,
@@ -645,7 +687,7 @@ impl Client {
             let status = SessionReadParams {
                 session_id: session,
             };
-            Box::pin(self.send::<GetSessionStatus>(status, None, None, Bound::Method))
+            Box::pin(self.send_now::<GetSessionStatus>(status, None, None, Bound::Method))
                 .await
                 .ok();
         }

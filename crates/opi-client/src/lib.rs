@@ -12,6 +12,7 @@ mod reader;
 mod session;
 #[cfg(test)]
 mod tests;
+mod upload;
 
 pub use budgets::{BoundsSource, FallbackWhy};
 pub use client::{
@@ -24,3 +25,4 @@ pub use error::{AccessError, ClientError, UnsafeReason, accept_failed_checks, er
 pub use events::{Event, Events};
 pub use fault_status::{FaultCause, FaultStatus};
 pub use session::Session;
+pub use upload::Upload;
