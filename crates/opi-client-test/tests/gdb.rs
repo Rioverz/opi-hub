@@ -1620,12 +1620,48 @@ async fn stop_after_continue(reason: &str) -> String {
     stop
 }
 
+// A firmware BKPT (no client breakpoint) stops GDB: no hwbreak field
 #[tokio::test]
-async fn a_breakpoint_stop_after_c_is_a_hardware_break() {
-    let stop = body(&stop_after_continue("breakpoint").await);
-    // gdbstub names the thread first, before the hwbreak field
-    assert!(stop.starts_with("T05"), "{stop}");
-    assert!(stop.split(';').any(|field| field == "hwbreak:"), "{stop}");
+async fn a_breakpoint_stop_after_c_is_sigtrap() {
+    assert_eq!(body(&stop_after_continue("breakpoint").await), "S05");
+}
+
+// GDB's own hbreak gives the same plain SIGTRAP; GDB matches the PC
+#[tokio::test]
+async fn a_stop_at_gdbs_own_breakpoint_is_sigtrap() {
+    let mut bench = Bench::polled(
+        "pinned-comparators",
+        &["--self-halt", "breakpoint"],
+        "own-break",
+    )
+    .await;
+    let address = bench.open().await;
+    let (mut client, _) = seized(&mut bench, &address).await;
+    assert_eq!(ask(&mut client, &packet("Z1,8000000,2")).await, "+$OK#9a");
+    assert_eq!(body(&ask(&mut client, &packet("c")).await), "S05");
+    assert_eq!(count(&bench.log, "run"), 1);
+    bench.finish().await;
+}
+
+// Breakpoint another client set in the session stops GDB as SIGTRAP
+#[tokio::test]
+async fn a_stop_at_another_clients_breakpoint_is_sigtrap() {
+    let mut bench = Bench::polled(
+        "pinned-comparators",
+        &["--self-halt", "breakpoint"],
+        "break-rpc",
+    )
+    .await;
+    let named = serde_json::json!({
+        "session_id": bench.session, "client_id": "cli", "address": 0x0800_0000_u32, "kind": "hardware"
+    });
+    let set = rpc(&mut bench.owner, "debug.set_breakpoint", named).await;
+    assert!(set.result.is_some(), "{set:?}");
+    let address = bench.open().await;
+    let (mut client, _) = seized(&mut bench, &address).await;
+    assert_eq!(body(&ask(&mut client, &packet("c")).await), "S05");
+    assert_eq!(count(&bench.log, "run"), 1);
+    bench.finish().await;
 }
 
 #[tokio::test]
@@ -3720,9 +3756,7 @@ async fn replies_in_step() {
     assert_eq!(gdb.reply().await, Got::GaveUp, "the G was answered in time");
     // Reply of the next packet is its own (OK of the G is never read)
     assert!(gdb.ask("qfThreadInfo").await.starts_with('m'));
-    let stop = gdb.resume("c").await;
-    assert!(stop.starts_with("T05"), "{stop}");
-    assert!(stop.split(';').any(|field| field == "hwbreak:"), "{stop}");
+    assert_eq!(gdb.resume("c").await, "S05");
     assert_eq!(count(&bench.log, "run"), 1);
     assert_eq!(gdb.resends, 0, "a packet was resent for want of an ack");
     assert!(
@@ -3778,7 +3812,7 @@ async fn each_resume_gets_exactly_one_stop_reply() {
         }
         for run in 0..continues {
             let stop = gdb.resume("c").await;
-            assert!(stop.starts_with("T05"), "{extra:?} continue {run}: {stop}");
+            assert_eq!(stop, "S05", "{extra:?} continue {run}");
             let threads = gdb.ask("qfThreadInfo").await;
             assert!(
                 threads.starts_with('m'),

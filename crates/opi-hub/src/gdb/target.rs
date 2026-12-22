@@ -302,12 +302,15 @@ impl HubTarget {
         within(&self.flash_ranges, start, length)
     }
 
-    /// Stop reply for core halted with `reason` (`OpenOCD` mapping)
+    /// Stop reply for core halted with `reason`
+    ///
+    /// Breakpoint gives plain `SIGTRAP`, as `OpenOCD` does: GDB matches the
+    /// PC to its own breakpoints, and drops a `hwbreak` stop at a PC it set
+    /// nothing at, so a `BKPT` in the firmware would never stop GDB
     ///
     /// Watchpoint named only if exactly one armed and set by this client
     pub(super) fn stop_reply(&self, reason: StopReason) -> SingleThreadStopReason<u64> {
         match reason {
-            StopReason::Breakpoint => SingleThreadStopReason::HwBreak(()),
             StopReason::Step => SingleThreadStopReason::DoneStep,
             StopReason::UserHalt => SingleThreadStopReason::Signal(Signal::SIGINT),
             StopReason::Watchpoint => {
@@ -328,7 +331,8 @@ impl HubTarget {
                     _ => SingleThreadStopReason::Signal(Signal::SIGTRAP),
                 }
             }
-            StopReason::Fault
+            StopReason::Breakpoint
+            | StopReason::Fault
             | StopReason::Reset
             | StopReason::SemihostingExit
             | StopReason::Unknown => SingleThreadStopReason::Signal(Signal::SIGTRAP),
