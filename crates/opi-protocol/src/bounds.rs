@@ -26,6 +26,11 @@ pub const WORKER_KILL_BOUND: Duration = Duration::from_secs(3);
 /// So the hub ends no handshake the client still awaits
 /// Guards caller from a hub never upgrading, hub from a stalled peer
 pub const CONNECT_BOUND: Duration = Duration::from_secs(2);
+/// Largest request message opi-hub reads and opi-client sends
+///
+/// Bytes of its JSON text, one frame or several
+/// Base64 grows bytes by 4/3, so about 12 MiB of image or ELF fit
+pub const MAX_REQUEST_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 /// GDB reply write wait for client to take a byte (guards control)
 ///
 /// On expiry opi-hub ends client as on disconnect, a byte restarts clock
@@ -130,6 +135,7 @@ pub fn honours_start_within(method: Method) -> bool {
         | Method::DebugClearBreakpoint
         | Method::DebugSetWatchpoint
         | Method::DebugClearWatchpoint
+        | Method::DebugLoadDebugInfo
         | Method::FlashProgram
         | Method::FlashErase
         | Method::RttWrite => true,
@@ -340,6 +346,9 @@ impl HubBounds {
                 access: WatchAccess::Access,
             }),
             Method::DebugClearWatchpoint => worker(WorkerCommand::WatchpointClear { address: 0 }),
+            Method::DebugLoadDebugInfo => worker(WorkerCommand::LoadDebugInfo {
+                elf_path: String::new(),
+            }),
             // No step known from the method alone (session callers pass it)
             Method::FlashProgram | Method::FlashErase => Some(self.flash_call_bound(None)),
             Method::SessionList

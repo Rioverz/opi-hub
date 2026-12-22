@@ -3,7 +3,7 @@
   "jsonrpc": "2.0",
   "result": {
     "accepted": false,
-    "api_version": "0.2.0",
-    "min_client_api_version": "0.2.0"
+    "api_version": "0.3.0",
+    "min_client_api_version": "0.3.0"
   }
 }

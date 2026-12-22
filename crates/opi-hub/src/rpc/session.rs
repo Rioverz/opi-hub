@@ -767,6 +767,7 @@ impl RpcState {
             std::time::Instant::now(),
             None,
             None,
+            None,
         );
         result_of(Method::DebugListRegisters, response)
     }
@@ -852,6 +853,7 @@ impl RpcState {
             received,
             None,
             None,
+            None,
         );
         Ok(result_of(method, response))
     }
@@ -873,6 +875,7 @@ impl RpcState {
             command,
             None,
             started,
+            None,
             None,
             None,
         );

@@ -3,6 +3,6 @@
   "jsonrpc": "2.0",
   "method": "hub.negotiate",
   "params": {
-    "client_api_version": "0.2.0"
+    "client_api_version": "0.3.0"
   }
 }

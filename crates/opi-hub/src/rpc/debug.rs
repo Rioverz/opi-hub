@@ -175,3 +175,52 @@ pub(super) fn watchpoint_clear(id: &RpcId, params: Option<&Value>) -> Parsed {
     let address = required_u64(id, params, "address")?;
     Ok(WorkerCommand::WatchpointClear { address })
 }
+
+// Params checked here, ELF staged and command sent in job
+pub(super) fn load_debug_info_job(caller: Caller<'_>, request: RpcRequest) -> Dispatched {
+    if let Some(refused) = super::operation::start_refusal(caller, &request.id) {
+        return refused;
+    }
+    let (id, params) = (request.id, request.params.as_ref());
+    // Check method params first, then session
+    let elf = match required_str(&id, params, "elf") {
+        Ok(elf) => elf,
+        Err(refused) => return (*refused).into(),
+    };
+    super::operation::session_job(caller, id, params, move |call| load_debug_info(call, elf))
+}
+
+// Check session and control, stage ELF, then send command
+// No file written on refusal, loaded file stays with worker
+fn load_debug_info(call: super::operation::JobCall, elf: String) -> RpcResponse {
+    let command = |elf_path| WorkerCommand::LoadDebugInfo { elf_path };
+    let unstaged = command(String::new());
+    if let Err(error) = call.state.with_hub(|h| {
+        h.check_session_write(call.session, &call.credential, call.method, &unstaged, None)
+    }) {
+        return session_reply(call.id, &error, call.method);
+    }
+    let source = super::flash::ImageSource::Base64(elf);
+    let staged = match call
+        .state
+        .images
+        .path()
+        .and_then(|dir| super::flash::stage(&dir, source))
+    {
+        Ok(staged) => staged,
+        Err(error) => return session_reply(call.id, &error.into(), call.method),
+    };
+    execute_worker(
+        &call.state,
+        &call.credential,
+        call.method,
+        call.id,
+        call.session,
+        command(staged.path.clone()),
+        None,
+        call.received,
+        call.cutoff,
+        None,
+        Some(staged),
+    )
+}

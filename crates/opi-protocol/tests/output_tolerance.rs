@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use opi_protocol::{
-    Call, DebugHalt, DebugReadMemory, FlashProgram, FlashProgress, GdbInfo, GetSessionStatus,
-    HubNegotiate, HubStatus, HubStop, HubStopping, Lenient, Notice, ProbeList, ProbeTemperature,
-    ProbeVtref, RttRead, RttSubscribe, RttUnsubscribe, RttWrite, SessionAttach,
+    Call, DebugHalt, DebugLoadDebugInfo, DebugReadMemory, FlashProgram, FlashProgress, GdbInfo,
+    GetSessionStatus, HubNegotiate, HubStatus, HubStop, HubStopping, Lenient, Notice, ProbeList,
+    ProbeTemperature, ProbeVtref, RttRead, RttSubscribe, RttUnsubscribe, RttWrite, SessionAttach,
     SessionCapabilities, SessionControlChanged, SessionDetach, SessionForceControl, SessionList,
     SessionOperation, SessionStateChanged, SessionSubscribe, SessionSubscriptionOverflowed,
     SessionTargetRecovered, TargetList, TargetResolve, TargetSearch,
@@ -42,6 +42,7 @@ fn params<M: Call>(payload: &Value) -> Result<Value, String> {
 // Method or notice name, its type and its fixtures (no .json)
 #[rustfmt::skip]
 const OUTPUTS: &[(&str, Check, &[&str])] = &[
+    ("debug.load_debug_info", result::<DebugLoadDebugInfo>, &["res_debug_load_debug_info"]),
     ("debug.read_memory", result::<DebugReadMemory>, &["res_debug_read_memory"]),
     ("flash.program", result::<FlashProgram>, &["res_flash_program"]),
     ("gdb.info", result::<GdbInfo>, &["res_gdb_info", "res_gdb_info_enabled"]),
@@ -107,6 +108,7 @@ const DEGRADES: &[(&str, &str)] = &[("hub.stopping", "authority")];
 
 const INPUTS: &[(&str, Check)] = &[
     ("req_debug_halt_timeout", params::<DebugHalt>),
+    ("req_debug_load_debug_info", params::<DebugLoadDebugInfo>),
     ("req_debug_read_memory", params::<DebugReadMemory>),
     ("req_flash_program", params::<FlashProgram>),
     ("req_gdb_info", params::<GdbInfo>),

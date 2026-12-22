@@ -160,6 +160,7 @@ The operation is invalid in the current session state.
 | `flash_failed` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
 | `flash_in_progress` |  | `retry_later` | false | `sessions` (required), `cancelled` (required), `force_refused`, `not_held` | hub |
 | `image_staging_failed` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
+| `invalid_debug_info` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
 | `invalid_image_encoding` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
 | `invalid_worker_state` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
 | `no_operation_in_flight` |  | `stop` | false |  | hub |
@@ -236,6 +237,7 @@ Target auto-detection failed.
 | `flash_failed` |  | `stop` | by_knowledge | `detail` |  |
 | `flash_gate_rejected` |  | `stop` | by_knowledge | `detail` |  |
 | `image_staging_failed` |  | `stop` | by_knowledge | `detail` |  |
+| `invalid_debug_info` |  | `stop` | by_knowledge | `detail` |  |
 | `invalid_image_encoding` |  | `stop` | by_knowledge | `detail` |  |
 | `invalid_worker_state` |  | `stop` | by_knowledge | `detail` |  |
 | `malformed_reply` |  | `stop` | false | `detail` |  |
@@ -288,6 +290,7 @@ The call may have affected the target; the outcome is unverified.
 | `flash_failed` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `flash_gate_rejected` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `image_staging_failed` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
+| `invalid_debug_info` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `invalid_image_encoding` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `invalid_worker_state` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `not_attached` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |

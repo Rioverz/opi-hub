@@ -4,7 +4,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 
 use opi_identity::HubIdentity;
-use opi_protocol::CONNECT_BOUND;
+use opi_protocol::{CONNECT_BOUND, MAX_REQUEST_MESSAGE_BYTES};
 use rustls::ServerConfig;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_rustls::TlsAcceptor;
@@ -92,7 +92,13 @@ async fn upgrade(stream: TcpStream, admission: &Admission) -> Option<WebSocketSt
             error
         })
     };
-    let accepted = accept_hdr_async(stream, callback).await.ok();
+    // Longer frame or message ends its connection unread
+    let limits = WebSocketConfig::default()
+        .max_frame_size(Some(MAX_REQUEST_MESSAGE_BYTES))
+        .max_message_size(Some(MAX_REQUEST_MESSAGE_BYTES));
+    let accepted = accept_hdr_async_with_config(stream, callback, Some(limits))
+        .await
+        .ok();
     if let Some(reason) = refused {
         admission
             .actions

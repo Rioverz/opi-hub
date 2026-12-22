@@ -258,6 +258,13 @@ pub enum WorkerCommand {
         channel: u32,
         data: RttWriteData,
     },
+    /// Parse debug info of ELF file and keep it for attached session
+    ///
+    /// Replaces earlier one, failed parse keeps it
+    LoadDebugInfo {
+        /// Absolute path of a file the hub wrote (the worker never deletes it)
+        elf_path: String,
+    },
 }
 
 impl WorkerCommand {
@@ -292,6 +299,7 @@ impl WorkerCommand {
             Self::RttAttach { .. } => "RttAttach",
             Self::RttPoll { .. } => "RttPoll",
             Self::RttWrite { .. } => "RttWrite",
+            Self::LoadDebugInfo { .. } => "LoadDebugInfo",
         }
     }
 
@@ -327,7 +335,8 @@ impl WorkerCommand {
             | Self::Status
             | Self::RttAttach { .. }
             | Self::RttPoll { .. }
-            | Self::RttWrite { .. } => false,
+            | Self::RttWrite { .. }
+            | Self::LoadDebugInfo { .. } => false,
         }
     }
 
@@ -364,7 +373,8 @@ impl WorkerCommand {
             | Self::Status
             | Self::RttAttach { .. }
             | Self::RttPoll { .. }
-            | Self::RttWrite { .. } => false,
+            | Self::RttWrite { .. }
+            | Self::LoadDebugInfo { .. } => false,
         }
     }
 
@@ -400,7 +410,8 @@ impl WorkerCommand {
             | Self::Status
             | Self::RttAttach { .. }
             | Self::RttPoll { .. }
-            | Self::RttWrite { .. } => false,
+            | Self::RttWrite { .. }
+            | Self::LoadDebugInfo { .. } => false,
         }
     }
 }
@@ -686,6 +697,10 @@ pub enum WorkerReply {
         channel: u32,
         bytes_written: u32,
     },
+    /// Answer to `LoadDebugInfo` (length of file read)
+    DebugInfoLoaded {
+        elf_bytes: u64,
+    },
 }
 
 impl WorkerReply {
@@ -723,7 +738,8 @@ impl WorkerReply {
             | Self::ReadFault { .. }
             | Self::RttAttached { .. }
             | Self::RttData { .. }
-            | Self::RttWritten { .. } => false,
+            | Self::RttWritten { .. }
+            | Self::DebugInfoLoaded { .. } => false,
         }
     }
 }

@@ -27,6 +27,8 @@ pub enum ClientError {
         raw_data: Option<Value>,
     },
     /// Socket failure or unreadable frame or result
+    ///
+    /// Also request over the message size limit (nothing sent)
     #[error("transport: {0}")]
     Transport(#[source] Arc<dyn Error + Send + Sync>),
     /// Connection gone (connect again)
@@ -275,6 +277,15 @@ pub(crate) enum Fault {
     Params {
         method: Method,
         source: serde_json::Error,
+    },
+    #[error(
+        "the {} request is {size} bytes, over the {limit}-byte limit of one message; nothing was sent",
+        .method.name()
+    )]
+    TooLong {
+        method: Method,
+        size: usize,
+        limit: usize,
     },
     #[error("cannot read the discovery file {path}: {source}")]
     Discovery {

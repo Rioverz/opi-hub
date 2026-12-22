@@ -31,6 +31,8 @@ pub(super) struct Driver {
     // Worker holds the probe open (attached, not detached since)
     attached: bool,
     restarts: u32,
+    // File mapped by running worker (dropped only once it let go)
+    kept: Option<Box<dyn Send>>,
 }
 
 impl Driver {
@@ -54,6 +56,7 @@ impl Driver {
             timing: opi_protocol::timing_enabled(),
             attached: false,
             restarts: 0,
+            kept: None,
         }
     }
 
@@ -90,6 +93,17 @@ impl Driver {
                 Request::Shutdown { response } => {
                     self.shutdown(&mut worker, &response);
                     return;
+                }
+                // Earlier file goes (worker replaced what it mapped)
+                // Bound first so it drops last (keeper wakes after files)
+                Request::Keep {
+                    done: _done,
+                    file,
+                    generation,
+                } => {
+                    if generation == self.generation.load(Ordering::Acquire) {
+                        self.kept = Some(file);
+                    }
                 }
             }
         }
@@ -199,6 +213,8 @@ impl Driver {
         }
         if let Ok(WorkerReply::Detached { .. }) = &result {
             self.attached = false;
+            // Detached worker dropped what it mapped
+            self.kept = None;
         }
         // Watched deadline in force at end (the one fired on timeout)
         let deadline = match &response {
@@ -235,7 +251,7 @@ impl Driver {
     }
 
     // Stop and reap before caller hears, then end (never replaced)
-    fn abort_end(&self, worker: &mut RunningWorker, envelope: &CommandEnvelope, holds: bool) {
+    fn abort_end(&mut self, worker: &mut RunningWorker, envelope: &CommandEnvelope, holds: bool) {
         let class = CommandDeadlines::class_of(&envelope.body);
         let session = self.tag.session.get().copied();
         let (_, ended) = stop(
@@ -248,6 +264,7 @@ impl Driver {
         if ended == Stop::Killed {
             HeldProbe::killed(self.held.as_ref(), holds, KillPath::Abort);
         }
+        self.kept = None;
     }
 
     // Stop or terminate lost worker, then spawn its replacement
@@ -282,6 +299,7 @@ impl Driver {
         };
         // Replacement only says Hello (holds nothing)
         self.attached = false;
+        self.kept = None;
         let kill = restart.elapsed();
         let mut spawn = SpawnTiming::default();
         self.restarts += 1;
@@ -345,7 +363,7 @@ impl Driver {
 
     // Reap before telling caller (no stop at driver end)
     fn shutdown(
-        &self,
+        &mut self,
         worker: &mut RunningWorker,
         response: &mpsc::Sender<Result<(), WorkerError>>,
     ) {
@@ -359,11 +377,13 @@ impl Driver {
         if ended == Stop::Killed {
             HeldProbe::killed(self.held.as_ref(), self.attached, KillPath::Stop);
         }
+        // Before caller hears, as reap
+        self.kept = None;
         let _ = response.send(result);
     }
 
     // Stop worker once requests close
-    fn end(&self, worker: &mut RunningWorker) {
+    fn end(&mut self, worker: &mut RunningWorker) {
         let (_, ended) = stop(
             worker,
             self.generation.load(Ordering::Acquire),
@@ -374,5 +394,6 @@ impl Driver {
         if ended == Stop::Killed {
             HeldProbe::killed(self.held.as_ref(), self.attached, KillPath::Stop);
         }
+        self.kept = None;
     }
 }

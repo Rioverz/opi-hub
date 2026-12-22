@@ -105,7 +105,8 @@ pub(crate) fn command_policy(command: &WorkerCommand) -> CommandPolicy {
         | WorkerCommand::WriteRegister { .. }
         | WorkerCommand::Cancel { .. }
         | WorkerCommand::Status
-        | WorkerCommand::Shutdown => PLAIN,
+        | WorkerCommand::Shutdown
+        | WorkerCommand::LoadDebugInfo { .. } => PLAIN,
         // Write refusal ends handle as a poll refusal does
         WorkerCommand::RttWrite { .. } => CommandPolicy {
             rtt_after: RttAfter::DropOnRefusal,
@@ -165,7 +166,8 @@ pub(crate) fn changes_target(method: Method) -> bool {
         | Method::DebugReadRegister
         | Method::RttSubscribe
         | Method::RttUnsubscribe
-        | Method::RttRead => false,
+        | Method::RttRead
+        | Method::DebugLoadDebugInfo => false,
     }
 }
 

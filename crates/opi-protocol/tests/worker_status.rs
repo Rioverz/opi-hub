@@ -162,5 +162,5 @@ fn a_status_reply_carries_reset_seen_and_is_refused_without_it() {
         assert!(reply(&refused).is_err(), "{refused}");
     }
     // IPC version that carries the erase outcome word
-    assert_eq!(opi_protocol::WORKER_IPC_VERSION, 19);
+    assert_eq!(opi_protocol::WORKER_IPC_VERSION, 20);
 }

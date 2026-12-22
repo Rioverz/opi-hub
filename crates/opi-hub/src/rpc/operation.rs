@@ -358,7 +358,46 @@ impl CommandJob {
             self.received,
             self.cutoff,
             None,
+            None,
         )
+    }
+}
+
+// Session call as its blocking job gets it (owned caller copies)
+pub(super) struct JobCall {
+    pub(super) state: RpcState,
+    pub(super) credential: ConnectionCredential,
+    pub(super) method: Method,
+    pub(super) id: RpcId,
+    pub(super) session: SessionId,
+    // Dispatch time (for timing line)
+    pub(super) received: std::time::Instant,
+    pub(super) cutoff: Option<std::time::Instant>,
+}
+
+// Blocking job of session call with params already checked
+// Missing session_id answers -32602 here, no job started
+pub(super) fn session_job(
+    caller: Caller<'_>,
+    id: RpcId,
+    params: Option<&Value>,
+    run: impl FnOnce(JobCall) -> RpcResponse + Send + 'static,
+) -> Dispatched {
+    let Some(session) = session_id(params) else {
+        return invalid_params(id, "session_id required").into();
+    };
+    let call = JobCall {
+        state: caller.state.clone(),
+        credential: caller.credential.clone(),
+        method: caller.method,
+        id: id.clone(),
+        session,
+        received: std::time::Instant::now(),
+        cutoff: caller.cutoff,
+    };
+    Dispatched::Blocking {
+        id,
+        job: Box::new(move || Blocked::Reply(run(call))),
     }
 }
 
@@ -471,6 +510,7 @@ fn over_session_block(
 }
 
 // Mutation grant and image length go beside the command (not in it)
+//   keep: staged file worker keeps mapped once loaded
 #[allow(clippy::too_many_arguments)]
 pub(super) fn execute_worker(
     state: &RpcState,
@@ -483,6 +523,7 @@ pub(super) fn execute_worker(
     received: std::time::Instant,
     cutoff: Option<std::time::Instant>,
     image_bytes: Option<u64>,
+    keep: Option<super::flash::StagedImage>,
 ) -> RpcResponse {
     // Drop requests an earlier call on this pooled thread left
     // That call wrote no hub-rpc line
@@ -501,6 +542,7 @@ pub(super) fn execute_worker(
         image_bytes,
         &mut timing,
         cutoff,
+        keep,
     );
     timing.exchanges = crate::worker::take_exchanges();
     if opi_protocol::timing_enabled() {
@@ -534,6 +576,7 @@ pub(super) fn execute_worker_inner(
     image_bytes: Option<u64>,
     timing: &mut CommandTiming,
     cutoff: Option<std::time::Instant>,
+    keep: Option<super::flash::StagedImage>,
 ) -> RpcResponse {
     if matches!(command, WorkerCommand::Detach) {
         let reply = execute_detach(&mut { state }, credential, id, session, timing, cutoff);
@@ -576,8 +619,14 @@ pub(super) fn execute_worker_inner(
     let waiting = std::time::Instant::now();
     let effect = execution_effect(&command);
     let run_reset = crate::sessions::asks_run(&command);
+    let generation = pending.worker.generation();
     let (replied, trail) =
         crate::sessions::long_op::run_flash_command(&mut hub, session, &pending, command, cutoff);
+    // Loaded file goes to its worker while slot is held
+    // Any other end drops it here (worker refused, or was stopped first)
+    if let (Some(file), Ok(WorkerReply::DebugInfoLoaded { .. })) = (keep, &replied) {
+        pending.worker.keep_file(Box::new(file), generation);
+    }
     let answer = replied.as_ref().ok().and_then(answer_of);
     // One rule for mark and members, flash worker took, state unknown
     let uncertain = trail.handed
@@ -827,7 +876,8 @@ fn answer_of(reply: &WorkerReply) -> Option<OperationSummary> {
         | WorkerReply::ReadFault { .. }
         | WorkerReply::RttAttached { .. }
         | WorkerReply::RttData { .. }
-        | WorkerReply::RttWritten { .. } => None,
+        | WorkerReply::RttWritten { .. }
+        | WorkerReply::DebugInfoLoaded { .. } => None,
     }
 }
 

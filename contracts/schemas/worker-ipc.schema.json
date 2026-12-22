@@ -485,6 +485,22 @@
           "additionalProperties": false,
           "properties": {
             "command": {
+              "const": "load_debug_info"
+            },
+            "elf_path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "elf_path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
               "const": "cancel"
             },
             "target_request_id": {
@@ -687,7 +703,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 19
+          "const": 20
         }
       },
       "required": [
@@ -1094,6 +1110,7 @@
                 "flash_failed",
                 "flash_gate_rejected",
                 "image_staging_failed",
+                "invalid_debug_info",
                 "invalid_image_encoding",
                 "invalid_worker_state",
                 "not_attached",
@@ -1222,6 +1239,7 @@
                 "flash_failed",
                 "flash_gate_rejected",
                 "image_staging_failed",
+                "invalid_debug_info",
                 "invalid_image_encoding",
                 "invalid_worker_state",
                 "not_attached",
@@ -1386,6 +1404,7 @@
                 "flash_failed",
                 "flash_gate_rejected",
                 "image_staging_failed",
+                "invalid_debug_info",
                 "invalid_image_encoding",
                 "invalid_worker_state",
                 "not_attached",
@@ -1566,6 +1585,23 @@
             "bytes_written"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "elf_bytes": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reply": {
+              "const": "debug_info_loaded"
+            }
+          },
+          "required": [
+            "reply",
+            "elf_bytes"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1584,7 +1620,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 19
+          "const": 20
         }
       },
       "required": [
@@ -1618,6 +1654,7 @@
     "flash_failed": "refusal",
     "flash_gate_rejected": "refusal",
     "image_staging_failed": "refusal",
+    "invalid_debug_info": "refusal",
     "invalid_image_encoding": "refusal",
     "invalid_worker_state": "refusal",
     "not_attached": "refusal",

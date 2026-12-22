@@ -1813,7 +1813,7 @@ async fn websocket_serves_status_and_enforces_negotiation() {
     assert_eq!(response.error.unwrap().code, -32014);
     socket
         .send(Message::Text(
-            r#"{"jsonrpc":"2.0","id":3,"method":"hub.negotiate","params":{"client_api_version":"0.2.0"}}"#.into(),
+            r#"{"jsonrpc":"2.0","id":3,"method":"hub.negotiate","params":{"client_api_version":"0.3.0"}}"#.into(),
         ))
         .await
         .unwrap();
@@ -14022,7 +14022,7 @@ async fn a_member_its_contract_does_not_list_is_refused_by_name() {
             Some((method.name(), params))
         })
         .collect();
-    assert_eq!(rows.len(), 34);
+    assert_eq!(rows.len(), 35);
     let status = status_of(&mut owner, &session).await;
     let sent = logged(&log);
     for (method, params) in &rows {
@@ -22604,4 +22604,382 @@ async fn a_read_at_91_khz_is_answered_past_16_s_and_lost_past_its_scaled_deadlin
     task.shutdown().await;
     let _ = std::fs::remove_file(log);
     let _ = std::fs::remove_file(release);
+}
+
+fn base64_text(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+// Bytes with ELF magic (scripted worker loads them) as base64
+fn elf_text(len: usize) -> String {
+    let mut elf = b"\x7fELF".to_vec();
+    elf.resize(len, 0x3c);
+    base64_text(&elf)
+}
+
+fn load_params(session: &serde_json::Value, elf: &str) -> serde_json::Value {
+    session_params(
+        "debug.load_debug_info",
+        session,
+        &serde_json::json!({"elf": elf}),
+    )
+}
+
+// Load answering a result, its elf_bytes
+async fn loaded(owner: &mut Socket, session: &serde_json::Value, elf: &str) -> u64 {
+    let answer = rpc(owner, "debug.load_debug_info", load_params(session, elf)).await;
+    let result = answer
+        .result
+        .unwrap_or_else(|| panic!("the load failed: {:?}", answer.error));
+    result["elf_bytes"].as_u64().unwrap()
+}
+
+// Each load or reload leaves one file, refused ones keep it, bad
+// base64 stages nothing, and detach empties image folder
+#[tokio::test]
+async fn a_debug_info_load_keeps_one_file_until_reload_or_detach() {
+    let log = command_log("debug-info-file-life");
+    let state_dir = scratch("debug-info-file-life");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+
+    let refused = rpc(
+        &mut owner,
+        "debug.load_debug_info",
+        load_params(&session, "AA!A"),
+    )
+    .await;
+    assert_eq!(refused_code(&refused), -32012, "{refused:?}");
+    assert_eq!(
+        refusal_code(&refused),
+        "invalid_image_encoding",
+        "{refused:?}"
+    );
+    assert_eq!(image_files(&state_dir), Vec::<PathBuf>::new());
+
+    assert_eq!(loaded(&mut owner, &session, &elf_text(1004)).await, 1004);
+    let first = image_files(&state_dir);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(std::fs::metadata(&first[0]).unwrap().len(), 1004);
+
+    assert_eq!(loaded(&mut owner, &session, &elf_text(2004)).await, 2004);
+    let second = image_files(&state_dir);
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert_ne!(second, first);
+    assert_eq!(std::fs::metadata(&second[0]).unwrap().len(), 2004);
+
+    let junk = base64_text(b"not an ELF");
+    let refused = rpc(
+        &mut owner,
+        "debug.load_debug_info",
+        load_params(&session, &junk),
+    )
+    .await;
+    assert_eq!(refused_code(&refused), -32012, "{refused:?}");
+    assert_eq!(refusal_code(&refused), "invalid_debug_info", "{refused:?}");
+    assert_eq!(image_files(&state_dir), second);
+    let refused = rpc(
+        &mut owner,
+        "debug.load_debug_info",
+        load_params(&session, "AA!A"),
+    )
+    .await;
+    assert_eq!(
+        refusal_code(&refused),
+        "invalid_image_encoding",
+        "{refused:?}"
+    );
+    assert_eq!(image_files(&state_dir), second);
+
+    let read = rpc(
+        &mut owner,
+        "debug.read_memory",
+        session_params(
+            "debug.read_memory",
+            &session,
+            &serde_json::json!({"address": 0x2000_0000_u32, "length": 4}),
+        ),
+    )
+    .await;
+    assert!(read.result.is_some(), "{read:?}");
+    // Two good loads and non-ELF one reach worker, bad base64 never does
+    assert_eq!(logged_commands(&log, "load_debug_info"), 3);
+
+    let detached = rpc(
+        &mut owner,
+        "session.detach",
+        session_params("session.detach", &session, &serde_json::json!({})),
+    )
+    .await;
+    assert!(detached.result.is_some(), "{detached:?}");
+    assert_eq!(image_files(&state_dir), Vec::<PathBuf>::new());
+
+    let session = flash_session(&mut owner).await;
+    assert_eq!(loaded(&mut owner, &session, &elf_text(64)).await, 64);
+    assert_eq!(image_files(&state_dir).len(), 1);
+    task.shutdown().await;
+    // Hub stop drops kept file
+    assert_eq!(image_files(&state_dir), Vec::<PathBuf>::new());
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Worker crash on a later command drops kept debug info file
+#[tokio::test]
+async fn a_crashed_worker_drops_the_kept_debug_info_file() {
+    let log = command_log("debug-info-crash");
+    let state_dir = scratch("debug-info-crash");
+    let task = image_server("crash-on-read", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    assert_eq!(loaded(&mut owner, &session, &elf_text(100)).await, 100);
+    assert_eq!(image_files(&state_dir).len(), 1);
+    let read = rpc(
+        &mut owner,
+        "debug.read_memory",
+        session_params(
+            "debug.read_memory",
+            &session,
+            &serde_json::json!({"address": 0x2000_0000_u32, "length": 4}),
+        ),
+    )
+    .await;
+    assert!(read.error.is_some(), "{read:?}");
+    assert_eq!(image_files(&state_dir), Vec::<PathBuf>::new());
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Observer load gets plain observer refusal, stages nothing
+#[tokio::test]
+async fn a_debug_info_load_from_an_observer_stages_nothing() {
+    let log = command_log("debug-info-observer");
+    let state_dir = scratch("debug-info-observer");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let attached = attach(&mut owner, serde_json::json!({"target": "stm32f030c8"})).await;
+    let session = attached
+        .result
+        .unwrap_or_else(|| panic!("{:?}", attached.error))["status"]["session_id"]
+        .clone();
+    let mut observer = negotiated(&task).await;
+    let joined = rpc(
+        &mut observer,
+        "session.attach",
+        serde_json::json!({"client_id": "watch", "probe": "scripted-probe", "hold": false}),
+    )
+    .await;
+    assert!(joined.result.is_some(), "{joined:?}");
+    let load = rpc(
+        &mut observer,
+        "debug.load_debug_info",
+        as_client(&session, "watch", serde_json::json!({"elf": elf_text(64)})),
+    )
+    .await;
+    let plain = rpc(
+        &mut observer,
+        "debug.halt",
+        as_client(&session, "watch", serde_json::json!({})),
+    )
+    .await;
+    assert!(load.error.is_some(), "{load:?}");
+    assert_eq!(refused_code(&load), refused_code(&plain), "{load:?}");
+    assert_eq!(refusal_code(&load), refusal_code(&plain), "{load:?}");
+    assert_eq!(logged_commands(&log, "load_debug_info"), 0);
+    assert_eq!(image_files(&state_dir), Vec::<PathBuf>::new());
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Wait for kept files to settle after a reply (driver reads its keep)
+const KEEP_SETTLE_BOUND: Duration = Duration::from_secs(5);
+
+// Image files once they equal want, or as last seen at the bound
+async fn settled_files(state_dir: &Path, want: &[PathBuf]) -> Vec<PathBuf> {
+    let started = Instant::now();
+    loop {
+        let files = image_files(state_dir);
+        if files == want || started.elapsed() > KEEP_SETTLE_BOUND {
+            return files;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+// Refused reload keeps earlier file, refused file deleted
+#[tokio::test]
+async fn a_refused_reload_keeps_the_earlier_file() {
+    let log = command_log("debug-info-refused-reload");
+    let state_dir = scratch("debug-info-refused-reload");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    assert_eq!(loaded(&mut owner, &session, &elf_text(1004)).await, 1004);
+    let first = image_files(&state_dir);
+    assert_eq!(first.len(), 1, "{first:?}");
+    let junk = base64_text(b"not an ELF");
+    let refused = rpc(
+        &mut owner,
+        "debug.load_debug_info",
+        load_params(&session, &junk),
+    )
+    .await;
+    assert_eq!(refusal_code(&refused), "invalid_debug_info", "{refused:?}");
+    assert_eq!(settled_files(&state_dir, &first).await, first);
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Load over the WebSocket frame limit ends only its own connection
+// Owner session, connection and kept file stay
+#[tokio::test]
+async fn a_load_over_the_frame_limit_ends_only_its_own_connection() {
+    const OVER_FRAME_LIMIT_BYTES: usize = 13 << 20;
+    let log = command_log("debug-info-over-frame");
+    let state_dir = scratch("debug-info-over-frame");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    assert_eq!(loaded(&mut owner, &session, &elf_text(64)).await, 64);
+    let kept = image_files(&state_dir);
+    let mut other = negotiated(&task).await;
+    let params = load_params(&session, &base64_text(&vec![0; OVER_FRAME_LIMIT_BYTES]));
+    let request = serde_json::json!({"jsonrpc": "2.0", "id": 99,
+        "method": "debug.load_debug_info", "params": params});
+    let _ = other.send(Message::Text(request.to_string().into())).await;
+    let ended = tokio::time::timeout(KEEP_SETTLE_BOUND, other.next()).await;
+    assert!(
+        matches!(ended, Ok(None | Some(Err(_) | Ok(Message::Close(_))))),
+        "{ended:?}"
+    );
+    let read = rpc(
+        &mut owner,
+        "debug.read_memory",
+        session_params(
+            "debug.read_memory",
+            &session,
+            &serde_json::json!({"address": 0x2000_0000_u32, "length": 4}),
+        ),
+    )
+    .await;
+    assert!(read.result.is_some(), "{read:?}");
+    assert_eq!(image_files(&state_dir), kept);
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// hub.status request text padded with trailing spaces to len bytes
+fn padded_status(id: u64, len: usize) -> String {
+    let mut text =
+        serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "hub.status"}).to_string();
+    assert!(text.len() <= len);
+    text.push_str(&" ".repeat(len - text.len()));
+    text
+}
+
+// Next reply to id on socket (notifications skipped), None once it ends
+async fn reply_to(socket: &mut Socket, id: u64) -> Option<serde_json::Value> {
+    loop {
+        match tokio::time::timeout(KEEP_SETTLE_BOUND, socket.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => {
+                let frame: serde_json::Value = serde_json::from_str(&text).unwrap();
+                if frame["id"] == id {
+                    return Some(frame);
+                }
+            }
+            Ok(Some(Ok(Message::Close(_)) | Err(_)) | None) => return None,
+            Ok(Some(Ok(_))) => {}
+            Err(elapsed) => panic!("neither a reply nor an end: {elapsed}"),
+        }
+    }
+}
+
+// Request of exactly the limit is answered, one byte more ends only
+// its connection, and owner session and kept file stay
+#[tokio::test]
+async fn a_request_of_exactly_the_limit_is_answered_and_one_byte_more_ends_only_its_connection() {
+    use opi_protocol::MAX_REQUEST_MESSAGE_BYTES;
+    let log = command_log("request-limit-exact");
+    let state_dir = scratch("request-limit-exact");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    assert_eq!(loaded(&mut owner, &session, &elf_text(64)).await, 64);
+    let kept = image_files(&state_dir);
+
+    let mut at_limit = negotiated(&task).await;
+    let text = padded_status(71, MAX_REQUEST_MESSAGE_BYTES);
+    at_limit.send(Message::Text(text.into())).await.unwrap();
+    let answered = reply_to(&mut at_limit, 71).await;
+    assert!(
+        answered
+            .as_ref()
+            .is_some_and(|reply| reply.get("result").is_some()),
+        "{answered:?}"
+    );
+
+    let mut over = negotiated(&task).await;
+    let text = padded_status(72, MAX_REQUEST_MESSAGE_BYTES + 1);
+    let _ = over.send(Message::Text(text.into())).await;
+    assert_eq!(reply_to(&mut over, 72).await, None);
+
+    let status = rpc(&mut at_limit, "hub.status", serde_json::Value::Null).await;
+    assert!(status.result.is_some(), "{status:?}");
+    let read = rpc(
+        &mut owner,
+        "debug.read_memory",
+        session_params(
+            "debug.read_memory",
+            &session,
+            &serde_json::json!({"address": 0x2000_0000_u32, "length": 4}),
+        ),
+    )
+    .await;
+    assert!(read.result.is_some(), "{read:?}");
+    assert_eq!(image_files(&state_dir), kept);
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Message over the limit built from frames each under it ends its
+// connection (message limit, not only the frame limit)
+#[tokio::test]
+async fn a_message_over_the_limit_in_several_frames_ends_its_connection() {
+    use opi_protocol::MAX_REQUEST_MESSAGE_BYTES;
+    use tokio_tungstenite::tungstenite::protocol::frame::Frame;
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
+    let log = command_log("request-limit-frames");
+    let task = resolve_server("success", &log, STOPPED_COMMAND_TIMEOUT).await;
+    let mut socket = negotiated(&task).await;
+    let text = padded_status(73, MAX_REQUEST_MESSAGE_BYTES + 2).into_bytes();
+    let half = text.len() / 2;
+    let first = Frame::message(text[..half].to_vec(), OpCode::Data(Data::Text), false);
+    let rest = Frame::message(text[half..].to_vec(), OpCode::Data(Data::Continue), true);
+    let _ = socket.send(Message::Frame(first)).await;
+    let _ = socket.send(Message::Frame(rest)).await;
+    assert_eq!(reply_to(&mut socket, 73).await, None);
+    // Same text cut in two frames at the limit is read
+    let mut fits = negotiated(&task).await;
+    let text = padded_status(74, MAX_REQUEST_MESSAGE_BYTES).into_bytes();
+    let half = text.len() / 2;
+    let first = Frame::message(text[..half].to_vec(), OpCode::Data(Data::Text), false);
+    let rest = Frame::message(text[half..].to_vec(), OpCode::Data(Data::Continue), true);
+    fits.send(Message::Frame(first)).await.unwrap();
+    fits.send(Message::Frame(rest)).await.unwrap();
+    let answered = reply_to(&mut fits, 74).await;
+    assert!(
+        answered
+            .as_ref()
+            .is_some_and(|reply| reply.get("result").is_some()),
+        "{answered:?}"
+    );
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
 }

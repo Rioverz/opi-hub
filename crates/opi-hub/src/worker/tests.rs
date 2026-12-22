@@ -299,16 +299,16 @@ fn progress_is_read_past_for_a_flash_and_malformed_for_anything_else() {
     assert_eq!(final_reply(&erase, result.clone()).unwrap(), Some(result));
 }
 
-// Hello at IPC 18 refused
+// Hello at IPC 19 refused
 #[test]
-fn a_hello_answered_at_the_previous_ipc_version_18_is_refused() {
-    assert_eq!(WORKER_IPC_VERSION, 19);
+fn a_hello_answered_at_the_previous_ipc_version_19_is_refused() {
+    assert_eq!(WORKER_IPC_VERSION, 20);
     let mut ready: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../contracts/fixtures/worker_reply_ready.json"
     ))
     .unwrap();
     assert!(reply_envelope(&ready.to_string()).is_ok(), "{ready}");
-    ready["version"] = 18.into();
+    ready["version"] = 19.into();
     assert!(
         matches!(
             reply_envelope(&ready.to_string()),
@@ -752,7 +752,7 @@ fn the_supervisor_counts_commands_ahead_in_its_channel() {
         .try_iter()
         .map(|request| match request {
             Request::Command { depth, .. } => depth,
-            Request::Shutdown { .. } => unreachable!(),
+            Request::Shutdown { .. } | Request::Keep { .. } => unreachable!(),
         })
         .collect();
     assert_eq!(depths, [0, 1]);
@@ -3139,4 +3139,126 @@ fn a_hub_stop_during_a_scaled_stop_kills_it_at_the_unscaled_release_bound() {
         marks.mark(MARKED_PROBE),
         Some(ProbeMark::KilledInUse(KillPath::Stop))
     );
+}
+
+// Drop flag of a file the driver keeps
+struct KeptFile(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for KeptFile {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+fn kept_file() -> (Box<dyn Send>, Arc<std::sync::atomic::AtomicBool>) {
+    let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    (Box::new(KeptFile(Arc::clone(&dropped))), dropped)
+}
+
+fn dropped(flag: &std::sync::atomic::AtomicBool) -> bool {
+    flag.load(std::sync::atomic::Ordering::Acquire)
+}
+
+// Round trip after keep requests, so the driver has read them
+fn round_trip(worker: &WorkerSupervisor) {
+    let read = worker.request(read_memory());
+    assert!(read.is_ok(), "{read:?}");
+}
+
+// Max wait for a driver to end once its requests close (stop included)
+const DRIVER_END_BOUND: Duration = SCRIPTED_START;
+
+// Driver keeps current worker file until replaced, drops stale
+// generation file at once, and drops kept file on shutdown
+#[test]
+fn a_kept_file_lasts_until_replaced_or_shutdown_and_a_stale_one_drops() {
+    let worker = scripted(&["success"], CommandDeadlines::FROZEN);
+    attach(&worker);
+    let (first, first_dropped) = kept_file();
+    worker.keep_file(first, worker.generation());
+    let (stale, stale_dropped) = kept_file();
+    worker.keep_file(stale, worker.generation() + 1);
+    round_trip(&worker);
+    assert!(!dropped(&first_dropped));
+    assert!(dropped(&stale_dropped));
+    let (second, second_dropped) = kept_file();
+    worker.keep_file(second, worker.generation());
+    round_trip(&worker);
+    assert!(dropped(&first_dropped));
+    assert!(!dropped(&second_dropped));
+    worker.shutdown().unwrap();
+    assert!(dropped(&second_dropped));
+}
+
+// Driver whose requests close drops kept file once worker stopped
+#[test]
+fn a_kept_file_drops_when_the_supervisor_goes() {
+    let worker = scripted(&["success"], CommandDeadlines::FROZEN);
+    attach(&worker);
+    let (file, file_dropped) = kept_file();
+    worker.keep_file(file, worker.generation());
+    round_trip(&worker);
+    assert!(!dropped(&file_dropped));
+    drop(worker);
+    let started = Instant::now();
+    while !dropped(&file_dropped) {
+        assert!(
+            started.elapsed() < DRIVER_END_BOUND,
+            "the kept file outlived its driver"
+        );
+        thread::sleep(HEARTBEAT_SETTLE);
+    }
+}
+
+// Aborted command drops kept file before its caller hears
+#[test]
+fn an_aborted_command_drops_the_kept_file_before_its_caller_hears() {
+    let deadlines = CommandDeadlines::uniform(ABORT_RELEASE_BOUND);
+    let worker = Arc::new(scripted(&["slow-read"], deadlines));
+    attach(&worker);
+    let (file, file_dropped) = kept_file();
+    worker.keep_file(file, worker.generation());
+    let reader = Arc::clone(&worker);
+    let read = thread::spawn(move || reader.request(read_memory()));
+    thread::sleep(HEARTBEAT_SETTLE);
+    worker.abort();
+    assert_eq!(read.join().unwrap(), Err(WorkerError::Aborted));
+    assert!(dropped(&file_dropped));
+}
+
+// Kept file whose drop takes a while (flag set at the end of drop)
+struct SlowKeptFile(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for SlowKeptFile {
+    fn drop(&mut self) {
+        thread::sleep(HEARTBEAT_SETTLE);
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+// keep_file returns only once the file it made the driver drop is
+// fully dropped: earlier one on replace, a stale one at once
+#[test]
+fn keep_file_returns_after_the_files_it_replaces_are_dropped() {
+    let worker = scripted(&["success"], CommandDeadlines::FROZEN);
+    attach(&worker);
+    let first_dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let first = Box::new(SlowKeptFile(Arc::clone(&first_dropped)));
+    worker.keep_file(first, worker.generation());
+    assert!(!dropped(&first_dropped));
+    let (second, second_dropped) = kept_file();
+    worker.keep_file(second, worker.generation());
+    assert!(dropped(&first_dropped));
+    assert!(!dropped(&second_dropped));
+    let stale_dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stale = Box::new(SlowKeptFile(Arc::clone(&stale_dropped)));
+    worker.keep_file(stale, worker.generation() + 1);
+    assert!(dropped(&stale_dropped));
+    assert!(!dropped(&second_dropped));
+    worker.shutdown().unwrap();
+    assert!(dropped(&second_dropped));
+    // Driver gone: file dropped in the call
+    let (late, late_dropped) = kept_file();
+    worker.keep_file(late, worker.generation());
+    assert!(dropped(&late_dropped));
 }

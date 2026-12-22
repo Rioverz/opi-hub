@@ -157,7 +157,8 @@ pub(crate) fn log_command(path: Option<&Path>, command: &WorkerCommand) -> io::R
         | WorkerCommand::Status
         | WorkerCommand::RttAttach { .. }
         | WorkerCommand::RttPoll { .. }
-        | WorkerCommand::RttWrite { .. } => {}
+        | WorkerCommand::RttWrite { .. }
+        | WorkerCommand::LoadDebugInfo { .. } => {}
     }
     Ok(())
 }

@@ -96,7 +96,7 @@ Internal:
 | Counter | First public release | Note |
 |---|---|---|
 | Product/package | `1.0.0` | distinct from the opi-hub API counter |
-| opi-hub API | `1.0.0` | today `0.2.0` (`RPC_API_VERSION` in `crates/opi-protocol/src/version.rs`) |
+| opi-hub API | `1.0.0` | today `0.3.0` (`RPC_API_VERSION` in `crates/opi-protocol/src/version.rs`) |
 | Worker IPC | an integer; the current value is `WORKER_IPC_VERSION` (`crates/opi-protocol/src/version.rs`) | internal; never presented as a product version |
 | CLI machine output | `opi-cli/1` | its own schema identifier; does not inherit the hub API number |
 | MCP | none of its own | the `opi-mcp` package version identifies its released surface |
@@ -296,6 +296,20 @@ Each is a contract fact of 1.0.
     the cached flash-routine breakpoint as a halt.
   - A failed run reset after a program answers -32028 while the status still reads `reset`.
   - A program whose verify or run reset failed reports the status as read; a program asked to halt reports `reset`.
+- **Debug info (`debug.load_debug_info`, added in 0.3.0):**
+  - The call sends one ELF file; the session's worker parses its debug info and keeps it for later calls. The result
+    reports elf_bytes, the length of the file the worker read.
+  - The session keeps one: a later load replaces it, and a file that cannot be parsed is refused -32012
+    (`invalid_debug_info`) and leaves the one loaded before in place.
+  - It is gone after `session.detach`, and a restarted worker holds no debug info: load it again.
+  - opi-hub does not compare the ELF with the target's flash. A client loads the ELF of the image the target runs;
+    an ELF of another build gives wrong answers, not an error.
+  - While a client holds the control lease only that client may call it; with no holder it runs as a one-shot. It
+    reads nothing from the target.
+- **Request size:** one request message is at most 16 MiB (16,777,216 bytes of JSON text), for every method. Base64
+  grows bytes by 4/3, so the `image` of `flash.program` and the `elf` of `debug.load_debug_info` hold about 12 MiB.
+  opi-hub ends a connection that sends a longer message without reading it; opi-client refuses such a call before it
+  sends anything, and the connection stays usable.
 - **A program whose run reset failed:** the success it answered becomes -32028 `FlashResetFailed`, a breaking outcome
   change allowed under 0.1.0, where every client moves with the hub pin (opi-cli and opi-mcp follow).
 - **A full worker queue at attach:** its -32015 answer takes `worker_busy`, the word `target.resolve` gives, and the

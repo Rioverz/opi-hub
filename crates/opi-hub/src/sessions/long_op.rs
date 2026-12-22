@@ -214,7 +214,8 @@ impl Watch for CommandWatch {
             | WorkerReply::ReadFault { .. }
             | WorkerReply::RttAttached { .. }
             | WorkerReply::RttData { .. }
-            | WorkerReply::RttWritten { .. } => return,
+            | WorkerReply::RttWritten { .. }
+            | WorkerReply::DebugInfoLoaded { .. } => return,
         };
         if let Clock::Idle { clock, .. } = &mut self.clock {
             clock.report(stage, bytes_done, now);

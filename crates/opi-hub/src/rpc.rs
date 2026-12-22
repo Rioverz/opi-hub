@@ -35,10 +35,10 @@ use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Interval, MissedTickBehavior, Sleep};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
-use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{self, Message, http};
-use tokio_tungstenite::{WebSocketStream, accept_hdr_async};
+use tokio_tungstenite::{WebSocketStream, accept_hdr_async_with_config};
 
 use crate::resolve::{self, Cancellation, ResolveError};
 use crate::sessions::{
@@ -871,12 +871,11 @@ fn dispatch_at(
             .set_label(credential.connection_id(), client_id);
     }
     // Start deadline only where the hub honours it (others run late)
-    let cutoff = start_cutoff(read, method, request.start_within_ms);
     let caller = Caller {
         state,
         credential,
         method,
-        cutoff,
+        cutoff: start_cutoff(read, method, request.start_within_ms),
     };
     match method {
         Method::HubStatus => state.hub_status_reply(request.id).into(),
@@ -923,6 +922,7 @@ fn dispatch_at(
         Method::DebugClearBreakpoint => worker_command(caller, request, debug::breakpoint_clear),
         Method::DebugSetWatchpoint => worker_command(caller, request, debug::watchpoint_set),
         Method::DebugClearWatchpoint => worker_command(caller, request, debug::watchpoint_clear),
+        Method::DebugLoadDebugInfo => debug::load_debug_info_job(caller, request),
         Method::FlashProgram => flash::program_job(caller, request),
         Method::FlashErase => authorized_worker_command(caller, request, flash::erase),
         Method::RttSubscribe => rtt::subscribe(state, credential, request),

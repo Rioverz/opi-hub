@@ -11,11 +11,11 @@ use opi_crash::private::{FolderKind, PrivateFolder};
 use opi_identity::Fingerprint;
 use opi_protocol::{
     CONNECT_BOUND, Call, CallBound, ErrorReason, GetSessionStatus, HubBounds, HubNegotiate,
-    HubNegotiateParams, HubNegotiateResult, HubStopCause, JSONRPC_VERSION, Liveness, Method,
-    MethodBudgets, OPERATOR_TOKEN_FILE, PENDING_REQUEST_LIMIT, RPC_API_VERSION, RpcErrorData,
-    RpcId, RpcRequest, RunState, SessionAttach, SessionAttachParams, SessionAttachResult,
-    SessionId, SessionReadParams, SessionSnapshot, SessionSubscribe, TargetTransport,
-    honours_start_within,
+    HubNegotiateParams, HubNegotiateResult, HubStopCause, JSONRPC_VERSION, Liveness,
+    MAX_REQUEST_MESSAGE_BYTES, Method, MethodBudgets, OPERATOR_TOKEN_FILE, PENDING_REQUEST_LIMIT,
+    RPC_API_VERSION, RpcErrorData, RpcId, RpcRequest, RunState, SessionAttach, SessionAttachParams,
+    SessionAttachResult, SessionId, SessionReadParams, SessionSnapshot, SessionSubscribe,
+    TargetTransport, honours_start_within,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -668,6 +668,14 @@ impl Client {
                 .map(|start_within| u64::try_from(start_within.as_millis()).unwrap_or(u64::MAX)),
         };
         let text = serde_json::to_string(&request).map_err(encode)?;
+        // Longer text would end the connection at opi-hub
+        if text.len() > MAX_REQUEST_MESSAGE_BYTES {
+            return Err(ClientError::transport(Fault::TooLong {
+                method,
+                size: text.len(),
+                limit: MAX_REQUEST_MESSAGE_BYTES,
+            }));
+        }
         let slot = Arc::clone(&self.slots)
             .acquire_owned()
             .await

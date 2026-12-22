@@ -1,0 +1,9 @@
+{
+  "body": {
+    "command": "load_debug_info",
+    "elf_path": "/srv/opi/state/images/.tmpQ7r2Lw"
+  },
+  "generation": 1,
+  "request_id": 29,
+  "version": 20
+}

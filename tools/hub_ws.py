@@ -24,7 +24,7 @@ CALL_TIMEOUT_S = 20
 NOTIFICATION_TIMEOUT_S = 5
 # opi-hub access record in its run folder, or the data dir when named
 ACCESS_KEY_FILE = "access.key"
-CLIENT_API_VERSION = "0.2.0"
+CLIENT_API_VERSION = "0.3.0"
 
 # Methods a client sends unless the caller allows others
 # Writes, flash, resets, probe config forbidden (refused pre-encoding)

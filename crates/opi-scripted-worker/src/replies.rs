@@ -61,6 +61,25 @@ pub(crate) fn scripted_error(code: WorkerErrorCode) -> WorkerReply {
     }
 }
 
+// First bytes of every ELF file
+const ELF_MAGIC: &[u8] = b"\x7fELF";
+
+// Load answer with file length, no parse
+// File without ELF magic refused (as production refuses non-ELF)
+fn load_debug_info(elf_path: &str) -> WorkerReply {
+    match std::fs::read(elf_path) {
+        Ok(bytes) if bytes.starts_with(ELF_MAGIC) => WorkerReply::DebugInfoLoaded {
+            elf_bytes: bytes.len() as u64,
+        },
+        Ok(_) => scripted_error(WorkerErrorCode::InvalidDebugInfo),
+        Err(error) => WorkerReply::Error {
+            code: WorkerErrorCode::ImageStagingFailed,
+            message: format!("debug info file not read: {error}"),
+            target_state_uncertain: TargetStateKnowledge::Known,
+        },
+    }
+}
+
 // Command log holds this line (a worker before this one wrote it)
 pub(crate) fn logged(path: Option<&std::path::Path>, line: &str) -> bool {
     path.and_then(|path| std::fs::read_to_string(path).ok())
@@ -729,6 +748,7 @@ impl ScriptedAdapter {
             WorkerCommand::RttAttach { .. } => self.rtt_attach(),
             WorkerCommand::RttPoll { channel, max_bytes } => self.rtt_poll(channel, max_bytes),
             WorkerCommand::RttWrite { channel, data } => self.rtt_write(channel, &data),
+            WorkerCommand::LoadDebugInfo { elf_path } => load_debug_info(&elf_path),
             WorkerCommand::BreakpointSet { .. }
             | WorkerCommand::BreakpointClear { .. }
             | WorkerCommand::WatchpointSet { .. }
@@ -1277,6 +1297,7 @@ pub(crate) fn flash_stages(command: &WorkerCommand) -> Vec<FlashStage> {
         | WorkerCommand::Status
         | WorkerCommand::RttAttach { .. }
         | WorkerCommand::RttPoll { .. }
-        | WorkerCommand::RttWrite { .. } => Vec::new(),
+        | WorkerCommand::RttWrite { .. }
+        | WorkerCommand::LoadDebugInfo { .. } => Vec::new(),
     }
 }

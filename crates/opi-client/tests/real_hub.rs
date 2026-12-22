@@ -2911,3 +2911,173 @@ async fn a_call_queued_behind_a_read_its_worker_deadline_ends_is_answered_not_ti
     assert_eq!(commands(&log, "reset"), 1, "{:?}", logged(&log));
     client.close().await;
 }
+
+// Debug info load sends ELF as base64, returns worker length
+// Non-ELF gives hub invalid_debug_info refusal unchanged
+#[tokio::test]
+async fn load_debug_info_sends_base64_and_returns_the_elf_length() {
+    // Base64 of ELF bytes below
+    const ELF_TEXT: &str = "f0VMRgEBAQClpaWl";
+    let elf = b"\x7fELF\x01\x01\x01\x00\xa5\xa5\xa5\xa5";
+    let (_hub, client, frames) = on_hub("success", "agent-a").await;
+    let (session, _) =
+        bounded(client.attach(SCRIPTED_PROBE, Some("STM32F072RB"), None, true, None))
+            .await
+            .unwrap();
+    let loaded = bounded(session.load_debug_info(elf)).await.unwrap();
+    assert_eq!(loaded.elf_bytes, 12);
+    let sent = sent_request(&frames.lock().unwrap(), "debug.load_debug_info");
+    assert_eq!(sent["params"]["elf"], ELF_TEXT, "{sent}");
+    assert_eq!(
+        sent["params"]["session_id"],
+        session.id().to_string(),
+        "{sent}"
+    );
+    let refused = bounded(session.load_debug_info(b"not an ELF"))
+        .await
+        .expect_err("a non-ELF loaded");
+    assert_eq!(code_of(&refused), ErrorCode::InvalidState, "{refused}");
+    assert_eq!(
+        data_of(&refused).code.as_deref(),
+        Some("invalid_debug_info"),
+        "{refused}"
+    );
+    assert!(data_of(&refused).detail.is_some(), "{refused}");
+    client.close().await;
+}
+
+// Length of last request text of method the client sent
+fn last_sent_len(frames: &Mutex<Frames>, method: &str) -> usize {
+    frames
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(direction, _)| *direction == Direction::Sent)
+        .filter(|(_, text)| serde_json::from_str::<Value>(text).unwrap()["method"] == method)
+        .map(|(_, text)| text.len())
+        .next_back()
+        .unwrap_or_else(|| panic!("no {method} request was sent"))
+}
+
+fn sent_of(frames: &Mutex<Frames>, method: &str) -> usize {
+    frames
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(direction, text)| {
+            *direction == Direction::Sent
+                && serde_json::from_str::<Value>(text).unwrap()["method"] == method
+        })
+        .count()
+}
+
+// Local refusal of an over-limit request (nothing sent)
+fn assert_too_long(error: &ClientError, method: &str) {
+    assert!(matches!(error, ClientError::Transport(_)), "{error:?}");
+    let text = error.to_string();
+    for part in [
+        method.to_owned(),
+        format!("{}", opi_protocol::MAX_REQUEST_MESSAGE_BYTES),
+        "nothing was sent".to_owned(),
+    ] {
+        assert!(text.contains(&part), "{part:?} not in {text:?}");
+    }
+}
+
+// Largest fitting load is answered, 3 bytes more and an over-limit
+// program are refused locally, unsent, and the connection stays
+#[tokio::test]
+async fn a_request_over_the_message_limit_is_refused_before_sending_and_the_connection_stays() {
+    use opi_protocol::MAX_REQUEST_MESSAGE_BYTES;
+    // 12 bytes, 16 base64 chars
+    let probe = b"\x7fELF\x01\x01\x01\x00\xa5\xa5\xa5\xa5";
+    let (_hub, client, frames) = on_hub("success", "agent-a").await;
+    let (session, _) =
+        bounded(client.attach(SCRIPTED_PROBE, Some("STM32F072RB"), None, true, None))
+            .await
+            .unwrap();
+    bounded(session.load_debug_info(probe)).await.unwrap();
+    let around = last_sent_len(&frames, "debug.load_debug_info") - 16;
+    // Base64 is 4 chars per 3 bytes
+    let fit_bytes = (MAX_REQUEST_MESSAGE_BYTES - around) / 4 * 3;
+    let mut elf = b"\x7fELF".to_vec();
+    elf.resize(fit_bytes, 0x5a);
+    let loaded = bounded(session.load_debug_info(&elf)).await.unwrap();
+    assert_eq!(loaded.elf_bytes, u64::try_from(fit_bytes).unwrap());
+    let fit_len = last_sent_len(&frames, "debug.load_debug_info");
+    assert!(fit_len <= MAX_REQUEST_MESSAGE_BYTES, "{fit_len}");
+    assert!(fit_len + 4 > MAX_REQUEST_MESSAGE_BYTES, "{fit_len}");
+
+    elf.resize(fit_bytes + 3, 0x5a);
+    let loads_before = sent_of(&frames, "debug.load_debug_info");
+    let refused = bounded(session.load_debug_info(&elf))
+        .await
+        .expect_err("an over-limit load was sent");
+    assert_too_long(&refused, "debug.load_debug_info");
+    let image = vec![0x5a; MAX_REQUEST_MESSAGE_BYTES];
+    let refused = bounded(session.program(ImageFormat::Raw, image, Some(FLASH), None))
+        .await
+        .expect_err("an over-limit program was sent");
+    assert_too_long(&refused, "flash.program");
+    // Program subscribes first, but refused texts are never sent
+    assert_eq!(sent_of(&frames, "debug.load_debug_info"), loads_before);
+    assert_eq!(sent_of(&frames, "flash.program"), 0);
+
+    let block = bounded(session.read_memory(RAM, 4, None)).await.unwrap();
+    assert_eq!(block.address, RAM);
+    client.close().await;
+}
+
+// Image bytes and base address whose program text is len bytes, from
+// a sent text of empty-ish image and FLASH (address digits fix length)
+fn program_shape(sent_len: usize, len: usize) -> (usize, u64) {
+    let flash_digits = FLASH.to_string().len();
+    let rest = sent_len - 4 - flash_digits;
+    let chars = (len - rest - flash_digits) / 4;
+    let digits = len - rest - chars * 4;
+    let address = 10_u64.pow(u32::try_from(digits - 1).unwrap());
+    (chars * 3, address)
+}
+
+// Program text of exactly the limit is sent, one byte more is refused
+// locally with nothing sent
+#[tokio::test]
+async fn a_program_one_byte_over_the_message_limit_is_refused_and_the_limit_is_sent() {
+    use opi_protocol::MAX_REQUEST_MESSAGE_BYTES;
+    let (_hub, client, frames) = on_hub("success", "agent-a").await;
+    let (session, _) =
+        bounded(client.attach(SCRIPTED_PROBE, Some("STM32F072RB"), None, true, None))
+            .await
+            .unwrap();
+    // 3 bytes, 4 base64 chars
+    bounded(session.program(ImageFormat::Raw, vec![0x5a; 3], Some(FLASH), None))
+        .await
+        .unwrap();
+    let small = last_sent_len(&frames, "flash.program");
+
+    let (bytes, address) = program_shape(small, MAX_REQUEST_MESSAGE_BYTES + 1);
+    let refused =
+        bounded(session.program(ImageFormat::Raw, vec![0x5a; bytes], Some(address), None))
+            .await
+            .expect_err("a program one byte over the limit was sent");
+    assert_too_long(&refused, "flash.program");
+    assert!(
+        refused
+            .to_string()
+            .contains(&format!("{}", MAX_REQUEST_MESSAGE_BYTES + 1)),
+        "{refused}"
+    );
+    assert_eq!(sent_of(&frames, "flash.program"), 1);
+
+    let (bytes, address) = program_shape(small, MAX_REQUEST_MESSAGE_BYTES);
+    let at_limit =
+        bounded(session.program(ImageFormat::Raw, vec![0x5a; bytes], Some(address), None)).await;
+    assert_eq!(sent_of(&frames, "flash.program"), 2, "{at_limit:?}");
+    assert_eq!(
+        last_sent_len(&frames, "flash.program"),
+        MAX_REQUEST_MESSAGE_BYTES
+    );
+    let block = bounded(session.read_memory(RAM, 4, None)).await.unwrap();
+    assert_eq!(block.address, RAM);
+    client.close().await;
+}
