@@ -138,6 +138,8 @@ pub(super) struct Runtime<W> {
     // Serial verdict of the claim (rebuilt door takes the same port rule)
     pub(super) probe_serial: ProbeSerial,
     pub(super) rtt: RttSession,
+    // Re-attach try owed after a failed one (session stays recovering)
+    pub(super) reattach_retry: Option<ReattachRetry<W>>,
 }
 
 /// Status exchange claimed on worker slot

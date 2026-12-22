@@ -123,7 +123,7 @@ fn an_unknown_scenario_is_refused_with_the_known_names() {
 }
 
 // Every command-line name in ALL order
-const TODAYS_NAMES: [&str; 113] = [
+const TODAYS_NAMES: [&str; 114] = [
     "attach-block-once",
     "block-on-detach",
     "crash",
@@ -237,6 +237,7 @@ const TODAYS_NAMES: [&str; 113] = [
     "stall-in-verify",
     "timeout-on-later-status",
     "slow-exit",
+    "crash-on-read-reattach-fails-twice",
 ];
 
 // Names and order unchanged, round trip, exactly four pinned
@@ -385,6 +386,7 @@ fn all_lists_every_scenario_exactly_once() {
             Scenario::StallInVerify => 110,
             Scenario::TimeoutOnLaterStatus => 111,
             Scenario::SlowExit => 112,
+            Scenario::CrashOnReadReattachFailsTwice => 113,
         }
     };
     let mut seen = vec![false; Scenario::ALL.len()];

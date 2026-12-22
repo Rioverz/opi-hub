@@ -55,7 +55,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let folders = opi_identity::HubFolders::check(&directories.run_dir, &directories.state_dir)?;
     // Config read once folders pass checks, before lock, bind or log
-    let hub_config = hub_config::read(&directories.state_dir)?;
+    let (hub_config, reattach_tries) = hub_config::read_all(&directories.state_dir)?;
     let state_found = folders.state.found();
     let (state_folder, run_folder) = (folders.state.try_clone()?, folders.run.try_clone()?);
     let mut guard = InstanceGuard::acquire_in(folders.run)?;
@@ -95,6 +95,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     )
     .with_directories(directories.discovery_path(), directories.log_dir.clone())
     .with_session_budget(hub_config.session_budget)
+    .with_reattach_tries(reattach_tries)
     .with_hub_log(hub_log)
     .with_log_values(cli.log_values)
     .with_unattended_takeover(cli.allow_unattended_takeover)
@@ -496,7 +497,7 @@ mod hub_config {
     use std::io;
     use std::path::{Path, PathBuf};
 
-    use opi_hub::{SESSION_LOG_BUDGET_BYTES, SESSION_LOG_SEGMENT_BYTES};
+    use opi_hub::{MAX_REATTACH_TRIES, SESSION_LOG_BUDGET_BYTES, SESSION_LOG_SEGMENT_BYTES};
     use serde_json::Value;
 
     /// opi-hub config file name in the state folder
@@ -510,18 +511,40 @@ mod hub_config {
         pub(crate) source: Option<PathBuf>,
     }
 
+    // Re-attach tries when the key is absent (the one try, no retry)
+    const DEFAULT_REATTACH_TRIES: u32 = 1;
+
     /// Read state_dir/hub-config.json (strict, every key known)
     ///
     ///   return: error names the file and the dotted key
+    #[cfg(test)]
     pub(crate) fn read(state_dir: &Path) -> Result<HubConfig, String> {
+        read_all(state_dir).map(|(config, _)| config)
+    }
+
+    /// Re-attach tries after a link loss in state_dir/hub-config.json
+    ///
+    ///   return: 1 when absent, errors as `read`
+    #[cfg(test)]
+    pub(crate) fn reattach_tries(state_dir: &Path) -> Result<u32, String> {
+        read_all(state_dir).map(|(_, tries)| tries)
+    }
+
+    /// Whole file in one read: settings and re-attach tries
+    ///
+    ///   return: errors as `read`
+    pub(crate) fn read_all(state_dir: &Path) -> Result<(HubConfig, u32), String> {
         let path = state_dir.join(HUB_CONFIG_FILE);
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(HubConfig {
-                    session_budget: SESSION_LOG_BUDGET_BYTES,
-                    source: None,
-                });
+                return Ok((
+                    HubConfig {
+                        session_budget: SESSION_LOG_BUDGET_BYTES,
+                        source: None,
+                    },
+                    DEFAULT_REATTACH_TRIES,
+                ));
             }
             Err(error) => return Err(format!("cannot read {} ({error})", path.display())),
         };
@@ -532,7 +555,23 @@ mod hub_config {
             session_budget: SESSION_LOG_BUDGET_BYTES,
             source: None,
         };
-        if let Some(logging) = only_key(&root, "", "logging", &shown)?
+        let sections = only_keys(&root, "", &["logging", "recovery"], &shown)?;
+        let mut tries = DEFAULT_REATTACH_TRIES;
+        if let Some(recovery) = sections.get("recovery")
+            && let Some(value) = only_key(recovery, "recovery", "reattach_tries", &shown)?
+        {
+            tries = value
+                .as_u64()
+                .filter(|tries| (1..=u64::from(MAX_REATTACH_TRIES)).contains(tries))
+                .and_then(|tries| u32::try_from(tries).ok())
+                .ok_or_else(|| {
+                    format!(
+                        "{shown}: recovery.reattach_tries must be an integer \
+                         from 1 to {MAX_REATTACH_TRIES}"
+                    )
+                })?;
+        }
+        if let Some(logging) = sections.get("logging")
             && let Some(files) = only_key(logging, "logging", "session_files", &shown)?
             && let Some(value) =
                 only_key(files, "logging.session_files", "max_total_bytes", &shown)?
@@ -548,7 +587,7 @@ mod hub_config {
                 })?;
             config.source = Some(path);
         }
-        Ok(config)
+        Ok((config, tries))
     }
 
     // Object at dotted path with only the one known key (empty for root)
@@ -559,6 +598,16 @@ mod hub_config {
         key: &str,
         shown: &impl Display,
     ) -> Result<Option<&'a Value>, String> {
+        only_keys(value, dotted, &[key], shown).map(|map| map.get(key))
+    }
+
+    // Object at dotted path with only known keys (empty for root)
+    fn only_keys<'a>(
+        value: &'a Value,
+        dotted: &str,
+        keys: &[&str],
+        shown: &impl Display,
+    ) -> Result<&'a serde_json::Map<String, Value>, String> {
         let Some(map) = value.as_object() else {
             let what = if dotted.is_empty() {
                 "the file"
@@ -567,14 +616,14 @@ mod hub_config {
             };
             return Err(format!("{shown}: {what} must be a JSON object"));
         };
-        if let Some(unknown) = map.keys().find(|name| *name != key) {
+        if let Some(unknown) = map.keys().find(|name| !keys.contains(&name.as_str())) {
             return Err(if dotted.is_empty() {
                 format!("{shown}: unknown key {unknown}")
             } else {
                 format!("{shown}: unknown key {dotted}.{unknown}")
             });
         }
-        Ok(map.get(key))
+        Ok(map)
     }
 
     /// opi-hub log start line on session file budget and its source

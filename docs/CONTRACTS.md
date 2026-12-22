@@ -43,10 +43,12 @@ Contract, within 1.x:
     exit codes (today: `opi-cli/docs/configuration.md`, "Variables and files"; `opi-cli/docs/errors.md`,
     "The JSON document" and "Error names"; `opi-cli/docs/exit-codes.md`).
   - Ordinary human-readable output is not contract.
-- **opi-hub config file:** `hub-config.json` in the hub data folder (the state folder), JSON. Its one key,
-  `logging.session_files.max_total_bytes`, is the session files' total size limit in bytes, an integer of at least
-  8 MiB (default 2 GiB without the file). Reading is strict: an unknown key, a bad value or bad JSON refuses the start
-  (today: `docs/session-files.md`, "Size limit" and "Change the limit").
+- **opi-hub config file:** `hub-config.json` in the hub data folder (the state folder), JSON. Its key
+  `logging.session_files.max_total_bytes` is the session files' total size limit in bytes, an integer of at least
+  8 MiB (default 2 GiB without the file). Its key `recovery.reattach_tries` is the re-attach tries after a link loss,
+  an integer from 1 to 5 (default 1). Reading is strict: an unknown key, a bad value or bad JSON refuses the start
+  (today: `docs/session-files.md`, "Size limit" and "Change the limit"; `docs/run.md`, "Re-attach after a link
+  loss").
 - **Session files:** the folder, file names, header `format` and reader rules in section 10.
 - **opi-hub discovery and connection:** the default address or socket, the Origin policy, the discovery file, and how a
   client finds or starts the hub (today: `opi-cli/docs/configuration.md`, "Which hub" and "Auto-start").

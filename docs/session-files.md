@@ -32,7 +32,7 @@ These deletes are silent. The hub warns once when it is over the limit with noth
 
 ## Change the limit
 
-Set the limit in `hub-config.json` in the hub data folder (the state folder). Its one key is `logging.session_files.max_total_bytes`, an integer of at least 8 MiB. Without the file the default holds.
+Set the limit in `hub-config.json` in the hub data folder (the state folder). The limit's key is `logging.session_files.max_total_bytes`, an integer of at least 8 MiB. Without the file the default holds.
 
 The file is read strictly: an unknown key, a bad value or bad JSON refuses the start, naming the file and the key. For a soak that keeps 10 GiB:
 

@@ -13654,3 +13654,498 @@ fn a_rebuilt_worker_answers_a_stack_trace_with_no_debug_info() {
     assert_eq!(state_of(&hub, session), SessionState::Connected);
     assert!(refused(trace(&mut hub, 64)).contains("NoDebugInfo"));
 }
+
+// Re-attach tries after a link loss (recovery.reattach_tries)
+
+use super::recovery::REATTACH_RETRY_INTERVAL;
+
+fn attaches_in(commands: &[WorkerCommand]) -> usize {
+    commands
+        .iter()
+        .filter(|command| matches!(command, WorkerCommand::Attach { .. }))
+        .count()
+}
+
+fn attach_count(hub: &TestHub<ScriptedDiscoverySource, ScriptedWorkerFactory>) -> usize {
+    attaches_in(&hub.workers.script().commands())
+}
+
+fn failing(code: WorkerErrorCode) -> WorkerError {
+    WorkerError::Typed {
+        code,
+        message: "scripted link loss".into(),
+        target_state_uncertain: TargetStateKnowledge::Known,
+    }
+}
+
+// Session on probe a whose hub tries the re-attach `tries` times
+fn session_with_tries(
+    tries: u32,
+    owner: &ConnectionCredential,
+) -> (
+    TestHub<ScriptedDiscoverySource, ScriptedWorkerFactory>,
+    SessionId,
+) {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    hub.set_reattach_tries(tries);
+    let session = attached_session(&mut hub, owner);
+    (hub, session)
+}
+
+// Poll a recovering session as its poll thread does until it settles
+// Returns the time of each poll that sent an attach
+fn poll_until_settled(
+    hub: &mut TestHub<ScriptedDiscoverySource, ScriptedWorkerFactory>,
+    session: SessionId,
+) -> Vec<Instant> {
+    let deadline =
+        Instant::now() + (REATTACH_RETRY_INTERVAL + Duration::from_secs(1)) * MAX_REATTACH_TRIES;
+    let mut tries = Vec::new();
+    while state_of(hub, session) == SessionState::Recovering {
+        assert!(Instant::now() < deadline, "session still recovering");
+        std::thread::sleep(Duration::from_millis(20));
+        let before = attach_count(hub);
+        let mut access = &mut *hub;
+        let _ = exchange_poll(&mut access, session);
+        if attach_count(hub) > before {
+            tries.push(Instant::now());
+        }
+    }
+    tries
+}
+
+// One poll once the next try is due (an owed try runs, none else)
+fn poll_when_due(
+    hub: &mut TestHub<ScriptedDiscoverySource, ScriptedWorkerFactory>,
+    session: SessionId,
+) {
+    std::thread::sleep(REATTACH_RETRY_INTERVAL + Duration::from_millis(100));
+    let mut access = &mut *hub;
+    let _ = exchange_poll(&mut access, session);
+}
+
+// No key: one try, as before the key existed; a later poll tries nothing
+#[test]
+fn without_the_key_a_failed_repeat_detaches_after_one_try() {
+    for tries in [None, Some(1)] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        if let Some(tries) = tries {
+            hub.set_reattach_tries(tries);
+        }
+        let owner = ConnectionCredential::issue();
+        let session = attached_session(&mut hub, &owner);
+        hub.workers
+            .script()
+            .fail_next_attaches(2, WorkerErrorCode::ProbeFailed);
+        let from = sent_count(&hub);
+        let starts = hub.workers.starts();
+        let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+        assert_eq!(state_of(&hub, session), SessionState::Detached, "{tries:?}");
+        assert!(
+            matches!(
+                hub.detach_reason(session).unwrap(),
+                Some(ReattachFailure::WorkerFailed { .. })
+            ),
+            "{tries:?}"
+        );
+        poll_when_due(&mut hub, session);
+        assert_eq!(attaches_in(&sent_since(&hub, from)), 1, "{tries:?}");
+        assert_eq!(hub.workers.starts(), starts + 1, "{tries:?}");
+    }
+}
+
+// Three tries, two fail: the losing call answers after the first, other
+// calls are refused meanwhile, later tries run an interval apart on the
+// poll, the session recovers with one recovery and one state change
+#[test]
+fn a_repeat_that_fails_twice_recovers_on_the_third_try_an_interval_apart() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session) = session_with_tries(3, &owner);
+    let mut subscription = recording(&mut hub);
+    hub.workers
+        .script()
+        .fail_next_attaches(2, WorkerErrorCode::ProbeFailed);
+    let from = sent_count(&hub);
+    let starts = hub.workers.starts();
+    let losing = Instant::now();
+    let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+    let answered = Instant::now();
+    // The losing call waited for one try only, never for an interval
+    assert!(answered - losing < REATTACH_RETRY_INTERVAL);
+    assert_eq!(state_of(&hub, session), SessionState::Recovering);
+    assert_eq!(attaches_in(&sent_since(&hub, from)), 1);
+    let between = sent_count(&hub);
+    let refused = test_driver::execute_command(
+        &mut hub,
+        session,
+        &owner,
+        Method::DebugReadMemory,
+        read_command(),
+    );
+    assert!(
+        matches!(refused, Err(SessionError::TargetRecovering)),
+        "{refused:?}"
+    );
+    assert_eq!(sent_count(&hub), between);
+    let tries = poll_until_settled(&mut hub, session);
+    assert_eq!(state_of(&hub, session), SessionState::Connected);
+    assert_eq!(tries.len(), 2);
+    assert!(tries[0] - answered >= REATTACH_RETRY_INTERVAL);
+    assert!(tries[1] - tries[0] >= REATTACH_RETRY_INTERVAL);
+    let sent = sent_since(&hub, from);
+    assert_eq!(attaches_in(&sent), 3);
+    assert!(
+        sent.iter().all(|command| matches!(
+            command,
+            WorkerCommand::Attach { .. } | WorkerCommand::Status
+        )),
+        "{sent:?}"
+    );
+    assert_eq!(hub.workers.starts(), starts + 3);
+    // One recovery event and one state change back for the whole loss
+    let events = hub.poll(&mut subscription).unwrap();
+    let count =
+        |wanted: fn(&SessionEvent) -> bool| events.iter().filter(|event| wanted(event)).count();
+    assert_eq!(
+        count(|event| matches!(event.kind, SessionEventKind::Recovery { .. })),
+        1
+    );
+    assert_eq!(
+        count(|event| matches!(
+            stored_status(event),
+            Some(status) if status.state == SessionState::Connected
+        )),
+        1
+    );
+}
+
+// Every try fails: detached as reattach_failed after exactly the tries,
+// inside (tries - 1) x (interval + one scripted rebuild); none after
+#[test]
+fn a_repeat_that_always_fails_detaches_after_exactly_the_tries() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session) = session_with_tries(3, &owner);
+    hub.workers
+        .script()
+        .fail_next_attaches(10, WorkerErrorCode::ProbeFailed);
+    let from = sent_count(&hub);
+    let losing = Instant::now();
+    let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+    let tries = poll_until_settled(&mut hub, session);
+    let window = losing.elapsed();
+    assert_eq!(state_of(&hub, session), SessionState::Detached);
+    assert!(matches!(
+        hub.detach_reason(session).unwrap(),
+        Some(ReattachFailure::WorkerFailed { .. })
+    ));
+    assert_eq!(tries.len(), 2);
+    assert!(window >= REATTACH_RETRY_INTERVAL * 2, "{window:?}");
+    assert!(
+        window <= (REATTACH_RETRY_INTERVAL + Duration::from_secs(1)) * 2,
+        "{window:?}"
+    );
+    poll_when_due(&mut hub, session);
+    assert_eq!(attaches_in(&sent_since(&hub, from)), 3);
+}
+
+// Loss-class attach codes, target_not_detected, target_attach_failed and
+// a loss-class status are tried again; any other code ends at once
+#[test]
+fn only_a_lost_link_or_an_undetected_target_is_tried_again() {
+    let owner = ConnectionCredential::issue();
+    for code in [
+        WorkerErrorCode::ProbeFailed,
+        WorkerErrorCode::TargetLost,
+        WorkerErrorCode::ProbeDisconnected,
+        WorkerErrorCode::TargetNotDetected,
+        WorkerErrorCode::TargetAttachFailed,
+    ] {
+        let (mut hub, session) = session_with_tries(2, &owner);
+        hub.workers.script().fail_next_attaches(1, code);
+        let from = sent_count(&hub);
+        let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+        assert_eq!(
+            state_of(&hub, session),
+            SessionState::Recovering,
+            "{code:?}"
+        );
+        poll_until_settled(&mut hub, session);
+        assert_eq!(state_of(&hub, session), SessionState::Connected, "{code:?}");
+        assert_eq!(attaches_in(&sent_since(&hub, from)), 2, "{code:?}");
+    }
+    for code in [
+        WorkerErrorCode::ProbeSelectionRequired,
+        WorkerErrorCode::ProbeOpenFailed,
+        WorkerErrorCode::AccessFault,
+        WorkerErrorCode::CoreStateUnknown,
+    ] {
+        let (mut hub, session) = session_with_tries(3, &owner);
+        hub.workers.script().fail_next_attaches(1, code);
+        let from = sent_count(&hub);
+        let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+        assert_eq!(state_of(&hub, session), SessionState::Detached, "{code:?}");
+        poll_when_due(&mut hub, session);
+        assert_eq!(attaches_in(&sent_since(&hub, from)), 1, "{code:?}");
+    }
+    // The replacement's status: a lost link is tried again, others end
+    let (mut hub, session) = session_with_tries(2, &owner);
+    hub.workers
+        .script()
+        .set_status(Err(failing(WorkerErrorCode::ProbeFailed)));
+    let from = sent_count(&hub);
+    let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+    assert_eq!(state_of(&hub, session), SessionState::Recovering);
+    hub.workers.script().set_status(Ok(WorkerReply::Status {
+        run_state: WorkerRunState::Running,
+        stop_reason: None,
+        reset_seen: false,
+    }));
+    poll_until_settled(&mut hub, session);
+    assert_eq!(state_of(&hub, session), SessionState::Connected);
+    assert_eq!(attaches_in(&sent_since(&hub, from)), 2);
+    let (mut hub, session) = session_with_tries(3, &owner);
+    hub.workers.script().set_status(Err(WorkerError::Timeout));
+    let from = sent_count(&hub);
+    let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+    assert_eq!(state_of(&hub, session), SessionState::Detached);
+    poll_when_due(&mut hub, session);
+    assert_eq!(attaches_in(&sent_since(&hub, from)), 1);
+}
+
+// A replacement that does not start is tried again while tries are left;
+// on the last try the session detaches as worker_start_failed
+#[test]
+fn a_replacement_that_does_not_start_is_tried_again_and_ends_start_failed() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session) = session_with_tries(3, &owner);
+    hub.workers
+        .script()
+        .fail_next_attaches(1, WorkerErrorCode::ProbeFailed);
+    let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+    hub.workers.script().set_start_fails(true);
+    poll_when_due(&mut hub, session);
+    assert_eq!(state_of(&hub, session), SessionState::Recovering);
+    hub.workers.script().set_start_fails(false);
+    poll_until_settled(&mut hub, session);
+    assert_eq!(state_of(&hub, session), SessionState::Connected);
+
+    let (mut hub, session) = session_with_tries(2, &owner);
+    hub.workers
+        .script()
+        .fail_next_attaches(1, WorkerErrorCode::ProbeFailed);
+    let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+    hub.workers.script().set_start_fails(true);
+    poll_until_settled(&mut hub, session);
+    assert_eq!(state_of(&hub, session), SessionState::Detached);
+    assert!(matches!(
+        hub.detach_reason(session).unwrap(),
+        Some(ReattachFailure::WorkerStartFailed { .. })
+    ));
+}
+
+// Facts mismatch, a probe needing a replug and a spent crash budget end
+// after one try (or none) whatever the key says
+#[test]
+fn final_causes_detach_after_one_try_whatever_the_key_says() {
+    let owner = ConnectionCredential::issue();
+    for attach in [ScriptedAttach::OtherTarget, ScriptedAttach::OtherFacts] {
+        let (mut hub, session) = session_with_tries(3, &owner);
+        hub.workers.script().set_attach(attach);
+        let from = sent_count(&hub);
+        let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+        assert_eq!(state_of(&hub, session), SessionState::Detached);
+        assert!(!matches!(
+            hub.detach_reason(session).unwrap(),
+            Some(ReattachFailure::WorkerFailed { .. })
+        ));
+        poll_when_due(&mut hub, session);
+        assert_eq!(attaches_in(&sent_since(&hub, from)), 1);
+    }
+    // A probe marked for a replug ends the session at its first try
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let marks = crate::worker::ProbeMarks::default();
+    let plain = std::mem::replace(&mut *hub, SessionHub::new());
+    *hub = plain.with_probe_marks(marks.clone());
+    hub.set_reattach_tries(3);
+    let session = attached_session(&mut hub, &owner);
+    // The kill left the probe wedged and its recovery open failed (the
+    // worker driver marks that; the scripted factory does not)
+    marks.killed("a", crate::worker::KillPath::Crash);
+    marks.opened("a", &Err(WorkerError::Crashed));
+    hub.workers
+        .script()
+        .fail_next_attaches(3, WorkerErrorCode::ProbeFailed);
+    let from = sent_count(&hub);
+    let _ = test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed);
+    assert_eq!(state_of(&hub, session), SessionState::Detached);
+    assert!(matches!(
+        hub.detach_reason(session).unwrap(),
+        Some(ReattachFailure::ProbeNeedsReplug { .. })
+    ));
+    poll_when_due(&mut hub, session);
+    assert_eq!(attaches_in(&sent_since(&hub, from)), 1);
+    // Crash past the restart budget starts no replacement at all
+    let (mut hub, session) = session_with_tries(3, &owner);
+    hub.crash_rebuilds = Some(0);
+    let starts = hub.workers.starts();
+    let _ = test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed);
+    assert!(matches!(
+        hub.detach_reason(session).unwrap(),
+        Some(ReattachFailure::RestartBudgetSpent { .. })
+    ));
+    poll_when_due(&mut hub, session);
+    assert_eq!(hub.workers.starts(), starts);
+}
+
+// A loss after a write, a breakpoint set or during a flash: the tries
+// send attach and status only, the lost command is never sent again
+#[test]
+fn the_tries_never_replay_a_write_a_breakpoint_or_a_flash() {
+    let owner = ConnectionCredential::issue();
+    let write = WorkerCommand::WriteMemory {
+        address: 0x2000_0000,
+        data: vec![0x5a],
+        access_width: None,
+    };
+    let breakpoint = WorkerCommand::BreakpointSet {
+        address: 0x10,
+        kind: BreakpointKind::Hardware,
+    };
+    for (method, command) in [
+        (Method::DebugWriteMemory, write),
+        (Method::DebugSetBreakpoint, breakpoint),
+        (Method::FlashProgram, program_command()),
+    ] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        hub.set_reattach_tries(3);
+        // Facts with breakpoint units, so the set is taken; every attach
+        // reports the same facts
+        hub.workers.script().set_attach(ScriptedAttach::OtherFacts);
+        let session = attached_session(&mut hub, &owner);
+        hub.workers
+            .script()
+            .fail_next_attaches(2, WorkerErrorCode::ProbeFailed);
+        let from = sent_count(&hub);
+        if method == Method::FlashProgram {
+            // The flash itself is lost and starts the rebuild
+            hub.workers.script().set_lose_commands(true);
+            let _ =
+                test_driver::execute_command(&mut hub, session, &owner, method, command.clone());
+            hub.workers.script().set_lose_commands(false);
+        } else {
+            test_driver::execute_command(&mut hub, session, &owner, method, command.clone())
+                .unwrap();
+            let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+        }
+        poll_until_settled(&mut hub, session);
+        assert_eq!(
+            state_of(&hub, session),
+            SessionState::Connected,
+            "{method:?}"
+        );
+        let sent = sent_since(&hub, from);
+        assert_eq!(
+            sent.iter().filter(|sent| **sent == command).count(),
+            1,
+            "{method:?}: {sent:?}"
+        );
+        assert_eq!(attaches_in(&sent), 3, "{method:?}");
+        let first = sent.iter().position(|sent| *sent == command).unwrap();
+        assert!(
+            sent[first + 1..]
+                .iter()
+                .all(|later| matches!(later, WorkerCommand::Attach { .. } | WorkerCommand::Status)),
+            "{method:?}: {sent:?}"
+        );
+    }
+}
+
+// Under reset, a recovery on the third try reports Reset and an epoch
+// above the reset, with one recovery event for the whole loss
+#[test]
+fn a_recovery_under_reset_after_three_tries_reports_the_reset_once() {
+    let under_reset = WorkerCommand::Attach {
+        target: Some("STM32F072RB".into()),
+        transport: Some(opi_protocol::TargetTransport::Swd),
+        under_reset: true,
+        speed_khz: None,
+    };
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    hub.set_reattach_tries(3);
+    let halted = Ok(WorkerReply::Status {
+        run_state: WorkerRunState::Halted,
+        stop_reason: Some(StopReason::UserHalt),
+        reset_seen: false,
+    });
+    hub.workers.script().set_status(halted);
+    let session = test_driver::attach_target(&mut hub, "a", &owner, under_reset).unwrap();
+    let (_, epoch) = epochs(&hub, session);
+    let mut subscription = recording(&mut hub);
+    hub.workers
+        .script()
+        .fail_next_attaches(2, WorkerErrorCode::ProbeFailed);
+    let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+    let tries = poll_until_settled(&mut hub, session);
+    assert_eq!(tries.len(), 2);
+    assert_eq!(state_of(&hub, session), SessionState::Connected);
+    assert_eq!(
+        execution_of_session(&hub, session),
+        CoreExecution::Halted {
+            stop_reason: StopReason::Reset
+        }
+    );
+    assert!(epochs(&hub, session).1 > epoch);
+    let events = hub.poll(&mut subscription).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event.kind, SessionEventKind::Recovery { .. }))
+            .count(),
+        1
+    );
+}
+
+// Each later try's start is on the hub log with its own number of the
+// tries (D3), one line per try, in order
+#[test]
+fn each_later_try_logs_its_own_number_of_the_tries() {
+    if std::env::var_os(REBUILD_LINE_CHILD).is_some() {
+        let owner = ConnectionCredential::issue();
+        let (mut hub, session) = session_with_tries(3, &owner);
+        hub.workers
+            .script()
+            .fail_next_attaches(10, WorkerErrorCode::ProbeFailed);
+        eprintln!("case tries session {session}");
+        let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+        poll_until_settled(&mut hub, session);
+        assert_eq!(state_of(&hub, session), SessionState::Detached);
+        eprintln!("case tries done");
+        return;
+    }
+    let stderr = crate::test_child::child_stderr(
+        "sessions::tests::each_later_try_logs_its_own_number_of_the_tries",
+        REBUILD_LINE_CHILD,
+        crate::test_child::CHILD_BOUND,
+        true,
+    );
+    let start = stderr.find("case tries session ").expect(&stderr);
+    let end = stderr.find("case tries done").expect(&stderr);
+    let session = stderr[start..].lines().next().unwrap()["case tries session ".len()..].trim();
+    let started: Vec<&str> = stderr[start..end]
+        .lines()
+        .filter_map(|line| {
+            line.find("rebuild: session ")
+                .map(|at| line[at..].trim_end())
+        })
+        .filter(|line| line.ends_with(" of 3"))
+        .collect();
+    assert_eq!(
+        started,
+        [
+            format!("rebuild: session {session} try 2 of 3"),
+            format!("rebuild: session {session} try 3 of 3"),
+        ],
+        "{stderr}"
+    );
+}

@@ -99,6 +99,8 @@ pub(crate) enum RebuildOutcome {
     StartFailed,
     // Session closed during rebuild
     Closed,
+    // Try failed, the next one owed (session stays recovering)
+    Retrying,
 }
 
 impl RebuildOutcome {
@@ -110,6 +112,7 @@ impl RebuildOutcome {
             Self::Failed => "failed",
             Self::StartFailed => "start-failed",
             Self::Closed => "closed",
+            Self::Retrying => "try-failed",
         }
     }
 }
@@ -990,33 +993,79 @@ fn recover_taking<W: SessionWorker>(
         Ok(None) => return (Ok(()), taken),
         Err(error) => return (Err(error), taken),
     };
+    let result = timed_try(hub, session, loss.cause(), |hub, timing| {
+        rebuild(hub, session, &plan, timing)
+    });
+    (result, taken)
+}
+
+// One rebuild try with its recover and timing lines
+fn timed_try<W: SessionWorker, H: HubAccess<W>>(
+    hub: &mut H,
+    session: SessionId,
+    cause: HubLoss,
+    run: impl FnOnce(&mut H, &mut RebuildTiming) -> (Result<(), SessionError>, RebuildOutcome),
+) -> Result<(), SessionError> {
     let started = std::time::Instant::now();
     let mut timing = RebuildTiming::default();
-    let (result, outcome) = rebuild(hub, session, plan, &mut timing);
+    let (result, outcome) = run(hub, &mut timing);
     hub.with(|h| h.rtt_end_if_detached(session));
     let total = started.elapsed();
     crate::lifecycle::hub_log(&recover_line(session, outcome, total));
     if opi_protocol::timing_enabled() {
         crate::lifecycle::hub_log(&rebuild_line(
             opi_protocol::timing_clock_ms(),
-            loss.cause(),
+            cause,
             &timing,
             total,
             outcome,
         ));
     }
-    (result, taken)
+    result
+}
+
+/// Run the re-attach try a recovering session owes, once due
+///
+/// Status poll thread runs it, opi-hub lock free for worker waits
+///   return: true when a try ran
+pub(crate) fn retry_reattach<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+) -> Result<bool, SessionError> {
+    let Some(plan) = hub.with(|h| h.take_due_retry(session))? else {
+        return Ok(false);
+    };
+    crate::lifecycle::hub_log(&format!(
+        "rebuild: session {session} try {} of {}",
+        plan.attempt, plan.attempts
+    ));
+    let cause = plan.cause;
+    timed_try(hub, session, cause, |hub, timing| {
+        reattach_try(hub, session, &plan, timing)
+    })?;
+    Ok(true)
 }
 
 fn rebuild<W: SessionWorker>(
     hub: &mut impl HubAccess<W>,
     session: SessionId,
-    plan: RebuildPlan<W>,
+    plan: &RebuildPlan<W>,
     timing: &mut RebuildTiming,
 ) -> (Result<(), SessionError>, RebuildOutcome) {
     // Old worker releases the probe before the replacement opens it
     // opi-hub lock free, session stays recovering, stop line says how
     let _ = shut_down_closing(hub, &plan.old);
+    reattach_try(hub, session, plan, timing)
+}
+
+// Start a replacement and repeat the attach, then wait or finish
+// A failed try with tries left stops its replacement and waits
+fn reattach_try<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    plan: &RebuildPlan<W>,
+    timing: &mut RebuildTiming,
+) -> (Result<(), SessionError>, RebuildOutcome) {
     // Detach during start ends rebuild quietly (command keeps its own loss)
     let starting = std::time::Instant::now();
     let started = hub.start_rebuild(&plan.probe);
@@ -1024,6 +1073,12 @@ fn rebuild<W: SessionWorker>(
     let replacement = match started {
         Ok(worker) => worker,
         Err(failure) => {
+            // A start failure is always tried again while tries are left
+            if plan.attempt < plan.attempts
+                && let Some(ended) = wait_retry(hub, session, plan, &failure)
+            {
+                return ended;
+            }
             let abandoned = hub.with(|h| {
                 if !h.session_exists(session) {
                     return None;
@@ -1046,9 +1101,23 @@ fn rebuild<W: SessionWorker>(
         }
     };
     let reattaching = std::time::Instant::now();
-    let (reattach, reported) = repeat_attach(&replacement, plan.attach);
+    let (reattach, reported) = repeat_attach(&replacement, plan.attach.clone());
     let tagged = replacement.clone();
     timing.reattach = reattaching.elapsed();
+    // Failed try with tries left stops its replacement before the wait
+    let failed = match (&reattach, &reported) {
+        (Some(Err(error)), _) | (Some(Ok(_)), Some(Err(error))) => Some(error),
+        _ => None,
+    };
+    if plan.attempt < plan.attempts
+        && tried_again(reattach.as_ref(), reported.as_ref())
+        && let Some(error) = failed
+    {
+        let _ = shut_down_closing(hub, &replacement);
+        if let Some(ended) = wait_retry(hub, session, plan, error) {
+            return ended;
+        }
+    }
     // Door bound opi-hub free, only after an attach answered
     let door = matches!(reattach, Some(Ok(_)))
         .then(|| hub.bind_door(session, &plan.probe, &plan.serial))
@@ -1090,6 +1159,30 @@ fn rebuild<W: SessionWorker>(
             (Ok(()), RebuildOutcome::Detached)
         }
         Ok(Err(error)) => (Err(error), RebuildOutcome::Failed),
+    }
+}
+
+// Owe the next try after a failed one (replacement already stopped)
+//   return: None when the session must end with this try
+fn wait_retry<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    plan: &RebuildPlan<W>,
+    error: &WorkerError,
+) -> Option<(Result<(), SessionError>, RebuildOutcome)> {
+    match hub.with(|h| h.retry_later(session, plan.clone())) {
+        Ok(true) => {
+            crate::lifecycle::hub_log(&format!(
+                "rebuild: session {session} try {} of {} failed: {error}, next try in {} ms",
+                plan.attempt,
+                plan.attempts,
+                REATTACH_RETRY_INTERVAL.as_millis()
+            ));
+            Some((Ok(()), RebuildOutcome::Retrying))
+        }
+        Ok(false) => None,
+        // Session closed during the try
+        Err(_) => Some((Ok(()), RebuildOutcome::Closed)),
     }
 }
 
@@ -1167,6 +1260,10 @@ pub(crate) fn exchange_poll<W: SessionWorker>(
     hub: &mut impl HubAccess<W>,
     session: SessionId,
 ) -> Recovered {
+    // An owed re-attach try runs first (the session has no worker)
+    if retry_reattach(hub, session)? {
+        return Ok(());
+    }
     let claimed = hub.with(|h| {
         let pending = h.begin_poll(session)?;
         Ok::<_, SessionError>((pending, h.halted(session)?, h.catch_up_owed(session)?))

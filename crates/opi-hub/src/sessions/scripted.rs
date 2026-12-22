@@ -131,6 +131,8 @@ pub struct WorkerScript {
     detection: Mutex<Option<String>>,
     // Next status fails with core state uncertain (loss), then normal
     lose_status_once: Mutex<bool>,
+    // Attaches left to fail and their code, then attach as set
+    fail_attaches: Mutex<Option<(u32, WorkerErrorCode)>>,
     // Next watched command expires at the driver (not received), then normal
     expire_once: Mutex<bool>,
     // Status answer (None answers running core)
@@ -306,6 +308,19 @@ impl WorkerScript {
         *self.lose_status_once.lock().unwrap() = true;
     }
 
+    /// Next `count` attaches fail with `code` (target known), then as set
+    pub fn fail_next_attaches(&self, count: u32, code: WorkerErrorCode) {
+        *self.fail_attaches.lock().unwrap() = (count > 0).then_some((count, code));
+    }
+
+    // Code of the next scripted attach failure (one fewer left)
+    fn attach_failure(&self) -> Option<WorkerErrorCode> {
+        let mut left = self.fail_attaches.lock().unwrap();
+        let (count, code) = (*left)?;
+        *left = (count > 1).then_some((count - 1, code));
+        Some(code)
+    }
+
     /// Next watched command answers Expired, as past its driver cutoff
     ///
     /// That command is not recorded
@@ -475,6 +490,15 @@ impl WorkerScript {
 
     // Scripted failure (loss first, then refusal with target known)
     fn fails(&self, command: &WorkerCommand) -> Option<WorkerError> {
+        if matches!(command, WorkerCommand::Attach { .. })
+            && let Some(code) = self.attach_failure()
+        {
+            return Some(WorkerError::Typed {
+                code,
+                message: "scripted failed attach".into(),
+                target_state_uncertain: TargetStateKnowledge::Known,
+            });
+        }
         if let Some(code) = self.loses(command) {
             return Some(WorkerError::Typed {
                 code,
