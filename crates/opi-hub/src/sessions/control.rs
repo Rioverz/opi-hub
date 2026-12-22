@@ -5,6 +5,9 @@ use std::time::Instant;
 
 use opi_protocol::{ControlHow, HubBounds, RttScan, RttSubscribed, RttUpChannel, TransferClock};
 
+/// Semihosting feed, refused call count and last exit of a session
+pub(crate) type ConsoleView = (Arc<RttFeed>, u64, Option<SemihostingExit>);
+
 /// Session GDB endpoint (loopback address, label for next GDB to enter)
 ///
 /// Opens at attach and again when a rebuild reattaches
@@ -738,8 +741,58 @@ impl<W: SessionWorker> SessionHub<W> {
         if let Ok(runtime) = self.runtime(session)
             && runtime.phase.state() == SessionState::Detached
         {
-            runtime.rtt.end();
+            runtime.end_feeds();
         }
+    }
+
+    /// Whether session was attached with semihosting
+    pub(crate) fn semihosting_on(&self, session: SessionId) -> bool {
+        self.runtime(session)
+            .is_ok_and(|runtime| runtime.semihosting.is_some())
+    }
+
+    /// Semihosting feed, refused call count and last exit
+    ///
+    ///   return: None when the session was attached without the option
+    pub(crate) fn semihosting_feed(
+        &self,
+        session: SessionId,
+    ) -> Result<Option<ConsoleView>, SessionError> {
+        let runtime = self.runtime(session)?;
+        if runtime.phase.state() == SessionState::Detached {
+            return Err(SessionError::SessionDetached);
+        }
+        Ok(runtime
+            .semihosting
+            .as_ref()
+            .map(|console| (console.feed.clone(), console.unsupported, console.exit)))
+    }
+
+    /// Add a status reply's console report (no console: dropped)
+    pub(crate) fn push_semihosting(&mut self, session: SessionId, report: &SemihostingReport) {
+        let Some(console) = self
+            .runtime_mut(session)
+            .ok()
+            .and_then(|runtime| runtime.semihosting.as_mut())
+        else {
+            return;
+        };
+        for piece in &report.pieces {
+            console.feed.push(stream_key(piece.stream), 0, &piece.bytes);
+        }
+        console.unsupported += u64::from(report.unsupported);
+        if report.exit.is_some() {
+            console.exit = report.exit;
+        }
+        console.repoll |= report.calls > 0;
+    }
+
+    /// Whether served calls ask for a poll at once (clears the mark)
+    pub(crate) fn take_repoll(&mut self, session: SessionId) -> bool {
+        self.runtime_mut(session)
+            .ok()
+            .and_then(|runtime| runtime.semihosting.as_mut())
+            .is_some_and(|console| std::mem::take(&mut console.repoll))
     }
 
     // Session log line through sink (after last recorded event)

@@ -13,8 +13,9 @@ use std::time::Duration;
 use opi_protocol::OwnerKind;
 use opi_protocol::{
     BreakpointKind, DetachResultReason, GdbDoorWithheld, HubStopCause, IdentityConfidence, Method,
-    MutationRefusal, StopReason, TargetIdentity, TargetStateKnowledge, TargetTransport,
-    WatchAccess, WorkerCapabilities, WorkerCommand, WorkerErrorCode, WorkerReply, WorkerRunState,
+    MutationRefusal, SemihostingExit, SemihostingReport, SemihostingStream, StopReason,
+    TargetIdentity, TargetStateKnowledge, TargetTransport, WatchAccess, WorkerCapabilities,
+    WorkerCommand, WorkerErrorCode, WorkerReply, WorkerRunState,
 };
 use opi_spawn::WorkerProgram;
 use serde::{Deserialize, Serialize};
@@ -105,7 +106,9 @@ pub(crate) use rtt::{
     subscribe_rtt,
 };
 use runtime::*;
-pub(crate) use runtime::{CodedError, CommandOutcome, PendingCommand, PendingStatus};
+pub(crate) use runtime::{
+    CodedError, CommandOutcome, PendingCommand, PendingStatus, key_stream, stream_key,
+};
 pub use state::MAX_CLIENT_LABEL_BYTES;
 pub(crate) use state::MAX_FORCE_REASON_BYTES;
 use state::*;
@@ -478,6 +481,7 @@ impl<W: SessionWorker> SessionHub<W> {
         if let Some(reported) = reported {
             execution = execution.after_status(reported);
         }
+        let semihosting = SemihostingConsole::of_attach(attach.as_ref());
         self.sessions.insert(
             session,
             Runtime {
@@ -504,6 +508,7 @@ impl<W: SessionWorker> SessionHub<W> {
                 halted_polled_at: None,
                 probe_serial: ProbeSerial::Missing,
                 rtt: RttSession::default(),
+                semihosting,
                 reattach_retry: None,
             },
         );
@@ -689,7 +694,7 @@ impl<W: SessionWorker> SessionHub<W> {
             .sessions
             .remove(&session)
             .ok_or(SessionError::UnknownSession)?;
-        runtime.rtt.end();
+        runtime.end_feeds();
         // A record holds no claim (the probe may hold a new session)
         if self.holds_claim(session, &runtime.probe.selector) {
             self.coordinator.remove_session(&runtime.probe.selector);

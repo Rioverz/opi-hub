@@ -110,6 +110,16 @@ pub(crate) fn status_of(
     status_report(reply).map(|report| report.map(|report| report.execution))
 }
 
+/// Console report a status reply carries (taken out of the reply)
+pub(crate) fn take_semihosting(
+    reply: &mut Result<WorkerReply, WorkerError>,
+) -> Option<SemihostingReport> {
+    match reply {
+        Ok(WorkerReply::Status { semihosting, .. }) => semihosting.take(),
+        Ok(_) | Err(_) => None,
+    }
+}
+
 /// Status reply as opi-hub reads it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StatusReport {

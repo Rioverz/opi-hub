@@ -113,6 +113,12 @@ impl<W: SessionWorker> SessionHub<W> {
         if ends_handle {
             runtime.rtt.drop_handle();
         }
+        // A run or reset starts a new run: the last exit is not its exit
+        if (ends_handle || matches!(command, WorkerCommand::Run | WorkerCommand::Step))
+            && let Some(console) = runtime.semihosting.as_mut()
+        {
+            console.exit = None;
+        }
         // One drain before command (due mark or owed catch-up)
         // None before halt (it drains after) or command ending handle
         let due = !observer_read && std::mem::take(&mut runtime.rtt.drain_due);
@@ -687,6 +693,10 @@ impl<W: SessionWorker> SessionHub<W> {
         let runtime = self.runtime_mut(session)?;
         runtime.external_resets += 1;
         runtime.rtt.drop_handle();
+        // Before the console report of this reply (its exit is newer)
+        if let Some(console) = runtime.semihosting.as_mut() {
+            console.exit = None;
+        }
         for refused in refused {
             let unit = match refused.unit {
                 Comparator::Breakpoint => {

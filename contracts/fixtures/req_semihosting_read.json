@@ -1,0 +1,11 @@
+{
+  "id": 36,
+  "jsonrpc": "2.0",
+  "method": "semihosting.read",
+  "params": {
+    "from": "oldest",
+    "max_bytes": 4096,
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e",
+    "wait_ms": 500
+  }
+}

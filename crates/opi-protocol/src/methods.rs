@@ -52,11 +52,12 @@ pub enum Method {
     UploadCreate,
     UploadAppend,
     UploadDiscard,
+    SemihostingRead,
 }
 
 impl Method {
     /// Every method in contract order
-    pub const ALL: [Method; 45] = [
+    pub const ALL: [Method; 46] = [
         Self::HubStatus,
         Self::HubNegotiate,
         Self::HubStop,
@@ -102,6 +103,7 @@ impl Method {
         Self::UploadCreate,
         Self::UploadAppend,
         Self::UploadDiscard,
+        Self::SemihostingRead,
     ];
 
     /// Contract name (only place a method string is written)
@@ -152,6 +154,7 @@ impl Method {
             Self::UploadCreate => "upload.create",
             Self::UploadAppend => "upload.append",
             Self::UploadDiscard => "upload.discard",
+            Self::SemihostingRead => "semihosting.read",
         }
     }
 

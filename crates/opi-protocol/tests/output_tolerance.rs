@@ -6,10 +6,10 @@ use opi_protocol::{
     Call, DebugHalt, DebugLoadDebugInfo, DebugReadMemory, DebugStackTrace, FlashProgram,
     FlashProgress, GdbInfo, GetSessionStatus, HubNegotiate, HubStatus, HubStop, HubStopping,
     Lenient, Notice, ProbeList, ProbeTemperature, ProbeVtref, RttRead, RttSubscribe,
-    RttUnsubscribe, RttWrite, SessionAttach, SessionCapabilities, SessionControlChanged,
-    SessionDetach, SessionForceControl, SessionList, SessionOperation, SessionStateChanged,
-    SessionSubscribe, SessionSubscriptionOverflowed, SessionTargetRecovered, TargetList,
-    TargetResolve, TargetSearch, UploadAppend, UploadCreate, UploadDiscard,
+    RttUnsubscribe, RttWrite, SemihostingRead, SessionAttach, SessionCapabilities,
+    SessionControlChanged, SessionDetach, SessionForceControl, SessionList, SessionOperation,
+    SessionStateChanged, SessionSubscribe, SessionSubscriptionOverflowed, SessionTargetRecovered,
+    TargetList, TargetResolve, TargetSearch, UploadAppend, UploadCreate, UploadDiscard,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -62,6 +62,7 @@ const OUTPUTS: &[(&str, Check, &[&str])] = &[
     ("rtt.subscribe", result::<RttSubscribe>, &["res_rtt_subscribe"]),
     ("rtt.unsubscribe", result::<RttUnsubscribe>, &["res_rtt_unsubscribe"]),
     ("rtt.write", result::<RttWrite>, &["res_rtt_write"]),
+    ("semihosting.read", result::<SemihostingRead>, &["res_semihosting_read"]),
     ("session.attach", result::<SessionAttach>, &[
         "res_session_attach", "res_session_attach_identity_unverified",
     ]),
@@ -128,6 +129,7 @@ const INPUTS: &[(&str, Check)] = &[
     ("req_rtt_subscribe", params::<RttSubscribe>),
     ("req_rtt_unsubscribe", params::<RttUnsubscribe>),
     ("req_rtt_write", params::<RttWrite>),
+    ("req_semihosting_read", params::<SemihostingRead>),
     ("req_session_attach", params::<SessionAttach>),
     ("req_session_attach_observed", params::<SessionAttach>),
     ("req_session_capabilities", params::<SessionCapabilities>),

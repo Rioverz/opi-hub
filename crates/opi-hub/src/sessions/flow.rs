@@ -801,8 +801,12 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
     };
     // Read status on held slot after flash (nothing runs between)
     // Reply stands regardless (status loss recovered after, as for poll)
-    let reported = (pending.reads_status && !expired)
-        .then(|| status_of(pending.worker.execute(WorkerCommand::Status)));
+    let mut console = None;
+    let reported = (pending.reads_status && !expired).then(|| {
+        let mut reply = pending.worker.execute(WorkerCommand::Status);
+        console = take_semihosting(&mut reply);
+        status_of(reply)
+    });
     let status_loss = status_loss(session, &pending, reported.as_ref());
     // One RTT drain on held slot after halt that ran (owed if it waited)
     let catch_up =
@@ -829,6 +833,9 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
             h.rtt_refused(session, generation, error);
         }
         h.complete_command_with(session, pending, outcome, answer)?;
+        if let Some(report) = console {
+            h.push_semihosting(session, &report);
+        }
         if owes {
             h.owe_catch_up(session)?;
         }
@@ -1353,7 +1360,9 @@ fn finish_exchange<W: SessionWorker>(
     pending: &PendingStatus<W>,
     drain: TickDrain,
 ) -> Recovered {
-    let reported = status_report(pending.worker.execute(WorkerCommand::Status));
+    let mut reply = pending.worker.execute(WorkerCommand::Status);
+    let console = take_semihosting(&mut reply);
+    let reported = status_report(reply);
     let lost = matches!(&reported, Err(error) if command_loss(error).is_some());
     let reset = matches!(&reported, Ok(Some(report)) if report.reset_seen);
     let rearmed = if reset {
@@ -1366,7 +1375,12 @@ fn finish_exchange<W: SessionWorker>(
         .then(|| rtt_drain(hub, session, &pending.worker, catch_up))
         .flatten();
     let finished = hub.with(|h| {
-        let status = h.finish_status_report(session, pending, reported, &rearmed)?;
+        // Report after status: an outside reset clears the exit before it
+        let status = h.finish_status_report(session, pending, reported, &rearmed);
+        if let Some(report) = console {
+            h.push_semihosting(session, &report);
+        }
+        let status = status?;
         let rtt = match &drained {
             Some(drained) => h.finish_rtt(session, pending.generation, drained, catch_up)?,
             None => None,

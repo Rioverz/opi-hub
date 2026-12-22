@@ -1,6 +1,7 @@
 use opi_protocol::{
     AccessWidth, ControlHow, FlashProgressStage, FlashRegion, IdentityConfidence, IdentityWarning,
-    RttReadBytes, RttScan, RttWriteData, TargetProvenance, TargetTransport, WatchAccess,
+    RttReadBytes, RttScan, RttWriteData, SemihostingPiece, TargetProvenance, TargetTransport,
+    WatchAccess,
 };
 
 use super::rtt::{RTT_DRAIN_BYTES_PER_TICK, RTT_REATTACH_INTERVAL, RTT_RING_BYTES, RttSubscribe};
@@ -14182,4 +14183,218 @@ fn each_later_try_logs_its_own_number_of_the_tries() {
         ],
         "{stderr}"
     );
+}
+
+fn semihosting_attach_command() -> WorkerCommand {
+    WorkerCommand::Attach {
+        target: Some("STM32F072RB".into()),
+        transport: Some(TargetTransport::Swd),
+        under_reset: false,
+        speed_khz: None,
+        semihosting: true,
+    }
+}
+
+// Session on probe a whose attach asked for semihosting
+fn semihosting_session(
+    hub: &mut TestHub<ScriptedDiscoverySource, ScriptedWorkerFactory>,
+    owner: &ConnectionCredential,
+) -> SessionId {
+    let reservation = test_driver::reserve_probe(&mut *hub, "a").unwrap();
+    let record = discovered(hub, reservation.selector());
+    let worker = test_driver::start_reserved_worker(&mut *hub, &reservation, &record).unwrap();
+    let reply = worker.execute(semihosting_attach_command()).unwrap();
+    let facts = SessionFacts::from_attached(&semihosting_attach_command(), &reply);
+    let attachment = Attachment {
+        command: Some(semihosting_attach_command()),
+        ..attachment(facts)
+    };
+    hub.install_reserved(reservation, record, attachment, worker, owner, true)
+        .unwrap()
+}
+
+fn semihosting_report(
+    pieces: &[(SemihostingStream, &[u8])],
+    unsupported: u32,
+    exit: Option<SemihostingExit>,
+) -> SemihostingReport {
+    SemihostingReport {
+        pieces: pieces
+            .iter()
+            .map(|(stream, bytes)| SemihostingPiece {
+                stream: *stream,
+                bytes: bytes.to_vec(),
+            })
+            .collect(),
+        calls: 1,
+        unsupported,
+        exit,
+    }
+}
+
+fn error_exit() -> SemihostingExit {
+    SemihostingExit {
+        success: false,
+        reason: Some(0x20026),
+        exit_status: Some(3),
+        subcode: None,
+    }
+}
+
+fn success_exit() -> SemihostingExit {
+    SemihostingExit {
+        success: true,
+        reason: None,
+        exit_status: None,
+        subcode: None,
+    }
+}
+
+// Exit belongs to the current run: whatever runs or resets the core
+// clears it, other commands keep it, text and count stay
+#[test]
+fn a_semihosting_exit_lasts_until_a_command_runs_or_resets_the_core() {
+    let halt = WorkerCommand::Halt { timeout_ms: 100 };
+    let write = WorkerCommand::WriteMemory {
+        address: 0x2000_0000,
+        data: vec![1],
+        access_width: None,
+    };
+    let token = erase_token("STM32F072RB", FlashRegion::Main);
+    for (method, command, keeps) in [
+        (Method::DebugRun, WorkerCommand::Run, false),
+        (Method::DebugStep, WorkerCommand::Step, false),
+        (Method::DebugReset, WorkerCommand::Reset, false),
+        (
+            Method::DebugReset,
+            WorkerCommand::ResetHalt { timeout_ms: 100 },
+            false,
+        ),
+        (Method::FlashProgram, program_command(), false),
+        (Method::FlashErase, main_erase(), false),
+        (Method::DebugHalt, halt, true),
+        (Method::DebugReadMemory, read_command(), true),
+        (Method::DebugWriteMemory, write, true),
+    ] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let session = semihosting_session(&mut hub, &owner);
+        let text: &[u8] = b"done\n";
+        hub.push_semihosting(
+            session,
+            &semihosting_report(
+                &[(SemihostingStream::Stdout, text)],
+                2,
+                Some(success_exit()),
+            ),
+        );
+        let (_, _, exit) = hub.semihosting_feed(session).unwrap().unwrap();
+        assert_eq!(exit, Some(success_exit()), "{command:?}");
+        let name = format!("{command:?}");
+        let token = (method == Method::FlashErase).then_some(&token);
+        test_driver::execute_authorized(&mut hub, session, &owner, method, command, token).unwrap();
+        let (feed, unsupported, exit) = hub.semihosting_feed(session).unwrap().unwrap();
+        assert_eq!(exit, keeps.then(success_exit), "{name}");
+        assert_eq!(unsupported, 2, "{name}");
+        assert_eq!(
+            feed.with_ring(|ring| ring.window(0, 100).bytes),
+            text,
+            "{name}"
+        );
+        // Exit of the next run is the one reported
+        hub.push_semihosting(session, &semihosting_report(&[], 1, Some(error_exit())));
+        let (_, unsupported, exit) = hub.semihosting_feed(session).unwrap().unwrap();
+        assert_eq!((unsupported, exit), (3, Some(error_exit())), "{name}");
+    }
+}
+
+// Status of the run that finds the exit keeps it (text, count, exit)
+#[test]
+fn a_status_report_reaches_the_feed_with_its_exit() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = semihosting_session(&mut hub, &owner);
+    hub.workers.script().set_status(Ok(WorkerReply::Status {
+        run_state: WorkerRunState::Halted,
+        stop_reason: Some(StopReason::SemihostingExit),
+        reset_seen: false,
+        semihosting: Some(semihosting_report(
+            &[(SemihostingStream::Stderr, b"bad\n")],
+            1,
+            Some(error_exit()),
+        )),
+    }));
+    test_driver::poll_tick(&mut hub, session).unwrap();
+    let (feed, unsupported, exit) = hub.semihosting_feed(session).unwrap().unwrap();
+    assert_eq!((unsupported, exit), (1, Some(error_exit())));
+    assert_eq!(feed.with_ring(|ring| ring.window(0, 100).bytes), b"bad\n");
+    assert_eq!(
+        execution_now(&hub, session),
+        CoreExecution::Halted {
+            stop_reason: StopReason::SemihostingExit
+        }
+    );
+    assert!(hub.take_repoll(session));
+    assert!(!hub.take_repoll(session));
+}
+
+// Reset the hub did not start clears the exit, one made after it stays
+#[test]
+fn an_outside_reset_clears_the_exit_before_its_own_report_counts() {
+    for fresh in [None, Some(error_exit())] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let session = semihosting_session(&mut hub, &owner);
+        let piece: &[(SemihostingStream, &[u8])] = &[(SemihostingStream::Stdout, b"old")];
+        let old = semihosting_report(piece, 1, Some(success_exit()));
+        hub.push_semihosting(session, &old);
+        hub.workers.script().set_status(Ok(WorkerReply::Status {
+            run_state: WorkerRunState::Halted,
+            stop_reason: None,
+            reset_seen: true,
+            semihosting: Some(semihosting_report(&[], 0, fresh)),
+        }));
+        test_driver::poll_tick(&mut hub, session).unwrap();
+        let (feed, unsupported, exit) = hub.semihosting_feed(session).unwrap().unwrap();
+        assert_eq!((unsupported, exit), (1, fresh));
+        assert_eq!(feed.with_ring(|ring| ring.window(0, 100).bytes), b"old");
+    }
+}
+
+// Session whose attach did not ask has no feed
+#[test]
+fn a_session_without_semihosting_has_no_feed() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = attached_session(&mut hub, &owner);
+    assert!(hub.semihosting_feed(session).unwrap().is_none());
+    assert!(!hub.take_repoll(session));
+}
+
+// Rebuilt session repeats its attach with the option and keeps its text
+#[test]
+fn a_rebuilt_session_keeps_semihosting_and_its_text() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = semihosting_session(&mut hub, &owner);
+    hub.push_semihosting(
+        session,
+        &semihosting_report(&[(SemihostingStream::Stdout, b"kept")], 1, None),
+    );
+    test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
+    assert_eq!(state_of(&hub, session), SessionState::Connected);
+    let attaches: Vec<bool> = hub
+        .workers
+        .script()
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            WorkerCommand::Attach { semihosting, .. } => Some(*semihosting),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(attaches, [true, true]);
+    let (feed, unsupported, _) = hub.semihosting_feed(session).unwrap().unwrap();
+    assert_eq!(unsupported, 1);
+    assert_eq!(feed.with_ring(|ring| ring.window(0, 100).bytes), b"kept");
 }

@@ -451,6 +451,7 @@ pub(super) fn attach(
             under_reset: params.under_reset,
             speed_khz: params.speed_khz,
             hold: params.hold,
+            semihosting: params.semihosting,
         }),
     }))
 }

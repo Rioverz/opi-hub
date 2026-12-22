@@ -948,6 +948,7 @@ fn dispatch_at(
             rtt::unsubscribe(state, credential, request.id, request.params.as_ref()).into()
         }
         Method::RttRead => rtt::read(state, credential, request.id, request.params.as_ref()),
+        Method::SemihostingRead => rtt::semihosting_read(state, credential, request),
         Method::RttWrite => worker_command(caller, request, rtt::write),
         Method::UploadCreate => upload::create_job(caller, request),
         Method::UploadAppend => upload::append_job(caller, request),

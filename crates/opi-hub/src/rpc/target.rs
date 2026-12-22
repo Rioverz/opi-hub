@@ -170,6 +170,7 @@ impl ProbeClaim {
         speed_khz: Option<u32>,
         cancel: &Cancellation,
         hold: bool,
+        semihosting: bool,
     ) -> Finished {
         let state = self.state.clone();
         let attach = |target: Option<&str>| WorkerCommand::Attach {
@@ -177,7 +178,7 @@ impl ProbeClaim {
             transport: sent,
             under_reset,
             speed_khz,
-            semihosting: false,
+            semihosting,
         };
         let command = attach(selection.target());
         // User target file entry name, logged once session exists
@@ -451,6 +452,8 @@ pub(super) struct AttachChoice {
     pub(super) speed_khz: Option<u32>,
     // False attaches Free session or joins probe session as observer
     pub(super) hold: bool,
+    // Serve semihosting console calls (a join may not turn it on)
+    pub(super) semihosting: bool,
 }
 
 // Claim outcome (probe to go on with, or reply made by refusal or join)
@@ -536,6 +539,10 @@ fn join(
             Method::SessionAttach,
         )
         .into();
+    }
+    // Text of a session attached without the option never comes
+    if choice.semihosting && !hub.semihosting_on(session) {
+        return invalid_params(id, rtt::SEMIHOSTING_OFF).into();
     }
     let identity = hub
         .snapshots()
@@ -659,6 +666,7 @@ impl ResolveJob {
             choice.speed_khz,
             &cancel,
             choice.hold,
+            choice.semihosting,
         )
     }
 }

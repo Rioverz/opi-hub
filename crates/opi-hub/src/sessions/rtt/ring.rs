@@ -157,7 +157,7 @@ pub(crate) struct RttFeed {
 }
 
 impl RttFeed {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             ring: Mutex::new(RttRing::default()),
             ended: AtomicBool::new(false),
@@ -192,7 +192,7 @@ impl RttFeed {
         self.ended.load(Ordering::Acquire)
     }
 
-    pub(super) fn end(&self) {
+    pub(crate) fn end(&self) {
         self.ended.store(true, Ordering::Release);
         self.wake.send_modify(|_| ());
     }

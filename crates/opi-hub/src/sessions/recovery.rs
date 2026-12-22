@@ -628,6 +628,17 @@ impl<W: SessionWorker> SessionHub<W> {
         // Reset poll and RTT run, clear comparators the new attach dropped
         runtime.poll_due = false;
         runtime.rtt.end_run();
+        // An attach under reset starts a new run (its exit is not kept)
+        let under_reset = matches!(
+            runtime.attach,
+            Some(WorkerCommand::Attach {
+                under_reset: true,
+                ..
+            })
+        );
+        if under_reset && let Some(console) = runtime.semihosting.as_mut() {
+            console.exit = None;
+        }
         runtime.watchpoints.clear();
         runtime.breakpoints.clear();
         // Door recorded last, so the one state change carries it

@@ -190,7 +190,8 @@ pub(super) fn render_reply(
         | Method::RttRead
         | Method::UploadCreate
         | Method::UploadAppend
-        | Method::UploadDiscard => return Err(unexpected(&reply)),
+        | Method::UploadDiscard
+        | Method::SemihostingRead => return Err(unexpected(&reply)),
     })
 }
 

@@ -14029,7 +14029,7 @@ async fn a_member_its_contract_does_not_list_is_refused_by_name() {
             Some((method.name(), params))
         })
         .collect();
-    assert_eq!(rows.len(), 39);
+    assert_eq!(rows.len(), 40);
     let status = status_of(&mut owner, &session).await;
     let sent = logged(&log);
     for (method, params) in &rows {
@@ -23651,4 +23651,239 @@ async fn a_program_by_upload_refused_by_a_user_file_check_is_resent_accepted_wit
     assert!(discarded.result.is_some(), "{discarded:?}");
     drop(hub);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+// Bound for a scripted semihosting run to reach its exit
+const SEMIHOSTING_RUN_BOUND: Duration = Duration::from_secs(10);
+
+// Attach under reset with or without semihosting (session id)
+async fn semihosting_attach(owner: &mut Socket, on: bool) -> serde_json::Value {
+    let extra = if on {
+        serde_json::json!({"semihosting": true})
+    } else {
+        serde_json::json!({})
+    };
+    let attached = attach(owner, extra).await;
+    attached.result.expect("attach")["status"]["session_id"].clone()
+}
+
+async fn semihosting_read(
+    reader: &mut Socket,
+    session: &serde_json::Value,
+    from: u64,
+) -> serde_json::Value {
+    let params = serde_json::json!({
+        "session_id": session, "from": from, "max_bytes": 65536, "wait_ms": 100
+    });
+    let read = rpc(reader, "semihosting.read", params).await;
+    read.result.unwrap_or_else(|| panic!("{:?}", read.error))
+}
+
+// Text by stream from an offset until the exit shows, and last result
+async fn semihosting_until_exit(
+    reader: &mut Socket,
+    session: &serde_json::Value,
+    mut from: u64,
+) -> (Vec<(String, String)>, serde_json::Value) {
+    let started = Instant::now();
+    let mut pieces: Vec<(String, String)> = Vec::new();
+    loop {
+        let result = semihosting_read(reader, session, from).await;
+        assert_eq!(result["lost"], 0, "{result}");
+        let text = result["text"].as_str().unwrap().to_owned();
+        let stream = result["stream"].as_str().unwrap().to_owned();
+        from = result["next"].as_u64().unwrap();
+        if text.is_empty() && result.get("exit").is_some() {
+            return (pieces, result);
+        }
+        match pieces.last_mut() {
+            _ if text.is_empty() => {}
+            Some((last, joined)) if *last == stream => joined.push_str(&text),
+            _ => pieces.push((stream, text)),
+        }
+        assert!(
+            started.elapsed() < SEMIHOSTING_RUN_BOUND,
+            "no exit: {pieces:?} {result}"
+        );
+    }
+}
+
+async fn semihosting_command(
+    owner: &mut Socket,
+    method: &str,
+    session: &serde_json::Value,
+    extra: serde_json::Value,
+) {
+    let done = rpc(owner, method, session_params(method, session, &extra)).await;
+    assert!(done.result.is_some(), "{method} {done:?}");
+}
+
+async fn semihosting_run(owner: &mut Socket, session: &serde_json::Value) {
+    semihosting_command(owner, "debug.run", session, serde_json::json!({})).await;
+}
+
+// Option off: first call halts as a breakpoint, the read is refused
+#[tokio::test]
+async fn a_session_without_semihosting_halts_at_the_first_call_as_a_breakpoint() {
+    let log = command_log("semihosting-off");
+    let task = polled_server("semihosting-console", &[], &log).await;
+    let mut owner = negotiated(&task).await;
+    let session = semihosting_attach(&mut owner, false).await;
+    semihosting_run(&mut owner, &session).await;
+    let started = Instant::now();
+    let status = loop {
+        let status = status_of(&mut owner, &session).await;
+        if status["run_state"] != "running" {
+            break status;
+        }
+        assert!(started.elapsed() < SEMIHOSTING_RUN_BOUND, "{status}");
+    };
+    assert_eq!(status["run_state"], "halted", "{status}");
+    assert_eq!(status["stop_reason"], "breakpoint", "{status}");
+    let params = serde_json::json!({"session_id": session, "from": 0, "max_bytes": 64});
+    let error = rpc(&mut owner, "semihosting.read", params)
+        .await
+        .error
+        .expect("read on a session without the option");
+    assert_eq!(error.code, -32602, "{error:?}");
+    assert!(
+        error
+            .message
+            .contains("semihosting is off for this session"),
+        "{error:?}"
+    );
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+}
+
+// Option on: both streams, three refused calls counted, session runs
+// until the exit halts it with its own stop reason
+#[tokio::test]
+async fn console_text_arrives_by_stream_and_the_exit_halts_with_its_status() {
+    let log = command_log("semihosting-console");
+    let task = polled_server("semihosting-console", &[], &log).await;
+    let mut owner = negotiated(&task).await;
+    let mut watcher = negotiated(&task).await;
+    let session = semihosting_attach(&mut owner, true).await;
+    rpc(&mut watcher, "session.subscribe", serde_json::Value::Null).await;
+    semihosting_run(&mut owner, &session).await;
+    let (pieces, last) = semihosting_until_exit(&mut owner, &session, 0).await;
+    let has = |stream: &str| pieces.iter().any(|(name, _)| name == stream);
+    assert!(has("stdout") && has("stderr"), "{pieces:?}");
+    assert_eq!(pieces[0].0, "stdout", "{pieces:?}");
+    assert_eq!(last["unsupported"], 3, "{last}");
+    // Success has no code
+    assert_eq!(last["exit"], serde_json::json!({"success": true}), "{last}");
+    let running = next_state_change(&mut watcher).await;
+    assert_eq!(running["status"]["run_state"], "running", "{running}");
+    // No halt was seen between the run and the exit
+    let halted = next_state_change(&mut watcher).await;
+    assert_eq!(halted["status"]["run_state"], "halted", "{halted}");
+    assert_eq!(halted["status"]["stop_reason"], "semihosting_exit");
+    let status = status_of(&mut owner, &session).await;
+    assert_eq!(status["stop_reason"], "semihosting_exit", "{status}");
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+}
+
+// Start-up and first printf calls the hub does not serve are counted
+#[tokio::test]
+async fn an_rdimon_program_runs_to_its_exit_with_its_unserved_calls_counted() {
+    let log = command_log("semihosting-rdimon");
+    let task = polled_server("semihosting-rdimon", &[], &log).await;
+    let mut owner = negotiated(&task).await;
+    let session = semihosting_attach(&mut owner, true).await;
+    semihosting_run(&mut owner, &session).await;
+    let (pieces, last) = semihosting_until_exit(&mut owner, &session, 0).await;
+    assert!(
+        matches!(&pieces[..], [(stream, text)] if stream == "stdout" && !text.is_empty()),
+        "{pieces:?}"
+    );
+    assert_eq!(last["unsupported"], 9, "{last}");
+    assert_eq!(last["exit"]["success"], true, "{last}");
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+}
+
+// Run cut by a client halt gives the text of an uncut run, once
+#[tokio::test]
+async fn a_client_halt_in_a_semihosting_run_loses_and_repeats_no_text() {
+    let mut told = Vec::new();
+    for cut in [false, true] {
+        let log = command_log("semihosting-halted");
+        let task = polled_server("semihosting-console", &[], &log).await;
+        let mut owner = negotiated(&task).await;
+        let session = semihosting_attach(&mut owner, true).await;
+        semihosting_run(&mut owner, &session).await;
+        if cut {
+            semihosting_command(&mut owner, "debug.halt", &session, serde_json::json!({})).await;
+            // Polls and status requests leave a held core halted
+            tokio::time::sleep(STATUS_POLL_INTERVAL * 3).await;
+            let status = status_of(&mut owner, &session).await;
+            assert_eq!(status["run_state"], "halted", "{status}");
+            assert_ne!(status["stop_reason"], "semihosting_exit", "{status}");
+            semihosting_run(&mut owner, &session).await;
+        }
+        let (pieces, last) = semihosting_until_exit(&mut owner, &session, 0).await;
+        told.push((pieces, last["unsupported"].clone()));
+        task.shutdown().await;
+        let _ = std::fs::remove_file(log);
+    }
+    assert_eq!(told[0], told[1]);
+}
+
+// Join asking for it on a session without it is refused, a plain join
+// of either session is not and keeps the option of the session
+#[tokio::test]
+async fn a_join_cannot_turn_semihosting_on() {
+    for on in [false, true] {
+        let log = command_log("semihosting-join");
+        let task = polled_server("semihosting-console", &[], &log).await;
+        let mut owner = negotiated(&task).await;
+        let session = semihosting_attach(&mut owner, on).await;
+        let mut second = negotiated(&task).await;
+        let asking = serde_json::json!({
+            "client_id": "other", "hold": false, "under_reset": false, "semihosting": true
+        });
+        let asked = attach(&mut second, asking).await;
+        if on {
+            assert!(asked.error.is_none(), "{asked:?}");
+        } else {
+            let error = asked.error.expect("join asking for semihosting");
+            assert_eq!(error.code, -32602, "{error:?}");
+        }
+        let plain = serde_json::json!({
+            "client_id": "other", "hold": false, "under_reset": false
+        });
+        let plain = attach(&mut second, plain).await;
+        let joined = plain.result.expect("plain join")["status"]["session_id"].clone();
+        assert_eq!(joined, session);
+        let params = serde_json::json!({"session_id": session, "from": 0, "max_bytes": 64});
+        let read = rpc(&mut second, "semihosting.read", params).await;
+        assert_eq!(read.result.is_some(), on, "{read:?}");
+        task.shutdown().await;
+        let _ = std::fs::remove_file(log);
+    }
+}
+
+// Exit read over the wire is gone after a reset, the text is not
+#[tokio::test]
+async fn a_reset_clears_the_exit_a_client_reads_and_keeps_the_text() {
+    let log = command_log("semihosting-exit-reset");
+    let task = polled_server("semihosting-console", &[], &log).await;
+    let mut owner = negotiated(&task).await;
+    let session = semihosting_attach(&mut owner, true).await;
+    semihosting_run(&mut owner, &session).await;
+    let (first, last) = semihosting_until_exit(&mut owner, &session, 0).await;
+    let within = serde_json::json!({"timeout_ms": 100});
+    semihosting_command(&mut owner, "debug.reset_halt", &session, within).await;
+    let read = semihosting_read(&mut owner, &session, 0).await;
+    assert!(read.get("exit").is_none(), "{read}");
+    assert!(
+        first[0].1.starts_with(read["text"].as_str().unwrap()) && read["text"] != "",
+        "{read} {first:?}"
+    );
+    assert_eq!(read["unsupported"], last["unsupported"]);
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
 }

@@ -2422,6 +2422,7 @@ fn attach_params(client_id: &str, hold: bool, under_reset: bool) -> SessionAttac
         hold,
         under_reset,
         speed_khz: None,
+        semihosting: false,
     }
 }
 
