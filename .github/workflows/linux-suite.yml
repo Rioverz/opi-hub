@@ -14,7 +14,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: linux-suite-${{ github.ref }}
+  # a push to main gets a group per commit, so a merge never cancels
+  # or drops the run of the commit before it; a newer push to a PR
+  # still cancels that PR's older run
+  group: linux-suite-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:
