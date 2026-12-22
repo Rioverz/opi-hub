@@ -22,7 +22,7 @@ const BARE_SUPPORTED: &[u8] = b"qSupported";
 const NO_FEATURES: &[u8] = b"qSupported:multiprocess-";
 // Line printed before error for unknown monitor command
 const MONITOR_HELP: &str =
-    "Supported monitor commands: reset, reset halt, accept-user-file [check]\n";
+    "Supported monitor commands: reset, reset halt, accept-user-file [check], load-warnings\n";
 
 // Packet matrix by prefix, k and vKill end client uncleanly
 // D covers pid D (multiprocess+), vCont covers vCont? and filtered

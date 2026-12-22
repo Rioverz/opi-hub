@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use opi_protocol::{
     DetachState, FALLBACK_ERASE_WARNING, FlashOutcome, FlashRegion, FlashStage, ImageRun,
-    MAX_MEMORY_BLOCK_BYTES, RamRegion, ResetAfterProgram, RttChannelMode, RttDownChannel,
-    RttReadBytes, RttUpChannel, RttWriteData, StopReason, TargetStateKnowledge, TargetTransport,
-    WorkerCommand, WorkerDetachReason, WorkerErrorCode, WorkerReply, WorkerRunState,
-    outside_boot_warnings,
+    MAX_MEMORY_BLOCK_BYTES, RESET_HALT_FAILED_WARNING, RamRegion, ResetAfterProgram,
+    RttChannelMode, RttDownChannel, RttReadBytes, RttUpChannel, RttWriteData, StopReason,
+    TargetStateKnowledge, TargetTransport, WorkerCommand, WorkerDetachReason, WorkerErrorCode,
+    WorkerReply, WorkerRunState, outside_boot_warnings,
 };
 use opi_worker_runtime::Answer;
 
@@ -1065,6 +1065,11 @@ impl ScriptedAdapter {
             }
             ResetAfterProgram::Halt => (Some(StopReason::Reset), false),
         };
+        // Failed reset halt also warns, last (as production)
+        let mut warnings = self.second_region_warnings(base_address, runs, file_bytes);
+        if reset == ResetAfterProgram::Halt && halted.is_none() {
+            warnings.push(format!("{RESET_HALT_FAILED_WARNING}{PROGRAM_HALT_FAILED}"));
+        }
         self.halted = halted;
         // A reflash counts as a reset
         self.restart_flood();
@@ -1077,7 +1082,7 @@ impl ScriptedAdapter {
             },
             restarted,
             rtt_control_block: None,
-            warnings: self.second_region_warnings(base_address, runs, file_bytes),
+            warnings,
         }
     }
 

@@ -94,7 +94,8 @@ pub struct FlashResult {
     pub affected_region: Option<Lenient<FlashRegion>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes_written: Option<u64>,
-    /// Warning lines of a program outside boot flash
+    /// Warning lines of a program outside boot flash,
+    /// of a failed reset halt after a program (last line)
     /// or of an erase that could not keep the core
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
@@ -105,6 +106,12 @@ pub struct FlashResult {
 /// The target refused to keep the core, so it was reset
 pub const FALLBACK_ERASE_WARNING: &str = "erase could not keep the core on this target: it ran as plain \
     probe-rs, so the core was reset and is left halted in the flash routine";
+
+/// Prefix of the warning of a program whose reset halt failed
+///
+/// The debug engine's error follows it
+pub const RESET_HALT_FAILED_WARNING: &str = "the flash is written, but the reset halt after it failed, so the \
+    core may be running (monitor reset halt stops it): ";
 
 /// Warning lines for image bytes in NVM regions outside boot flash
 ///

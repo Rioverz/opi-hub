@@ -93,11 +93,16 @@ pub(crate) fn flash_program(
         ),
         failed => program_reply(failed, verify, written, None),
     };
-    // Attach chunk warnings to any flash result, verify mismatch too
-    if let WorkerReply::FlashResult { warnings, .. } = &mut reply {
-        *warnings = lines;
-    }
+    attach_chunk_warnings(&mut reply, lines);
     reply
+}
+
+// Attach chunk warnings to any flash result, verify mismatch too
+// Chunk lines go first, so a reset line stays last
+pub(crate) fn attach_chunk_warnings(reply: &mut WorkerReply, lines: Vec<String>) {
+    if let WorkerReply::FlashResult { warnings, .. } = reply {
+        warnings.splice(0..0, lines);
+    }
 }
 
 pub(crate) fn flash_erase(session: &mut Session, running: &Running<'_>) -> WorkerReply {

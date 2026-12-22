@@ -626,6 +626,27 @@ fn a_flash_reply_says_restarted_only_after_a_run_reset_that_succeeded() {
     assert!(!flash_restarted(&mut success, &erase));
     let mut halt_fails = adapter_in(Scenario::RefusedOnResetHalt);
     assert!(!flash_restarted(&mut halt_fails, &load()));
+    // Failed reset halt: the reply's last warning names it (specified wording)
+    match halt_fails.execute(load()) {
+        WorkerReply::FlashResult { warnings, .. } => assert_eq!(
+            warnings.last().map(String::as_str),
+            Some(
+                "the flash is written, but the reset halt after it failed, so the core may be \
+                 running (monitor reset halt stops it): program-reset-halt-failed"
+            )
+        ),
+        reply => panic!("expected a flash result, got {reply:?}"),
+    }
+    // Reset halt that worked: no warning line
+    match success.execute(load()) {
+        WorkerReply::FlashResult { warnings, .. } => assert_eq!(warnings, Vec::<String>::new()),
+        reply => panic!("expected a flash result, got {reply:?}"),
+    }
+    // Run reset program (no halt asked): no warning line either
+    match success.execute(program_image(true)) {
+        WorkerReply::FlashResult { warnings, .. } => assert_eq!(warnings, Vec::<String>::new()),
+        reply => panic!("expected a flash result, got {reply:?}"),
+    }
     let mut mismatch = adapter_in(Scenario::VerifyFailedOnProgram);
     match mismatch.execute(program_image(true)) {
         WorkerReply::FlashResult {

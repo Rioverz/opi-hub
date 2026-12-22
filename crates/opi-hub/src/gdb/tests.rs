@@ -234,9 +234,9 @@ fn a_body_byte_corrupted_into_a_hash_leaves_stray_bytes_then_the_next_packet() {
     assert_eq!(framer.next(), Ok(Some(received("?"))));
 }
 
-// Stub on opi-hub without session, worker or description
+// Target on opi-hub without session, worker or description
 // Packets these tests send never reach the target
-fn stub() -> Stub {
+fn hub_target() -> HubTarget {
     let config = SupervisorConfig {
         program: WorkerProgram::scripted(PathBuf::from("no-worker"), &[]),
         queue_capacity: 1,
@@ -250,7 +250,11 @@ fn stub() -> Stub {
         credential: ConnectionCredential::issue(),
         session: SessionId::from_be_bytes(0_u128.to_be_bytes()),
     };
-    Stub::new(HubTarget::new(link, None)).unwrap()
+    HubTarget::new(link, None)
+}
+
+fn stub() -> Stub {
+    Stub::new(hub_target()).unwrap()
 }
 
 // Stub answer to body
@@ -307,17 +311,35 @@ fn d_and_its_multiprocess_form_answer_ok_and_detach() {
 }
 
 // Hub answers unserved monitor command, as gdbstub would end client
-// Line naming the three served commands, then E16
+// Line naming the four served commands, then E16
 #[test]
 fn an_unknown_monitor_command_is_refused_by_the_hub() {
     let mut stub = stub();
-    // Hex of served monitor command list (reset, reset halt, accept-user-file)
-    let line = "O537570706f72746564206d6f6e69746f7220636f6d6d616e64733a2072657365742c2072657365742068616c742c206163636570742d757365722d66696c65205b636865636b5d0a";
+    // Hex of served monitor command list (reset, reset halt, accept-user-file, load-warnings)
+    let line = "O537570706f72746564206d6f6e69746f7220636f6d6d616e64733a2072657365742c2072657365742068616c742c206163636570742d757365722d66696c65205b636865636b5d2c206c6f61642d7761726e696e67730a";
     // Hex of bogus
     assert_eq!(
         answer(&mut stub, "qRcmd,626f677573"),
         (
             format!("${line}#{:02x}$E16#ac", body_checksum(line.as_bytes())),
+            false
+        )
+    );
+}
+
+// Every kept warning line of the last load is printed, in order
+#[test]
+fn load_warnings_prints_every_kept_line_in_order() {
+    let mut target = hub_target();
+    target.load_warnings = Some(vec!["first warning".into(), "second warning".into()]);
+    let mut stub = Stub::new(target).unwrap();
+    // Hex of "first warning\nsecond warning\n"
+    let lines = "O6669727374207761726e696e670a7365636f6e64207761726e696e670a";
+    // Hex of load-warnings
+    assert_eq!(
+        answer(&mut stub, "qRcmd,6c6f61642d7761726e696e6773"),
+        (
+            format!("${lines}#{:02x}$OK#9a", body_checksum(lines.as_bytes())),
             false
         )
     );

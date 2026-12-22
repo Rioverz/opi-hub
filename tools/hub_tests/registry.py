@@ -719,6 +719,8 @@ ASSERTIONS: tuple[Assertion, ...] = (
               ('opi-client-test/hub_shell::a_program_into_a_second_flash_region_carries_its_warning_line', 'opi-protocol::outside_boot_warning_lines_name_the_clipped_range_and_the_region', 'opi-hub::rpc::tests::a_program_reset_failure_carries_the_warnings_of_its_write'), 'minutes', 'mock-host-windows'),
     Assertion('hub.gdb.load-warning-logged', 'gdb', 'mock', ('windows', 'linux'), 'workspace-suite', 'named-tests-ok',
               ('opi-client-test/gdb::a_load_into_a_second_flash_region_answers_ok_and_logs_its_warning', 'opi-client-test/gdb::a_fallback_erase_over_gdb_answers_ok_and_logs_its_warning'), 'minutes', 'mock-host-windows'),
+    Assertion('hub.gdb.load-warnings-kept', 'gdb', 'mock', ('windows', 'linux'), 'workspace-suite', 'named-tests-ok',
+              ('opi-client-test/gdb::load_warnings_show_the_last_load_of_this_connection', 'opi-probe-rs-worker::chunk_warnings_go_before_the_reset_halt_line', 'opi-hub::gdb::tests::load_warnings_prints_every_kept_line_in_order'), 'minutes', 'mock-host-windows'),
     Assertion('hub.worker.line-over-cap-refused', 'worker', 'mock', ('windows', 'linux'), 'workspace-suite', 'named-tests-ok',
               ('opi-hub::worker::tests::a_line_over_the_ipc_cap_is_refused_before_anything_is_sent', 'opi-hub::rpc::tests::a_worker_line_over_the_cap_is_refused_and_the_worker_lives'), 'minutes', 'mock-host-windows'),
     Assertion('hub.worker.ipc-framing', 'worker', 'mock', ('windows', 'linux'), 'workspace-suite', 'named-tests-ok',

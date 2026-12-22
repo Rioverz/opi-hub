@@ -1833,7 +1833,7 @@ async fn monitor_reset_and_reset_halt_send_one_command_each() {
     let (line, last) = monitored(&mut client, "bogus").await;
     assert_eq!(
         console(&line),
-        "Supported monitor commands: reset, reset halt, accept-user-file [check]\n"
+        "Supported monitor commands: reset, reset halt, accept-user-file [check], load-warnings\n"
     );
     assert_eq!(last, "$E16#ac");
     assert_eq!(commands(&bench.log), before);
@@ -2630,8 +2630,13 @@ async fn a_load_on_a_target_whose_record_pin_differs_writes_and_answers_ok() {
     bench.finish().await;
 }
 
+// Warning line of a load whose reset halt failed (scripted worker), as specified
+const RESET_HALT_FAILED_LINE: &str = "the flash is written, but the reset halt after it failed, so the core \
+    may be running (monitor reset halt stops it): program-reset-halt-failed";
+
 // Failed reset halt after a good load still answers OK, as OpenOCD
 // Logged failed halt, no debug.reset_halt, p0 errs on running core
+// monitor load-warnings then shows the failure, no worker command
 #[tokio::test]
 async fn a_failed_reset_halt_after_a_load_still_answers_ok() {
     let (mut bench, mut client) = flash_attended("refused-on-reset-halt", "load-reset-halt").await;
@@ -2642,6 +2647,53 @@ async fn a_failed_reset_halt_after_a_load_still_answers_ok() {
     assert_eq!(bench.run_state().await, "running");
     let read = body(&ask(&mut client, &packet("p0")).await);
     assert!(is_errno(&read), "{read}");
+    let before = commands(&bench.log);
+    let (line, last) = monitored(&mut client, "load-warnings").await;
+    assert_eq!(console(&line), format!("{RESET_HALT_FAILED_LINE}\n"));
+    assert_eq!(last, "$OK#9a");
+    assert_eq!(commands(&bench.log), before);
+    bench.finish().await;
+}
+
+// monitor load-warnings console line, the reply is OK
+async fn load_warnings(client: &mut TcpStream) -> String {
+    let (line, last) = monitored(client, "load-warnings").await;
+    assert_eq!(last, "$OK#9a");
+    console(&line)
+}
+
+// monitor load-warnings: no load yet, then the warned load's line, then an
+// empty vFlashDone clears it; a next GDB connection starts with no load
+#[tokio::test]
+async fn load_warnings_show_the_last_load_of_this_connection() {
+    let mut bench = Bench::flashable("refused-on-reset-halt", "load-warnings").await;
+    let address = bench.open().await;
+    let (mut first, gdb) = seized(&mut bench, &address).await;
+    assert_eq!(
+        load_warnings(&mut first).await,
+        "No load yet on this connection\n"
+    );
+    assert_eq!(load(&mut first, "+$OK#9a").await, "+$OK#9a");
+    assert_eq!(
+        load_warnings(&mut first).await,
+        format!("{RESET_HALT_FAILED_LINE}\n")
+    );
+    assert_eq!(ask(&mut first, &packet("vFlashDone")).await, "+$OK#9a");
+    assert_eq!(
+        load_warnings(&mut first).await,
+        "No warnings from the last load\n"
+    );
+    // The load labels the holder gdb and the release names that holder
+    let holder = bench.status().await["controller"].clone();
+    assert_eq!(holder["connection_id"], gdb["connection_id"]);
+    drop(first);
+    let seen = notifications(&mut bench.watcher).await;
+    assert_released(&seen, &holder);
+    let (mut next, _) = seized(&mut bench, &address).await;
+    assert_eq!(
+        load_warnings(&mut next).await,
+        "No load yet on this connection\n"
+    );
     bench.finish().await;
 }
 
@@ -2725,7 +2777,7 @@ async fn packets_outside_the_matrix_answer_empty_or_an_errno_and_change_nothing(
             let (line, last) = monitored(&mut client, "info").await;
             assert_eq!(
                 console(&line),
-                "Supported monitor commands: reset, reset halt, accept-user-file [check]\n"
+                "Supported monitor commands: reset, reset halt, accept-user-file [check], load-warnings\n"
             );
             format!("+{last}")
         } else {
