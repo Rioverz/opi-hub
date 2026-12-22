@@ -1637,7 +1637,11 @@ METHODS: list[tuple] = [
     # Flash (mutating, FlashResult carries operation_id)
     ("flash.program", "Program an ELF/HEX/raw image through probe-rs. Raw "
      "requires an explicit base address. Emits flash.progress; returns the "
-     "final result. A program that finished (and verified, when asked) "
+     "final result. A program erases every flash sector the image touches, "
+     "whole, and then writes the image. Bytes in those sectors that the image "
+     "does not cover read as erased afterwards, so settings, a bootloader or "
+     "other data that share a sector with the image are erased with it. "
+     "A program that finished (and verified, when asked) "
      "resets the core and leaves it running. An ELF image whose header "
      "(class, encoding, machine) is not one any of the session's core types "
      "runs, or whose Arm build attributes name an architecture the session's "

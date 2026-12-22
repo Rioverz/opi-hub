@@ -1920,12 +1920,13 @@ fn an_image_built_for_this_core_or_an_older_m_profile_goes_to_the_programmer() {
     }
 }
 
-// Program keeps uncovered bytes of erased sectors (verify or not)
+// Program erases whole sectors and keeps no byte of them
 #[test]
-fn every_program_keeps_the_unwritten_bytes_of_the_sectors_it_erases() {
+fn every_program_erases_its_sectors_whole_and_keeps_no_bytes() {
     for verify in [false, true] {
         let options = program_options(verify, false);
-        assert!(options.keep_unwritten_bytes, "verify {verify}");
+        assert!(!options.keep_unwritten_bytes, "verify {verify}");
+        assert!(!options.skip_erase, "verify {verify}");
         assert_eq!(options.verify, verify);
     }
 }
