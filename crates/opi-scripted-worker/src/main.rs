@@ -23,7 +23,7 @@ use fixture::{
     rtt_poll_ms, rtt_rate, scripted_probes, self_halt,
 };
 use log::{log, log_stopped, set_log_times};
-use replies::{Flood, set_core_registers_listed};
+use replies::{scenario_flood, set_core_registers_listed};
 use scenario::Scenario;
 use startup::{discover_delay, discover_hang, hello_delay, hold_hello, target_voltage};
 
@@ -106,7 +106,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     adapter.flash_step_ms = flash_step_ms(&args)?;
     adapter.flash_silent = flash_silent(&args)?;
     if scenario.floods() {
-        adapter.flood = Some(Flood::new(rtt_rate(&args)?));
+        adapter.flood = Some(scenario_flood(rtt_rate(&args)?, adapter.flood_image));
         adapter.rtt_poll_cost = rtt_poll_ms(&args)?;
     }
     adapter.hold = hold_hello(&args)?;

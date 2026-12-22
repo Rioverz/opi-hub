@@ -35,6 +35,8 @@ const DEFAULT_SECS: u64 = 10;
 const LINE: u64 = 64;
 /// Scripted slow poll answer (copy of the scripted worker value)
 const SLOW_POLL: Duration = Duration::from_millis(600);
+/// Scripted one-time poll stall (copy of the scripted worker value)
+const RTT_STALL: Duration = Duration::from_millis(1500);
 /// Worker command deadline (a hung `Status` stays hung this long)
 const RTT_LOAD_WORKER_DEADLINE: Duration = Duration::from_secs(6);
 /// Fast reader wait and slow reader period
@@ -1264,6 +1266,50 @@ async fn a_one_session_stall_is_judged_a_session_stall_on_that_probe() {
         }
         _ => panic!("not one session stall on probe 0\n{text}"),
     }
+    drop(sessions);
+    hub.shutdown().await;
+}
+
+// 65 536 B/s against a 32 768 B worker buffer and a stalled poll: the plain flood waits
+// for room, so the reader gets every line from 0 to a fixed stop, none lost
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plain_flood_past_a_stalled_poll_reaches_the_reader_in_order_with_no_loss() {
+    const RATE: u64 = 65_536;
+    // Five seconds of lines at the rate: the worker stalls its first poll at least 4 s
+    // after attach, so the last line is made after the stall began, however fast the drain
+    const STOP_LINE: u64 = 5 * RATE / LINE - 1;
+    let log = log_path("plain-overflow");
+    let hub = start_hub(&["rtt-flood-stall-once"], RATE, &log).await;
+    let url = HubAt::of(&hub).unwrap();
+    let sessions = open_sessions(&url, 1).await;
+    let id = &sessions[0].id;
+    let mut rpc = Rpc::connect(&url).await;
+    rpc.call("rtt.subscribe", json!({"session_id": id, "channel": 0}))
+        .await
+        .unwrap();
+    let mut reader = Reader::new(Kind::Fast, true);
+    let until = Instant::now() + CALL_BOUND;
+    while reader.last.is_none_or(|last| last < STOP_LINE) {
+        assert!(
+            Instant::now() < until,
+            "line {STOP_LINE} not read in {CALL_BOUND:?}: {reader:?}"
+        );
+        let reply = read_rtt(&mut rpc, id, reader.from, FAST_WAIT_MS).await;
+        let text = reply["text"].as_str().unwrap();
+        let next = reply["next"].as_u64().unwrap();
+        let lost = reply["lost"].as_u64().unwrap();
+        if let Err(broken) = reader.read(text, next, lost) {
+            panic!("{broken}: {reader:?}");
+        }
+    }
+    // Line 0 at offset 0 and no gap: every number up to the stop, in order
+    assert_eq!(reader.base, Some(0), "{reader:?}");
+    assert_eq!((reader.lost, reader.gaps), (0, 0), "{reader:?}");
+    let stalled = longest(&gaps(&poll_stamps(&log, 0)));
+    assert!(
+        stalled.is_some_and(|gap| u128::from(gap.length) >= RTT_STALL.as_millis()),
+        "no poll gap of {RTT_STALL:?}: {stalled:?}"
+    );
     drop(sessions);
     hub.shutdown().await;
 }

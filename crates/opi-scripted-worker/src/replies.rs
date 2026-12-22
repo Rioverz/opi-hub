@@ -1172,18 +1172,39 @@ enum RunControl {
 pub(crate) struct Flood {
     // Bytes a second
     rate: u64,
-    // Lines made so far (kept or dropped)
+    // Lines made so far (kept or dropped; a waiting flood keeps every one)
     made: u64,
     // Lines put in the buffer
     kept: u64,
+    // Full buffer holds due lines for a later fill (else drops them)
+    waits: bool,
+}
+
+// Flood of an image (drops and counts on a full buffer) or plain (waits for room)
+pub(crate) fn scenario_flood(rate: u64, image: bool) -> Flood {
+    if image {
+        Flood::new(rate)
+    } else {
+        Flood::waiting(rate)
+    }
 }
 
 impl Flood {
+    // Full buffer drops lines (their numbers stay used)
     pub(crate) fn new(rate: u64) -> Self {
         Self {
             rate,
             made: 0,
             kept: 0,
+            waits: false,
+        }
+    }
+
+    // Full buffer holds lines until a fill finds room (made equals kept)
+    pub(crate) fn waiting(rate: u64) -> Self {
+        Self {
+            waits: true,
+            ..Self::new(rate)
         }
     }
 
@@ -1193,17 +1214,21 @@ impl Flood {
         self.kept = 0;
     }
 
-    // Append lines made by elapsed (whole lines that fit, rest dropped)
+    // Append lines made by elapsed (whole lines that fit, rest dropped or held)
     pub(crate) fn fill(&mut self, buffer: &mut Vec<u8>, elapsed: Duration) {
         let line = RTT_FLOOD_LINE as u128;
         let due = u64::try_from(u128::from(self.rate) * elapsed.as_millis() / 1000 / line)
             .unwrap_or(u64::MAX);
         for number in self.made..due {
-            // A full buffer drops the line, its number stays used
             if buffer.len() + RTT_FLOOD_LINE <= RTT_FLOOD_BUFFER {
                 buffer.extend(flood_line(number));
                 self.kept += 1;
+            } else if self.waits {
+                // A waiting flood holds this line and the rest for a fill with room
+                self.made = number;
+                return;
             }
+            // A dropping flood drops the line, its number stays used
         }
         self.made = self.made.max(due);
     }
