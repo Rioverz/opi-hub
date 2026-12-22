@@ -8,8 +8,9 @@ use crate::MAX_REQUEST_MESSAGE_BYTES;
 
 /// File bytes in one `upload.append` piece opi-client sends
 ///
-/// 1 MiB keeps the hub's memory flat at little cost in upload speed.
-/// A link of about 67 kB/s still sends a piece within its budget.
+/// 1 MiB keeps the hub's memory flat at little cost in upload speed
+///
+/// A link of about 67 kB/s still sends a piece within its budget
 pub const UPLOAD_PIECE_BYTES: usize = 1024 * 1024;
 
 /// Uploads one connection may hold open at once

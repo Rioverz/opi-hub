@@ -41,6 +41,7 @@
     "crates/opi-probe-rs-worker/src/register_lookup_tests.rs",
     "crates/opi-probe-rs-worker/src/rtt/tests.rs",
     "crates/opi-probe-rs-worker/src/semihosting_tests.rs",
+    "crates/opi-probe-rs-worker/src/stack_trace/tests.rs",
     "crates/opi-probe-rs-worker/src/stop_reason_tests.rs",
     "crates/opi-probe-rs-worker/src/test_support.rs",
     "crates/opi-probe-rs-worker/src/tests.rs",
