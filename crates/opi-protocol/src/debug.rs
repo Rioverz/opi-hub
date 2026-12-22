@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BreakpointKind, SessionId, WatchAccess};
+use crate::{BreakpointKind, MAX_IPC_LINE_BYTES, SessionId, WatchAccess};
 
 /// Access width of memory read or write (8, 16 or 32 bits)
 ///
@@ -204,6 +204,60 @@ pub struct DebugLoadDebugInfoParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DebugLoadDebugInfoResult {
     pub elf_bytes: u64,
+}
+
+/// Frames `debug.stack_trace` walks when the call names no `max_frames`
+pub const DEFAULT_STACK_FRAMES: u32 = 64;
+
+/// Largest `max_frames` a `debug.stack_trace` call may name
+pub const MAX_STACK_FRAMES: u32 = 256;
+
+/// Longest function or file text in a frame, cut with the marker above
+pub const MAX_STACK_TEXT_BYTES: usize = 1024;
+
+/// Most bytes of an encoded stack trace reply, keeps its IPC line in cap
+pub const STACK_REPLY_BUDGET_BYTES: usize = MAX_IPC_LINE_BYTES / 2;
+
+/// `debug.stack_trace` params
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DebugStackTraceParams {
+    pub session_id: SessionId,
+    /// Display label (absent or null reads as None, None not written)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    /// 1 to [`MAX_STACK_FRAMES`], absent is [`DEFAULT_STACK_FRAMES`]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_frames: Option<u32>,
+}
+
+/// `debug.stack_trace` result, frame 0 the current pc, then each caller
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DebugStackTraceResult {
+    pub frames: Vec<StackFrameInfo>,
+    /// The walk reached `max_frames` or the reply budget dropped frames
+    pub truncated: bool,
+}
+
+/// One call stack frame (absent members not written)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackFrameInfo {
+    pub function: String,
+    pub pc: u64,
+    /// Inlined into the frame after it
+    pub inlined: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<FrameLocation>,
+}
+
+/// Source place of a frame (absent members not written)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrameLocation {
+    pub file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<u64>,
 }
 
 /// `debug.read_memory` result (data base64 on the wire)

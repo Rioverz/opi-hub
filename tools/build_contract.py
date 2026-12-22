@@ -73,6 +73,20 @@ SESSION_ID = {"type": "string", "pattern": r"^sess-[0-9a-f]{32}$",
 # Max debug.read_memory block (larger is InvalidParams)
 # Limit set in docs/CONTRACTS.md section 7
 MAX_MEMORY_BLOCK_BYTES = 16384
+# debug.stack_trace max_frames range and default (opi-protocol debug.rs)
+MAX_STACK_FRAMES = 256
+DEFAULT_STACK_FRAMES = 64
+# One call stack frame (debug.stack_trace result, worker stack_trace)
+FRAME_LOCATION = {
+    "type": "object", "additionalProperties": False, "required": ["file"],
+    "properties": {"file": {"type": "string"}, "line": U64, "column": U64},
+}
+STACK_FRAME = {
+    "type": "object", "additionalProperties": False,
+    "required": ["function", "pc", "inlined"],
+    "properties": {"function": {"type": "string"}, "pc": HEX_ADDR,
+                   "inlined": {"type": "boolean"}, "location": FRAME_LOCATION},
+}
 # Max session.force_control reason (UTF-8 bytes after trim)
 # opi-hub MAX_FORCE_REASON_BYTES pinned to it by a test
 MAX_FORCE_REASON_BYTES = 200
@@ -137,7 +151,7 @@ WORKER_ERROR_CODES = [
     "access_fault", "already_attached", "ambiguous_main_flash",
     "breakpoint_cleanup_failed", "core_not_halted", "core_state_unknown", "flash_erase_failed",
     "flash_failed", "flash_gate_rejected", "image_staging_failed", "invalid_debug_info",
-    "invalid_image_encoding", "invalid_worker_state", "not_attached",
+    "invalid_image_encoding", "invalid_worker_state", "no_debug_info", "not_attached",
     "probe_disconnected", "probe_failed", "probe_open_failed", "probe_selection_required",
     "read_failed", "rtt_ambiguous", "rtt_channel_missing", "rtt_corrupted", "rtt_not_attached",
     "rtt_not_found", "target_attach_failed", "target_locked", "target_lost", "target_not_detected",
@@ -622,6 +636,16 @@ SCHEMAS_DEFS: dict[str, dict] = {
         "properties": {"address": HEX_ADDR, "data": BYTES_B64,
                        "truncated": {"type": "boolean"}},
     },
+    "StackTrace": {
+        "type": "object",
+        "description": "Frame 0 is the current pc, each next frame its caller. "
+                       "truncated: the walk reached max_frames or the reply "
+                       "size bound dropped frames.",
+        "additionalProperties": False,
+        "required": ["frames", "truncated"],
+        "properties": {"frames": {"type": "array", "items": STACK_FRAME},
+                       "truncated": {"type": "boolean"}},
+    },
     "DebugInfoLoaded": {
         "type": "object",
         "additionalProperties": False,
@@ -841,6 +865,7 @@ NEGOTIATE_BUDGETS_MS = [
     ("debug.write_memory", 146070), ("debug.set_breakpoint", 133140),
     ("debug.clear_breakpoint", 133140), ("debug.set_watchpoint", 133140),
     ("debug.clear_watchpoint", 133140), ("debug.load_debug_info", 146070),
+    ("debug.stack_trace", 146070),
     ("flash.program", 141070),
     ("flash.erase", 141070), ("gdb.info", 21000), ("rtt.subscribe", 227070),
     ("rtt.unsubscribe", 21000), ("rtt.read", 26000), ("rtt.write", 135070),
@@ -1597,6 +1622,17 @@ METHODS: list[tuple] = [
      "one-shot. " + REQUEST_LIMIT.format("elf"),
      _sess({"elf": BYTES_B64}, ["elf"]),
      sref("DebugInfoLoaded"), MUTATE_ERRS),
+    ("debug.stack_trace",
+     "Walk the call stack of the halted core with the debug info loaded by "
+     "debug.load_debug_info. Reads registers and stack memory only. With no "
+     "debug info loaded it is refused -32012 (data.code no_debug_info); a core "
+     "that is not halted is refused -32012 (data.code core_not_halted), halt "
+     "it first. Any connection on the session may call it, with or without "
+     "the control lease.",
+     _sess({"max_frames": {"type": "integer", "minimum": 1,
+                           "maximum": MAX_STACK_FRAMES,
+                           "default": DEFAULT_STACK_FRAMES}}),
+     sref("StackTrace"), READ_ERRS),
 
     # Flash (mutating, FlashResult carries operation_id)
     ("flash.program", "Program an ELF/HEX/raw image through probe-rs. Raw "
@@ -1840,6 +1876,8 @@ WORKER_COMMANDS = [
     # ELF is a file the hub wrote (absolute path, never deleted by worker)
     # Worker keeps its parsed debug info (since IPC version 20)
     _cmd("load_debug_info", {"elf_path": {"type": "string"}}, ["elf_path"]),
+    # Walk the halted core's stack with the held debug info (since IPC 20)
+    _cmd("stack_trace", {"max_frames": U32}, ["max_frames"]),
     _cmd("cancel", {"target_request_id": U64}, ["target_request_id"]),
     _cmd("shutdown"),
     # probe-rs auto attach for target.resolve, session dropped (no session)
@@ -2011,6 +2049,10 @@ WORKER_REPLIES = [
     _rep("rtt_written", {"channel": U32, "bytes_written": U32}, ["channel", "bytes_written"]),
     # load_debug_info reply (length of the file read, since IPC version 20)
     _rep("debug_info_loaded", {"elf_bytes": U64}, ["elf_bytes"]),
+    # stack_trace reply (truncated: max_frames reached or frames dropped)
+    _rep("stack_trace", {"frames": {"type": "array", "items": STACK_FRAME},
+                         "truncated": {"type": "boolean"}},
+         ["frames", "truncated"]),
 ]
 
 
@@ -2274,6 +2316,16 @@ _CAPS = {"debug": True, "flash": True, "hardware_breakpoints": True,
          "swd": True, "jtag": True, "attach_under_reset": True,
          "hardware_breakpoint_count": 6, "watchpoint_count": 0,
          "max_memory_block_bytes": 16384}
+
+
+# Example frames: leaf with a column, inlined caller, main, no location
+STACK_FRAMES_EXAMPLE = [
+    {"function": "leaf", "pc": 134218048, "inlined": False,
+     "location": {"file": "src/main.rs", "line": 12, "column": 5}},
+    {"function": "middle", "pc": 134218016, "inlined": True,
+     "location": {"file": "src/main.rs", "line": 20}},
+    {"function": "main", "pc": 134217984, "inlined": False},
+]
 
 
 def _rpc_fixtures() -> dict[str, dict]:
@@ -2766,6 +2818,14 @@ def _rpc_fixtures() -> dict[str, dict]:
         "jsonrpc": "2.0", "id": 5,
         "result": {"elf_bytes": 94448}}
 
+    fx["req_debug_stack_trace"] = {
+        "jsonrpc": "2.0", "id": 5, "method": "debug.stack_trace",
+        "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",
+                   "max_frames": 16}}
+    fx["res_debug_stack_trace"] = {
+        "jsonrpc": "2.0", "id": 5,
+        "result": {"frames": STACK_FRAMES_EXAMPLE, "truncated": False}}
+
     fx["req_flash_program"] = {
         "jsonrpc": "2.0", "id": 6, "method": "flash.program",
         "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",
@@ -2944,6 +3004,7 @@ _WORKER_CMD_BODIES: dict[str, dict] = {
     "rtt_write": {"channel": 0, "data": "cGluZwo="},
     "flash_erase_range": {"address": 134217728, "length": 2048},
     "load_debug_info": {"elf_path": "/srv/opi/state/images/.tmpQ7r2Lw"},
+    "stack_trace": {"max_frames": 64},
 }
 _WORKER_REPLY_BODIES: dict[str, dict] = {
     "ready": {"engine": "probe-rs", "engine_version": "0.32.0"},
@@ -3001,6 +3062,7 @@ _WORKER_REPLY_BODIES: dict[str, dict] = {
     "rtt_data": {"channel": 0, "data": "dGljayAwCg==", "lost": 0},
     "rtt_written": {"channel": 0, "bytes_written": 5},
     "debug_info_loaded": {"elf_bytes": 94448},
+    "stack_trace": {"frames": STACK_FRAMES_EXAMPLE, "truncated": False},
 }
 
 
@@ -3030,6 +3092,7 @@ _REPLY_ANSWERS: dict[str, str] = {
     "rtt_data": "rtt_poll",
     "rtt_written": "rtt_write",
     "debug_info_loaded": "load_debug_info",
+    "stack_trace": "stack_trace",
 }
 
 # Golden set worker generation (model test derives stale and future)

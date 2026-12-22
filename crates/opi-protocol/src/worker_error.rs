@@ -20,6 +20,7 @@ pub enum WorkerErrorCode {
     InvalidDebugInfo,
     InvalidImageEncoding,
     InvalidWorkerState,
+    NoDebugInfo,
     NotAttached,
     ProbeDisconnected,
     ProbeFailed,
@@ -52,7 +53,7 @@ pub enum WorkerErrorCode {
 
 impl WorkerErrorCode {
     /// Every code in wire-name order (schema list and tests iterate it)
-    pub const ALL: [WorkerErrorCode; 38] = [
+    pub const ALL: [WorkerErrorCode; 39] = [
         Self::AccessFault,
         Self::AlreadyAttached,
         Self::AmbiguousMainFlash,
@@ -66,6 +67,7 @@ impl WorkerErrorCode {
         Self::InvalidDebugInfo,
         Self::InvalidImageEncoding,
         Self::InvalidWorkerState,
+        Self::NoDebugInfo,
         Self::NotAttached,
         Self::ProbeDisconnected,
         Self::ProbeFailed,
@@ -109,6 +111,7 @@ impl WorkerErrorCode {
             Self::InvalidDebugInfo => "invalid_debug_info",
             Self::InvalidImageEncoding => "invalid_image_encoding",
             Self::InvalidWorkerState => "invalid_worker_state",
+            Self::NoDebugInfo => "no_debug_info",
             Self::NotAttached => "not_attached",
             Self::ProbeDisconnected => "probe_disconnected",
             Self::ProbeFailed => "probe_failed",

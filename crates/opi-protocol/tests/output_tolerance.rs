@@ -3,12 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use opi_protocol::{
-    Call, DebugHalt, DebugLoadDebugInfo, DebugReadMemory, FlashProgram, FlashProgress, GdbInfo,
-    GetSessionStatus, HubNegotiate, HubStatus, HubStop, HubStopping, Lenient, Notice, ProbeList,
-    ProbeTemperature, ProbeVtref, RttRead, RttSubscribe, RttUnsubscribe, RttWrite, SessionAttach,
-    SessionCapabilities, SessionControlChanged, SessionDetach, SessionForceControl, SessionList,
-    SessionOperation, SessionStateChanged, SessionSubscribe, SessionSubscriptionOverflowed,
-    SessionTargetRecovered, TargetList, TargetResolve, TargetSearch,
+    Call, DebugHalt, DebugLoadDebugInfo, DebugReadMemory, DebugStackTrace, FlashProgram,
+    FlashProgress, GdbInfo, GetSessionStatus, HubNegotiate, HubStatus, HubStop, HubStopping,
+    Lenient, Notice, ProbeList, ProbeTemperature, ProbeVtref, RttRead, RttSubscribe,
+    RttUnsubscribe, RttWrite, SessionAttach, SessionCapabilities, SessionControlChanged,
+    SessionDetach, SessionForceControl, SessionList, SessionOperation, SessionStateChanged,
+    SessionSubscribe, SessionSubscriptionOverflowed, SessionTargetRecovered, TargetList,
+    TargetResolve, TargetSearch,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -44,6 +45,7 @@ fn params<M: Call>(payload: &Value) -> Result<Value, String> {
 const OUTPUTS: &[(&str, Check, &[&str])] = &[
     ("debug.load_debug_info", result::<DebugLoadDebugInfo>, &["res_debug_load_debug_info"]),
     ("debug.read_memory", result::<DebugReadMemory>, &["res_debug_read_memory"]),
+    ("debug.stack_trace", result::<DebugStackTrace>, &["res_debug_stack_trace"]),
     ("flash.program", result::<FlashProgram>, &["res_flash_program"]),
     ("gdb.info", result::<GdbInfo>, &["res_gdb_info", "res_gdb_info_enabled"]),
     ("hub.negotiate", result::<HubNegotiate>, &[
@@ -110,6 +112,7 @@ const INPUTS: &[(&str, Check)] = &[
     ("req_debug_halt_timeout", params::<DebugHalt>),
     ("req_debug_load_debug_info", params::<DebugLoadDebugInfo>),
     ("req_debug_read_memory", params::<DebugReadMemory>),
+    ("req_debug_stack_trace", params::<DebugStackTrace>),
     ("req_flash_program", params::<FlashProgram>),
     ("req_gdb_info", params::<GdbInfo>),
     ("req_gdb_info_any_port", params::<GdbInfo>),

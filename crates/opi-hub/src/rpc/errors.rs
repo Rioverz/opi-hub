@@ -397,6 +397,7 @@ pub(super) fn own_code_reason(code: WorkerErrorCode) -> Option<ErrorReason> {
         | WorkerErrorCode::InvalidDebugInfo
         | WorkerErrorCode::InvalidImageEncoding
         | WorkerErrorCode::InvalidWorkerState
+        | WorkerErrorCode::NoDebugInfo
         | WorkerErrorCode::NotAttached
         | WorkerErrorCode::ProbeDisconnected
         | WorkerErrorCode::ProbeFailed

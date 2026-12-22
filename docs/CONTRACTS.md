@@ -306,6 +306,23 @@ Each is a contract fact of 1.0.
     an ELF of another build gives wrong answers, not an error.
   - While a client holds the control lease only that client may call it; with no holder it runs as a one-shot. It
     reads nothing from the target.
+- **Call stack (`debug.stack_trace`, added in 0.3.0):**
+  - The call walks the stack of the halted core with the debug info `debug.load_debug_info` loaded, at most
+    `max_frames` frames (1 to 256, default 64). Frame 0 is the current pc, each next frame its caller; an inlined
+    call gives one frame per inlined function, innermost first. On Arm cores it reads registers and stack memory
+    only.
+  - Function names, file paths and the texts that end a walk are the debug engine's, passed on as given. On a
+    Cortex-M fault the handler frame's text may name one cause where `FaultStatus` lists every set bit.
+  - `truncated` is true when the walk reached `max_frames`, so also for a stack exactly `max_frames` deep, and when
+    frames were dropped to keep the reply under its size bound. A function name or file over 1 KiB is cut and ends
+    with ` [cut]`.
+  - With no debug info loaded it is refused -32012 (`no_debug_info`); a core that is not halted (running, sleeping,
+    locked up or unknown) is refused -32012 (`core_not_halted`): halt it first.
+  - A walk may end early, for example on a link lost in the middle of it; the last frame may carry the debug
+    engine's text. After a lost link the session's next command reports the loss.
+  - After an interrupt or a fault the stack can end at the interrupted function, with `truncated` false.
+  - An ELF of another build than the one the target runs gives a wrong stack, not an error.
+  - Any connection on the session may call it, with or without the control lease.
 - **Request size:** one request message is at most 16 MiB (16,777,216 bytes of JSON text), for every method. Base64
   grows bytes by 4/3, so the `image` of `flash.program` and the `elf` of `debug.load_debug_info` hold about 12 MiB.
   opi-hub ends a connection that sends a longer message without reading it; opi-client refuses such a call before it

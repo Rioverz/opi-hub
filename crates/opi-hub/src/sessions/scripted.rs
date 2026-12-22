@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -81,6 +81,8 @@ pub struct ScriptedWorker {
     generation: u64,
     probe_serial: Option<String>,
     script: Arc<WorkerScript>,
+    // Worker answered a load, no detach since (a restart starts clear)
+    debug_info_loaded: Arc<AtomicBool>,
 }
 
 /// Attach answer of every [`ScriptedWorkerFactory`] worker
@@ -466,7 +468,8 @@ impl WorkerScript {
             | WorkerCommand::RttAttach { .. }
             | WorkerCommand::RttPoll { .. }
             | WorkerCommand::RttWrite { .. }
-            | WorkerCommand::LoadDebugInfo { .. } => None,
+            | WorkerCommand::LoadDebugInfo { .. }
+            | WorkerCommand::StackTrace { .. } => None,
         }
     }
 
@@ -518,7 +521,8 @@ impl WorkerScript {
             | WorkerCommand::RttAttach { .. }
             | WorkerCommand::RttPoll { .. }
             | WorkerCommand::RttWrite { .. }
-            | WorkerCommand::LoadDebugInfo { .. } => false,
+            | WorkerCommand::LoadDebugInfo { .. }
+            | WorkerCommand::StackTrace { .. } => false,
         }
     }
 
@@ -676,6 +680,7 @@ impl SessionWorker for ScriptedWorker {
             return self.script.status_reply();
         }
         if matches!(command, WorkerCommand::Detach) {
+            self.debug_info_loaded.store(false, Ordering::SeqCst);
             return Ok(WorkerReply::Detached {
                 initial_state: opi_protocol::DetachState::Running,
                 resulting_state: opi_protocol::DetachState::Unknown,
@@ -693,7 +698,14 @@ impl SessionWorker for ScriptedWorker {
             return self.script.rtt_write(*channel, data.as_slice().len());
         }
         if let WorkerCommand::LoadDebugInfo { elf_path } = &command {
-            return debug_info_loaded(elf_path);
+            let reply = debug_info_loaded(elf_path);
+            if reply.is_ok() {
+                self.debug_info_loaded.store(true, Ordering::SeqCst);
+            }
+            return reply;
+        }
+        if let WorkerCommand::StackTrace { max_frames } = command {
+            return scripted_stack_trace(self.debug_info_loaded.load(Ordering::SeqCst), max_frames);
         }
         if let WorkerCommand::Detect { transport } = command {
             return Ok(WorkerReply::Detected {
@@ -782,6 +794,26 @@ fn debug_info_loaded(elf_path: &str) -> Result<WorkerReply, WorkerError> {
     }
 }
 
+// One fixed frame after a load, else no debug info
+// truncated by the worker's count rule (true when max_frames is 1)
+fn scripted_stack_trace(loaded: bool, max_frames: u32) -> Result<WorkerReply, WorkerError> {
+    if !loaded {
+        return Err(WorkerError::Typed {
+            code: WorkerErrorCode::NoDebugInfo,
+            message: "no debug info loaded, load debug info first".into(),
+            target_state_uncertain: TargetStateKnowledge::Known,
+        });
+    }
+    let frames = vec![opi_protocol::StackFrameInfo {
+        function: "scripted_main".into(),
+        pc: 0x0800_0100,
+        inlined: false,
+        location: None,
+    }];
+    let truncated = frames.len() >= max_frames as usize;
+    Ok(WorkerReply::StackTrace { frames, truncated })
+}
+
 // Stop reason as production worker reports it
 fn stop_reason(command: &WorkerCommand) -> Option<StopReason> {
     match command {
@@ -813,7 +845,8 @@ fn stop_reason(command: &WorkerCommand) -> Option<StopReason> {
         | WorkerCommand::RttAttach { .. }
         | WorkerCommand::RttPoll { .. }
         | WorkerCommand::RttWrite { .. }
-        | WorkerCommand::LoadDebugInfo { .. } => None,
+        | WorkerCommand::LoadDebugInfo { .. }
+        | WorkerCommand::StackTrace { .. } => None,
     }
 }
 
@@ -845,6 +878,7 @@ impl SessionWorkerFactory for ScriptedWorkerFactory {
             generation: 1,
             probe_serial: probe.serial.clone(),
             script: Arc::clone(&self.script),
+            debug_info_loaded: Arc::default(),
         })
     }
 }

@@ -7,13 +7,13 @@ use crate::{
     Ack, Capabilities, ControlOwner, DebugAddressParams, DebugHaltParams, DebugListRegistersResult,
     DebugLoadDebugInfoParams, DebugLoadDebugInfoResult, DebugReadMemoryParams,
     DebugReadRegisterParams, DebugSetBreakpointParams, DebugSetWatchpointParams,
-    DebugWriteMemoryParams, DebugWriteRegisterParams, FlashEraseParams, FlashProgramParams,
-    FlashProgressParams, FlashResult, GdbInfoParams, GdbInfoResult, HubNegotiateParams,
-    HubNegotiateResult, HubStatusResult, HubStopParams, HubStopResult, HubStoppingParams,
-    MemoryBlock, Method, ProbeListResult, ProbeTemperatureResult, ProbeVtrefParams,
-    ProbeVtrefResult, RegisterValue, RttReadParams, RttSubscribeParams, RttSubscribed, RttText,
-    RttUnsubscribeParams, RttUnsubscribed, RttWriteParams, RttWritten, SessionAttachParams,
-    SessionAttachResult, SessionControlChangedParams, SessionDetachResult,
+    DebugStackTraceParams, DebugStackTraceResult, DebugWriteMemoryParams, DebugWriteRegisterParams,
+    FlashEraseParams, FlashProgramParams, FlashProgressParams, FlashResult, GdbInfoParams,
+    GdbInfoResult, HubNegotiateParams, HubNegotiateResult, HubStatusResult, HubStopParams,
+    HubStopResult, HubStoppingParams, MemoryBlock, Method, ProbeListResult, ProbeTemperatureResult,
+    ProbeVtrefParams, ProbeVtrefResult, RegisterValue, RttReadParams, RttSubscribeParams,
+    RttSubscribed, RttText, RttUnsubscribeParams, RttUnsubscribed, RttWriteParams, RttWritten,
+    SessionAttachParams, SessionAttachResult, SessionControlChangedParams, SessionDetachResult,
     SessionForceControlParams, SessionForceControlResult, SessionListResult,
     SessionOperationParams, SessionParams, SessionReadParams, SessionReleaseControlResult,
     SessionSnapshot, SessionStateChangedParams, SessionStatus, SessionSubscriptionOverflowedParams,
@@ -90,6 +90,7 @@ calls! {
     DebugSetWatchpoint => DebugSetWatchpoint, DebugSetWatchpointParams, Ack;
     DebugClearWatchpoint => DebugClearWatchpoint, DebugAddressParams, Ack;
     DebugLoadDebugInfo => DebugLoadDebugInfo, DebugLoadDebugInfoParams, DebugLoadDebugInfoResult;
+    DebugStackTrace => DebugStackTrace, DebugStackTraceParams, DebugStackTraceResult;
     FlashProgram => FlashProgram, FlashProgramParams, FlashResult;
     FlashErase => FlashErase, FlashEraseParams, FlashResult;
     GdbInfo => GdbInfo, GdbInfoParams, GdbInfoResult;

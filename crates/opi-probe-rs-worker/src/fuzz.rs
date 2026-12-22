@@ -6,8 +6,8 @@ use crate::adapter::ProbeRsAdapter;
 use crate::rtt::RTT_HEADER_BYTES;
 use crate::test_support::{fake_session, temp_path};
 use opi_protocol::{
-    AccessWidth, CommandEnvelope, RttRange, RttReadBytes, RttScan, RttWriteData, WorkerCommand,
-    WorkerReply,
+    AccessWidth, CommandEnvelope, MAX_STACK_FRAMES, RttRange, RttReadBytes, RttScan, RttWriteData,
+    WorkerCommand, WorkerReply,
 };
 use opi_worker_runtime::WorkerAdapter;
 
@@ -108,7 +108,9 @@ pub(crate) fn admitted(command: &WorkerCommand) -> bool {
         WorkerCommand::Attach { .. }
         | WorkerCommand::Detect { .. }
         | WorkerCommand::LoadDebugInfo { .. } => false,
-        WorkerCommand::Hello { .. }
+        // Reads no host file, with nothing loaded it answers no_debug_info
+        WorkerCommand::StackTrace { .. }
+        | WorkerCommand::Hello { .. }
         | WorkerCommand::Detach
         | WorkerCommand::Halt { .. }
         | WorkerCommand::Run
@@ -146,6 +148,9 @@ pub(crate) fn clamp(command: WorkerCommand) -> WorkerCommand {
         },
         WorkerCommand::ResetHalt { timeout_ms } => WorkerCommand::ResetHalt {
             timeout_ms: timeout_ms.min(FUZZ_WAIT_MS),
+        },
+        WorkerCommand::StackTrace { max_frames } => WorkerCommand::StackTrace {
+            max_frames: max_frames.clamp(1, MAX_STACK_FRAMES),
         },
         WorkerCommand::ReadMemory {
             address,

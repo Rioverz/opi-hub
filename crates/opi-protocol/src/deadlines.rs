@@ -127,6 +127,7 @@ fn class(command: &WorkerCommand) -> DeadlineClass {
         WorkerCommand::ReadMemory { .. }
         | WorkerCommand::WriteMemory { .. }
         | WorkerCommand::LoadDebugInfo { .. }
+        | WorkerCommand::StackTrace { .. }
         | WorkerCommand::RttAttach {
             scan: RttScan::Ram | RttScan::Range(_),
         } => DeadlineClass::Memory,

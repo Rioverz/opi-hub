@@ -1,0 +1,9 @@
+{
+  "body": {
+    "command": "stack_trace",
+    "max_frames": 64
+  },
+  "generation": 1,
+  "request_id": 30,
+  "version": 20
+}

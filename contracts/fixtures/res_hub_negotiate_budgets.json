@@ -169,6 +169,11 @@
           "restarts_on_progress": false
         },
         {
+          "budget_ms": 146070,
+          "method": "debug.stack_trace",
+          "restarts_on_progress": false
+        },
+        {
           "budget_ms": 141070,
           "flash": {
             "added_ms": 135070,

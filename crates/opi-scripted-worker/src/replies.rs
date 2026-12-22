@@ -5,11 +5,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use opi_protocol::{
-    DetachState, FALLBACK_ERASE_WARNING, FlashOutcome, FlashRegion, FlashStage, ImageRun,
-    MAX_MEMORY_BLOCK_BYTES, RESET_HALT_FAILED_WARNING, RamRegion, ResetAfterProgram,
-    RttChannelMode, RttDownChannel, RttReadBytes, RttUpChannel, RttWriteData, StopReason,
-    TargetStateKnowledge, TargetTransport, WorkerCommand, WorkerDetachReason, WorkerErrorCode,
-    WorkerReply, WorkerRunState, outside_boot_warnings,
+    DetachState, FALLBACK_ERASE_WARNING, FlashOutcome, FlashRegion, FlashStage, FrameLocation,
+    ImageRun, MAX_MEMORY_BLOCK_BYTES, RESET_HALT_FAILED_WARNING, RamRegion, ResetAfterProgram,
+    RttChannelMode, RttDownChannel, RttReadBytes, RttUpChannel, RttWriteData, StackFrameInfo,
+    StopReason, TargetStateKnowledge, TargetTransport, WorkerCommand, WorkerDetachReason,
+    WorkerErrorCode, WorkerReply, WorkerRunState, outside_boot_warnings,
 };
 use opi_worker_runtime::Answer;
 
@@ -64,20 +64,36 @@ pub(crate) fn scripted_error(code: WorkerErrorCode) -> WorkerReply {
 // First bytes of every ELF file
 const ELF_MAGIC: &[u8] = b"\x7fELF";
 
-// Load answer with file length, no parse
-// File without ELF magic refused (as production refuses non-ELF)
-fn load_debug_info(elf_path: &str) -> WorkerReply {
-    match std::fs::read(elf_path) {
-        Ok(bytes) if bytes.starts_with(ELF_MAGIC) => WorkerReply::DebugInfoLoaded {
-            elf_bytes: bytes.len() as u64,
+// Fixed frames a stack trace answers (leaf, inlined caller, main)
+fn scripted_frames() -> [StackFrameInfo; 3] {
+    [
+        StackFrameInfo {
+            function: "scripted_leaf".into(),
+            pc: 0x0800_0140,
+            inlined: false,
+            location: Some(FrameLocation {
+                file: "src/main.rs".into(),
+                line: Some(12),
+                column: Some(5),
+            }),
         },
-        Ok(_) => scripted_error(WorkerErrorCode::InvalidDebugInfo),
-        Err(error) => WorkerReply::Error {
-            code: WorkerErrorCode::ImageStagingFailed,
-            message: format!("debug info file not read: {error}"),
-            target_state_uncertain: TargetStateKnowledge::Known,
+        StackFrameInfo {
+            function: "scripted_inline".into(),
+            pc: 0x0800_0120,
+            inlined: true,
+            location: Some(FrameLocation {
+                file: "src/main.rs".into(),
+                line: Some(20),
+                column: None,
+            }),
         },
-    }
+        StackFrameInfo {
+            function: "scripted_main".into(),
+            pc: 0x0800_0100,
+            inlined: false,
+            location: None,
+        },
+    ]
 }
 
 // Command log holds this line (a worker before this one wrote it)
@@ -748,7 +764,8 @@ impl ScriptedAdapter {
             WorkerCommand::RttAttach { .. } => self.rtt_attach(),
             WorkerCommand::RttPoll { channel, max_bytes } => self.rtt_poll(channel, max_bytes),
             WorkerCommand::RttWrite { channel, data } => self.rtt_write(channel, &data),
-            WorkerCommand::LoadDebugInfo { elf_path } => load_debug_info(&elf_path),
+            WorkerCommand::LoadDebugInfo { elf_path } => self.load_debug_info(&elf_path),
+            WorkerCommand::StackTrace { max_frames } => self.stack_trace(max_frames),
             WorkerCommand::BreakpointSet { .. }
             | WorkerCommand::BreakpointClear { .. }
             | WorkerCommand::WatchpointSet { .. }
@@ -1135,6 +1152,41 @@ impl ScriptedAdapter {
         outside_boot_warnings(&chunks, &[region])
     }
 
+    // Load answer with file length, no parse; a loaded answer sets the flag
+    // File without ELF magic refused (as production refuses non-ELF)
+    fn load_debug_info(&mut self, elf_path: &str) -> WorkerReply {
+        match std::fs::read(elf_path) {
+            Ok(bytes) if bytes.starts_with(ELF_MAGIC) => {
+                self.debug_info_loaded = true;
+                WorkerReply::DebugInfoLoaded {
+                    elf_bytes: bytes.len() as u64,
+                }
+            }
+            Ok(_) => scripted_error(WorkerErrorCode::InvalidDebugInfo),
+            Err(error) => WorkerReply::Error {
+                code: WorkerErrorCode::ImageStagingFailed,
+                message: format!("debug info file not read: {error}"),
+                target_state_uncertain: TargetStateKnowledge::Known,
+            },
+        }
+    }
+
+    // First max_frames of the fixed frames, in the production check order
+    // truncated: at least max_frames frames (the worker's count rule)
+    fn stack_trace(&mut self, max_frames: u32) -> WorkerReply {
+        if !self.debug_info_loaded {
+            return scripted_error(WorkerErrorCode::NoDebugInfo);
+        }
+        self.take_self_halt();
+        if self.halted.is_none() {
+            return scripted_error(WorkerErrorCode::CoreNotHalted);
+        }
+        let all = scripted_frames();
+        let truncated = all.len() >= max_frames as usize;
+        let frames = all.into_iter().take(max_frames as usize).collect();
+        WorkerReply::StackTrace { frames, truncated }
+    }
+
     // Detach as production worker (prior state, release unobserved)
     fn detach(&mut self) -> WorkerReply {
         let initial_state = if !self.attached {
@@ -1148,6 +1200,7 @@ impl ScriptedAdapter {
         };
         self.attached = false;
         self.halted = None;
+        self.debug_info_loaded = false;
         WorkerReply::Detached {
             initial_state,
             resulting_state: DetachState::Unknown,
@@ -1323,6 +1376,7 @@ pub(crate) fn flash_stages(command: &WorkerCommand) -> Vec<FlashStage> {
         | WorkerCommand::RttAttach { .. }
         | WorkerCommand::RttPoll { .. }
         | WorkerCommand::RttWrite { .. }
-        | WorkerCommand::LoadDebugInfo { .. } => Vec::new(),
+        | WorkerCommand::LoadDebugInfo { .. }
+        | WorkerCommand::StackTrace { .. } => Vec::new(),
     }
 }

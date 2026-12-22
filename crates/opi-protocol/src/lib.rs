@@ -37,14 +37,14 @@ pub use budgets::{BUDGETS_VERSION, FlashBudget, MethodBudget, MethodBudgets};
 pub use call::{
     Call, DebugClearBreakpoint, DebugClearWatchpoint, DebugHalt, DebugListRegisters,
     DebugLoadDebugInfo, DebugReadMemory, DebugReadRegister, DebugReset, DebugResetHalt, DebugRun,
-    DebugSetBreakpoint, DebugSetWatchpoint, DebugStep, DebugWriteMemory, DebugWriteRegister,
-    FlashErase, FlashProgram, FlashProgress, GdbInfo, GetSessionStatus, HubNegotiate, HubStatus,
-    HubStop, HubStopping, Notice, Notification, ProbeList, ProbeTemperature, ProbeVtref, RttRead,
-    RttSubscribe, RttUnsubscribe, RttWrite, SessionAcquireControl, SessionAttach,
-    SessionCapabilities, SessionControlChanged, SessionDetach, SessionFileLine,
-    SessionForceControl, SessionList, SessionOperation, SessionReleaseControl, SessionStateChanged,
-    SessionSubscribe, SessionSubscriptionOverflowed, SessionTargetRecovered, TargetList,
-    TargetResolve, TargetSearch,
+    DebugSetBreakpoint, DebugSetWatchpoint, DebugStackTrace, DebugStep, DebugWriteMemory,
+    DebugWriteRegister, FlashErase, FlashProgram, FlashProgress, GdbInfo, GetSessionStatus,
+    HubNegotiate, HubStatus, HubStop, HubStopping, Notice, Notification, ProbeList,
+    ProbeTemperature, ProbeVtref, RttRead, RttSubscribe, RttUnsubscribe, RttWrite,
+    SessionAcquireControl, SessionAttach, SessionCapabilities, SessionControlChanged,
+    SessionDetach, SessionFileLine, SessionForceControl, SessionList, SessionOperation,
+    SessionReleaseControl, SessionStateChanged, SessionSubscribe, SessionSubscriptionOverflowed,
+    SessionTargetRecovered, TargetList, TargetResolve, TargetSearch,
 };
 pub use control::{ControlHold, ForceApproval, OwnerKind, Principal};
 pub use deadlines::{
@@ -54,11 +54,12 @@ pub use deadlines::{
     max_halt_timeout_ms,
 };
 pub use debug::{
-    AccessWidth, Ack, DebugAddressParams, DebugHaltParams, DebugListRegistersResult,
-    DebugLoadDebugInfoParams, DebugLoadDebugInfoResult, DebugReadMemoryParams,
-    DebugReadRegisterParams, DebugSetBreakpointParams, DebugSetWatchpointParams,
-    DebugWriteMemoryParams, DebugWriteRegisterParams, MemoryBlock, RegisterValue,
-    UnknownAccessWidth,
+    AccessWidth, Ack, DEFAULT_STACK_FRAMES, DebugAddressParams, DebugHaltParams,
+    DebugListRegistersResult, DebugLoadDebugInfoParams, DebugLoadDebugInfoResult,
+    DebugReadMemoryParams, DebugReadRegisterParams, DebugSetBreakpointParams,
+    DebugSetWatchpointParams, DebugStackTraceParams, DebugStackTraceResult, DebugWriteMemoryParams,
+    DebugWriteRegisterParams, FrameLocation, MAX_STACK_FRAMES, MAX_STACK_TEXT_BYTES, MemoryBlock,
+    RegisterValue, STACK_REPLY_BUDGET_BYTES, StackFrameInfo, UnknownAccessWidth,
 };
 pub use error::{
     CapabilityWord, DebugUnit, DetectionReason, DetectionWord, ErrorAction, ErrorCode, ErrorOrigin,
@@ -78,13 +79,14 @@ pub use hub::{
     PENDING_REQUEST_LIMIT, SinkStopReason, StopAuthority, StopCaller, StoppedSink,
 };
 pub use ipc::{
-    BreakpointKind, CommandEnvelope, DetachResultReason, DetachState, EnvelopeHeader, FlashOutcome,
-    FlashRegion, FlashStage, GdbRegister, GdbRegisterSource, IPC_LINE_READ_LIMIT, ImageFormat,
-    ImageRun, IpcLineError, MAX_IPC_LINE_BYTES, MAX_MEMORY_BLOCK_BYTES, MAX_RTT_SCAN_BYTES,
-    ProbeConnectionState, RamRegion, ReplyEnvelope, ResetAfterProgram, RttChannelMode,
-    RttDownChannel, RttRange, RttRangeError, RttReadBytes, RttReadBytesError, RttScan,
-    RttUpChannel, RttWriteData, RttWriteDataError, StopReason, WatchAccess, WorkerCapabilities,
-    WorkerCommand, WorkerDetachReason, WorkerEvent, WorkerReply, WorkerRunState, ipc_line,
+    BreakpointKind, CUT_MARKER, CommandEnvelope, DetachResultReason, DetachState, EnvelopeHeader,
+    FlashOutcome, FlashRegion, FlashStage, GdbRegister, GdbRegisterSource, IPC_LINE_READ_LIMIT,
+    ImageFormat, ImageRun, IpcLineError, MAX_IPC_LINE_BYTES, MAX_MEMORY_BLOCK_BYTES,
+    MAX_RTT_SCAN_BYTES, ProbeConnectionState, RamRegion, ReplyEnvelope, ResetAfterProgram,
+    RttChannelMode, RttDownChannel, RttRange, RttRangeError, RttReadBytes, RttReadBytesError,
+    RttScan, RttUpChannel, RttWriteData, RttWriteDataError, StopReason, WatchAccess,
+    WorkerCapabilities, WorkerCommand, WorkerDetachReason, WorkerEvent, WorkerReply,
+    WorkerRunState, cut_text, ipc_line,
 };
 pub use methods::{
     Method, TARGET_OPERATION_ROUTES, frozen_openrpc, method_errors, method_names, universal_errors,

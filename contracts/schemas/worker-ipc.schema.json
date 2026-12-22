@@ -501,6 +501,24 @@
           "additionalProperties": false,
           "properties": {
             "command": {
+              "const": "stack_trace"
+            },
+            "max_frames": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "command",
+            "max_frames"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
               "const": "cancel"
             },
             "target_request_id": {
@@ -1113,6 +1131,7 @@
                 "invalid_debug_info",
                 "invalid_image_encoding",
                 "invalid_worker_state",
+                "no_debug_info",
                 "not_attached",
                 "probe_disconnected",
                 "probe_failed",
@@ -1242,6 +1261,7 @@
                 "invalid_debug_info",
                 "invalid_image_encoding",
                 "invalid_worker_state",
+                "no_debug_info",
                 "not_attached",
                 "probe_disconnected",
                 "probe_failed",
@@ -1407,6 +1427,7 @@
                 "invalid_debug_info",
                 "invalid_image_encoding",
                 "invalid_worker_state",
+                "no_debug_info",
                 "not_attached",
                 "probe_disconnected",
                 "probe_failed",
@@ -1602,6 +1623,68 @@
             "elf_bytes"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "frames": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "function": {
+                    "type": "string"
+                  },
+                  "inlined": {
+                    "type": "boolean"
+                  },
+                  "location": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "column": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "file": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "file"
+                    ],
+                    "type": "object"
+                  },
+                  "pc": {
+                    "description": "byte address",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "function",
+                  "pc",
+                  "inlined"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reply": {
+              "const": "stack_trace"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "reply",
+            "frames",
+            "truncated"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1657,6 +1740,7 @@
     "invalid_debug_info": "refusal",
     "invalid_image_encoding": "refusal",
     "invalid_worker_state": "refusal",
+    "no_debug_info": "refusal",
     "not_attached": "refusal",
     "probe_disconnected": "loss",
     "probe_failed": "loss",

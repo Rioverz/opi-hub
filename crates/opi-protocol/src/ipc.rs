@@ -7,7 +7,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::debug::AccessWidth;
+use crate::debug::{AccessWidth, StackFrameInfo};
 use crate::session::Lenient;
 use crate::target::TargetTransport;
 use crate::worker_error::{TargetStateKnowledge, WorkerErrorCode};
@@ -265,6 +265,12 @@ pub enum WorkerCommand {
         /// Absolute path of a file the hub wrote (the worker never deletes it)
         elf_path: String,
     },
+    /// Walk the halted core's call stack with the held debug info
+    ///
+    /// Reads registers and stack memory only, at most `max_frames` frames
+    StackTrace {
+        max_frames: u32,
+    },
 }
 
 impl WorkerCommand {
@@ -300,6 +306,7 @@ impl WorkerCommand {
             Self::RttPoll { .. } => "RttPoll",
             Self::RttWrite { .. } => "RttWrite",
             Self::LoadDebugInfo { .. } => "LoadDebugInfo",
+            Self::StackTrace { .. } => "StackTrace",
         }
     }
 
@@ -336,7 +343,8 @@ impl WorkerCommand {
             | Self::RttAttach { .. }
             | Self::RttPoll { .. }
             | Self::RttWrite { .. }
-            | Self::LoadDebugInfo { .. } => false,
+            | Self::LoadDebugInfo { .. }
+            | Self::StackTrace { .. } => false,
         }
     }
 
@@ -374,7 +382,8 @@ impl WorkerCommand {
             | Self::RttAttach { .. }
             | Self::RttPoll { .. }
             | Self::RttWrite { .. }
-            | Self::LoadDebugInfo { .. } => false,
+            | Self::LoadDebugInfo { .. }
+            | Self::StackTrace { .. } => false,
         }
     }
 
@@ -411,7 +420,8 @@ impl WorkerCommand {
             | Self::RttAttach { .. }
             | Self::RttPoll { .. }
             | Self::RttWrite { .. }
-            | Self::LoadDebugInfo { .. } => false,
+            | Self::LoadDebugInfo { .. }
+            | Self::StackTrace { .. } => false,
         }
     }
 }
@@ -701,6 +711,13 @@ pub enum WorkerReply {
     DebugInfoLoaded {
         elf_bytes: u64,
     },
+    /// Answer to `StackTrace`, frame 0 the current pc
+    ///
+    /// `truncated`: walk reached `max_frames` or the budget dropped frames
+    StackTrace {
+        frames: Vec<StackFrameInfo>,
+        truncated: bool,
+    },
 }
 
 impl WorkerReply {
@@ -739,7 +756,8 @@ impl WorkerReply {
             | Self::RttAttached { .. }
             | Self::RttData { .. }
             | Self::RttWritten { .. }
-            | Self::DebugInfoLoaded { .. } => false,
+            | Self::DebugInfoLoaded { .. }
+            | Self::StackTrace { .. } => false,
         }
     }
 }
@@ -1086,6 +1104,20 @@ pub const MAX_MEMORY_BLOCK_BYTES: usize = 16384;
 
 /// Largest IPC line in bytes, both ways (content without its line ending)
 pub const MAX_IPC_LINE_BYTES: usize = 1024 * 1024;
+
+/// Marker ending a text cut to its byte limit
+pub const CUT_MARKER: &str = " [cut]";
+
+/// Cut at a char boundary so text plus [`CUT_MARKER`] fits `max_bytes`
+///
+/// Text within the limit comes back unchanged
+pub fn cut_text(mut text: String, max_bytes: usize) -> String {
+    if text.len() > max_bytes {
+        text.truncate(text.floor_char_boundary(max_bytes - CUT_MARKER.len()));
+        text.push_str(CUT_MARKER);
+    }
+    text
+}
 
 /// Bytes a peer reads for one IPC line (the cap plus a `\r\n`)
 pub const IPC_LINE_READ_LIMIT: u64 = MAX_IPC_LINE_BYTES as u64 + 2;

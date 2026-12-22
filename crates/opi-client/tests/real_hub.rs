@@ -3081,3 +3081,37 @@ async fn a_program_one_byte_over_the_message_limit_is_refused_and_the_limit_is_s
     assert_eq!(block.address, RAM);
     client.close().await;
 }
+
+// Typed stack trace: max_frames sent only when given, client named
+// Client without control may read it
+#[tokio::test]
+async fn stack_trace_returns_typed_frames_to_any_client() {
+    let (hub, client, frames) = on_hub("success", "agent-a").await;
+    let (session, _) =
+        bounded(client.attach(SCRIPTED_PROBE, Some("STM32F072RB"), None, true, None))
+            .await
+            .unwrap();
+    let refused = bounded(session.stack_trace(None)).await.unwrap_err();
+    assert_eq!(code_of(&refused), ErrorCode::InvalidState, "{refused}");
+    assert_eq!(data_of(&refused).code.as_deref(), Some("no_debug_info"));
+    let sent = sent_request(&frames.lock().unwrap(), "debug.stack_trace");
+    assert_eq!(
+        sent["params"],
+        serde_json::json!({"session_id": session.id(), "client_id": "agent-a"})
+    );
+    bounded(session.load_debug_info(b"\x7fELF\x01\x01\x01\x00"))
+        .await
+        .unwrap();
+    bounded(session.halt(None)).await.unwrap();
+    let whole = bounded(session.stack_trace(None)).await.unwrap();
+    assert_eq!((whole.frames.len(), whole.truncated), (3, false));
+    assert_eq!(whole.frames[0].function, "scripted_leaf");
+    let other = client_named(&hub, Some("agent-b")).await;
+    let cut = bounded(other.session(session.id()).stack_trace(Some(2)))
+        .await
+        .unwrap();
+    assert_eq!(cut.frames, whole.frames[..2]);
+    assert!(cut.truncated);
+    other.close().await;
+    client.close().await;
+}

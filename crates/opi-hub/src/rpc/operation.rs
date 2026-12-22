@@ -877,7 +877,8 @@ fn answer_of(reply: &WorkerReply) -> Option<OperationSummary> {
         | WorkerReply::RttAttached { .. }
         | WorkerReply::RttData { .. }
         | WorkerReply::RttWritten { .. }
-        | WorkerReply::DebugInfoLoaded { .. } => None,
+        | WorkerReply::DebugInfoLoaded { .. }
+        | WorkerReply::StackTrace { .. } => None,
     }
 }
 
