@@ -1461,31 +1461,32 @@ fn worker_error_codes_match_the_contract() {
         WorkerErrorCode::InvalidDebugInfo => 10,
         WorkerErrorCode::InvalidImageEncoding => 11,
         WorkerErrorCode::InvalidWorkerState => 12,
-        WorkerErrorCode::NotAttached => 13,
-        WorkerErrorCode::ProbeDisconnected => 14,
-        WorkerErrorCode::ProbeFailed => 15,
-        WorkerErrorCode::ProbeOpenFailed => 16,
-        WorkerErrorCode::ProbeSelectionRequired => 17,
-        WorkerErrorCode::ReadFailed => 18,
-        WorkerErrorCode::RttAmbiguous => 19,
-        WorkerErrorCode::RttChannelMissing => 20,
-        WorkerErrorCode::RttCorrupted => 21,
-        WorkerErrorCode::RttNotAttached => 22,
-        WorkerErrorCode::RttNotFound => 23,
-        WorkerErrorCode::TargetAttachFailed => 24,
-        WorkerErrorCode::TargetLocked => 25,
-        WorkerErrorCode::TargetLost => 26,
-        WorkerErrorCode::TargetNotDetected => 27,
-        WorkerErrorCode::TargetOperationFailed => 28,
-        WorkerErrorCode::TransportMismatch => 29,
-        WorkerErrorCode::TransportSelectFailed => 30,
-        WorkerErrorCode::TransportUnknown => 31,
-        WorkerErrorCode::UnsupportedAccessWidth => 32,
-        WorkerErrorCode::UnsupportedFlashRegion => 33,
-        WorkerErrorCode::UnsupportedOperation => 34,
-        WorkerErrorCode::UnsupportedSpeed => 35,
-        WorkerErrorCode::WatchpointCleanupFailed => 36,
-        WorkerErrorCode::WatchpointUnitsExhausted => 37,
+        WorkerErrorCode::NoDebugInfo => 13,
+        WorkerErrorCode::NotAttached => 14,
+        WorkerErrorCode::ProbeDisconnected => 15,
+        WorkerErrorCode::ProbeFailed => 16,
+        WorkerErrorCode::ProbeOpenFailed => 17,
+        WorkerErrorCode::ProbeSelectionRequired => 18,
+        WorkerErrorCode::ReadFailed => 19,
+        WorkerErrorCode::RttAmbiguous => 20,
+        WorkerErrorCode::RttChannelMissing => 21,
+        WorkerErrorCode::RttCorrupted => 22,
+        WorkerErrorCode::RttNotAttached => 23,
+        WorkerErrorCode::RttNotFound => 24,
+        WorkerErrorCode::TargetAttachFailed => 25,
+        WorkerErrorCode::TargetLocked => 26,
+        WorkerErrorCode::TargetLost => 27,
+        WorkerErrorCode::TargetNotDetected => 28,
+        WorkerErrorCode::TargetOperationFailed => 29,
+        WorkerErrorCode::TransportMismatch => 30,
+        WorkerErrorCode::TransportSelectFailed => 31,
+        WorkerErrorCode::TransportUnknown => 32,
+        WorkerErrorCode::UnsupportedAccessWidth => 33,
+        WorkerErrorCode::UnsupportedFlashRegion => 34,
+        WorkerErrorCode::UnsupportedOperation => 35,
+        WorkerErrorCode::UnsupportedSpeed => 36,
+        WorkerErrorCode::WatchpointCleanupFailed => 37,
+        WorkerErrorCode::WatchpointUnitsExhausted => 38,
     };
     for (index, code) in WorkerErrorCode::ALL.iter().enumerate() {
         assert_eq!(position(*code), index, "{code:?}");
@@ -2164,6 +2165,7 @@ fn the_calls_table_holds_every_typed_method_in_table_order() {
             Method::DebugSetWatchpoint,
             Method::DebugClearWatchpoint,
             Method::DebugLoadDebugInfo,
+            Method::DebugStackTrace,
             Method::FlashProgram,
             Method::FlashErase,
             Method::GdbInfo,
@@ -4714,7 +4716,8 @@ fn every_method_has_its_call_bound_formula() {
             Method::SessionDetach
             | Method::DebugReadMemory
             | Method::DebugWriteMemory
-            | Method::DebugLoadDebugInfo => fixed(memory + recovery + margin),
+            | Method::DebugLoadDebugInfo
+            | Method::DebugStackTrace => fixed(memory + recovery + margin),
             Method::DebugRun
             | Method::DebugStep
             | Method::DebugReadRegister
@@ -5172,7 +5175,7 @@ fn an_rtt_scan_range_is_not_empty_and_at_most_the_scan_cap() {
 // Every command checked from its fixture
 #[test]
 fn only_commands_that_may_restart_the_target_end_the_rtt_handle() {
-    const COMMANDS: usize = 29;
+    const COMMANDS: usize = 30;
     // Place of each command and whether it ends the handle
     let ends = |command: &WorkerCommand| -> (usize, bool) {
         match command {
@@ -5205,6 +5208,7 @@ fn only_commands_that_may_restart_the_target_end_the_rtt_handle() {
             WorkerCommand::RttWrite { .. } => (26, false),
             WorkerCommand::FlashEraseRange { .. } => (27, true),
             WorkerCommand::LoadDebugInfo { .. } => (28, false),
+            WorkerCommand::StackTrace { .. } => (29, false),
         }
     };
     let mut seen = [false; COMMANDS];
@@ -5222,7 +5226,7 @@ fn only_commands_that_may_restart_the_target_end_the_rtt_handle() {
 // Every command checked from its fixture
 #[test]
 fn every_worker_command_is_named_by_its_variant() {
-    const COMMANDS: usize = 29;
+    const COMMANDS: usize = 30;
     // Place and variant name of each command
     let named = |command: &WorkerCommand| -> (usize, &'static str) {
         match command {
@@ -5255,6 +5259,7 @@ fn every_worker_command_is_named_by_its_variant() {
             WorkerCommand::RttWrite { .. } => (26, "RttWrite"),
             WorkerCommand::FlashEraseRange { .. } => (27, "FlashEraseRange"),
             WorkerCommand::LoadDebugInfo { .. } => (28, "LoadDebugInfo"),
+            WorkerCommand::StackTrace { .. } => (29, "StackTrace"),
         }
     };
     let mut seen = [false; COMMANDS];
@@ -6205,7 +6210,8 @@ fn every_command_takes_its_class_value_under_frozen_and_each_driver() {
         WorkerCommand::Attach { .. } | WorkerCommand::Detect { .. } => DeadlineClass::Attach,
         WorkerCommand::ReadMemory { .. }
         | WorkerCommand::WriteMemory { .. }
-        | WorkerCommand::LoadDebugInfo { .. } => DeadlineClass::Memory,
+        | WorkerCommand::LoadDebugInfo { .. }
+        | WorkerCommand::StackTrace { .. } => DeadlineClass::Memory,
         WorkerCommand::RttAttach { scan } => match scan {
             RttScan::Ram | RttScan::Range(_) => DeadlineClass::Memory,
             RttScan::Exact { .. } => DeadlineClass::Short,
@@ -6268,7 +6274,7 @@ fn every_command_takes_its_class_value_under_frozen_and_each_driver() {
         }
     }
     // Every command has a fixture, counted in the RTT handle test
-    assert!(checked >= 29, "{checked}");
+    assert!(checked >= 30, "{checked}");
     let names: Vec<&str> = classes.iter().map(String::as_str).collect();
     assert_eq!(
         names,
@@ -6438,7 +6444,7 @@ fn the_call_margin_is_the_longest_non_flash_class_plus_the_slack() {
 }
 
 // Session methods that take the display label, by contract name
-const LABELLED_METHODS: [&str; 20] = [
+const LABELLED_METHODS: [&str; 21] = [
     "session.attach",
     "session.detach",
     "session.acquire_control",
@@ -6456,6 +6462,7 @@ const LABELLED_METHODS: [&str; 20] = [
     "debug.set_watchpoint",
     "debug.clear_watchpoint",
     "debug.load_debug_info",
+    "debug.stack_trace",
     "flash.program",
     "flash.erase",
     "rtt.write",
@@ -7264,4 +7271,88 @@ fn debug_info_load_result_command_reply_and_code_round_trip() {
         Some(Method::DebugLoadDebugInfo)
     );
     assert_eq!(Method::DebugLoadDebugInfo.route(), None);
+}
+
+// debug.stack_trace params: max_frames and client optional
+#[test]
+fn stack_trace_params_write_only_the_members_given() {
+    let request = fixture(include_str!(
+        "../../../contracts/fixtures/req_debug_stack_trace.json"
+    ));
+    refuses_an_extra_member::<DebugStackTraceParams>(&request["params"], "DebugStackTraceParams");
+    let session = "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e";
+    for sent in [
+        serde_json::json!({"session_id": session}),
+        serde_json::json!({"session_id": session, "client_id": "cli", "max_frames": 256}),
+    ] {
+        let read: DebugStackTraceParams = serde_json::from_value(sent.clone()).unwrap();
+        assert_eq!(read.max_frames, sent.get("max_frames").map(|_| 256));
+        assert_eq!(serde_json::to_value(&read).unwrap(), sent);
+    }
+    assert!(serde_json::from_value::<DebugStackTraceParams>(serde_json::json!({})).is_err());
+}
+
+// Result, worker command, reply and code keep their wire names
+#[test]
+fn stack_trace_result_command_reply_and_code_round_trip() {
+    let frames = serde_json::json!([
+        {"function": "leaf", "pc": 134_218_020, "inlined": true,
+            "location": {"file": "/src/a.c", "line": 4, "column": 1}},
+        {"function": "mid", "pc": 2, "inlined": false, "location": {"file": "/src/a.c"}},
+        {"function": "main", "pc": u64::MAX, "inlined": false}
+    ]);
+    let result = serde_json::json!({"frames": frames, "truncated": true});
+    let read: DebugStackTraceResult = serde_json::from_value(result.clone()).unwrap();
+    assert_eq!(read.frames.len(), 3);
+    assert_eq!(read.frames[2].location, None);
+    assert_eq!(serde_json::to_value(&read).unwrap(), result);
+    let sent = fixture(include_str!(
+        "../../../contracts/fixtures/res_debug_stack_trace.json"
+    ));
+    reads_with_an_extra_member::<DebugStackTraceResult>(&sent["result"], "DebugStackTraceResult");
+
+    let command = WorkerCommand::StackTrace { max_frames: 64 };
+    let text = serde_json::json!({"command": "stack_trace", "max_frames": 64});
+    assert_eq!(serde_json::to_value(&command).unwrap(), text);
+    assert_eq!(
+        serde_json::from_value::<WorkerCommand>(text).unwrap(),
+        command
+    );
+    let reply = WorkerReply::StackTrace {
+        frames: read.frames,
+        truncated: true,
+    };
+    let text = serde_json::json!({"reply": "stack_trace", "frames": frames, "truncated": true});
+    assert_eq!(serde_json::to_value(&reply).unwrap(), text);
+    assert_eq!(serde_json::from_value::<WorkerReply>(text).unwrap(), reply);
+
+    assert_eq!(
+        serde_json::to_value(WorkerErrorCode::NoDebugInfo).unwrap(),
+        "no_debug_info"
+    );
+    let (method, params, result) = call_types::<DebugStackTrace>();
+    assert_eq!(method.name(), "debug.stack_trace");
+    assert_eq!(params, std::any::TypeId::of::<DebugStackTraceParams>());
+    assert_eq!(result, std::any::TypeId::of::<DebugStackTraceResult>());
+    assert_eq!(Method::from_name("debug.stack_trace"), Some(method));
+    assert_eq!(method.route(), None);
+}
+
+// Text over the limit ends in the marker inside it, no split character
+#[test]
+fn a_cut_text_ends_in_the_marker_within_its_limit() {
+    const LIMIT: usize = 32;
+    let room = LIMIT - CUT_MARKER.len();
+    let at_limit = "a".repeat(LIMIT);
+    assert_eq!(cut_text(at_limit.clone(), LIMIT), at_limit);
+    assert_eq!(
+        cut_text("a".repeat(LIMIT + 1), LIMIT),
+        format!("{}{CUT_MARKER}", "a".repeat(room))
+    );
+    for at in room - 3..=room {
+        let text = format!("{}\u{20ac}{}", "a".repeat(at), "b".repeat(LIMIT));
+        let whole = if at + 3 <= room { at + 3 } else { at };
+        let cut = cut_text(text.clone(), LIMIT);
+        assert_eq!(cut, format!("{}{CUT_MARKER}", &text[..whole]), "{at}");
+    }
 }

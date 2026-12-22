@@ -23,6 +23,7 @@ mod probe_time;
 mod probe_warn;
 mod progress;
 mod rtt;
+mod stack_trace;
 mod usb_trace;
 mod voltage;
 

@@ -1,6 +1,6 @@
 //! Debug methods (params checked into worker commands)
 
-use opi_protocol::AccessWidth;
+use opi_protocol::{AccessWidth, DEFAULT_STACK_FRAMES, MAX_STACK_FRAMES};
 
 use super::*;
 
@@ -51,6 +51,24 @@ pub(super) fn reset_halt(id: &RpcId, params: Option<&Value>) -> Parsed {
     Ok(WorkerCommand::ResetHalt {
         timeout_ms: halt_timeout(id, params)?,
     })
+}
+
+// Frames to walk: absent is the default, else an integer 1 to the cap
+pub(super) fn stack_trace(id: &RpcId, params: Option<&Value>) -> Parsed {
+    let max_frames = match params.and_then(|params| params.get("max_frames")) {
+        None => Some(DEFAULT_STACK_FRAMES),
+        Some(value) => value
+            .as_u64()
+            .and_then(|frames| u32::try_from(frames).ok())
+            .filter(|frames| (1..=MAX_STACK_FRAMES).contains(frames)),
+    };
+    let max_frames = max_frames.ok_or_else(|| {
+        Box::new(invalid_params(
+            id.clone(),
+            format!("max_frames must be an integer from 1 to {MAX_STACK_FRAMES}"),
+        ))
+    })?;
+    Ok(WorkerCommand::StackTrace { max_frames })
 }
 
 // Check read length 1 to MAX_MEMORY_BLOCK_BYTES, refuse larger

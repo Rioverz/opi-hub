@@ -10,15 +10,15 @@ use opi_protocol::{
     DebugListRegistersResult, DebugLoadDebugInfo, DebugLoadDebugInfoParams,
     DebugLoadDebugInfoResult, DebugReadMemory, DebugReadMemoryParams, DebugReadRegister,
     DebugReadRegisterParams, DebugReset, DebugResetHalt, DebugRun, DebugSetBreakpoint,
-    DebugSetBreakpointParams, DebugSetWatchpoint, DebugSetWatchpointParams, DebugStep,
-    DebugWriteMemory, DebugWriteMemoryParams, DebugWriteRegister, DebugWriteRegisterParams,
-    EraseToken, FlashErase, FlashEraseParams, FlashProgram, FlashProgramParams, FlashRegion,
-    FlashResult, ForceApproval, GdbInfo, GdbInfoParams, GdbInfoResult, GetSessionStatus,
-    ImageFormat, MemoryBlock, Method, OperationPhase, RegisterValue, SessionAcquireControl,
-    SessionCapabilities, SessionDetach, SessionDetachResult, SessionForceControl,
-    SessionForceControlParams, SessionForceControlResult, SessionId, SessionOperationParams,
-    SessionParams, SessionReadParams, SessionReleaseControl, SessionReleaseControlResult,
-    SessionStatus, UserFileAcceptance, WatchAccess,
+    DebugSetBreakpointParams, DebugSetWatchpoint, DebugSetWatchpointParams, DebugStackTrace,
+    DebugStackTraceParams, DebugStackTraceResult, DebugStep, DebugWriteMemory,
+    DebugWriteMemoryParams, DebugWriteRegister, DebugWriteRegisterParams, EraseToken, FlashErase,
+    FlashEraseParams, FlashProgram, FlashProgramParams, FlashRegion, FlashResult, ForceApproval,
+    GdbInfo, GdbInfoParams, GdbInfoResult, GetSessionStatus, ImageFormat, MemoryBlock, Method,
+    OperationPhase, RegisterValue, SessionAcquireControl, SessionCapabilities, SessionDetach,
+    SessionDetachResult, SessionForceControl, SessionForceControlParams, SessionForceControlResult,
+    SessionId, SessionOperationParams, SessionParams, SessionReadParams, SessionReleaseControl,
+    SessionReleaseControlResult, SessionStatus, UserFileAcceptance, WatchAccess,
 };
 
 use crate::client::Bound;
@@ -201,6 +201,21 @@ impl<'client> Session<'client> {
             access_width,
         };
         self.client.call::<DebugReadMemory>(params).await
+    }
+
+    /// Call stack of the halted core, frame 0 its pc (needs debug info)
+    ///
+    /// `max_frames` none walks the hub's default (a read, no lease needed)
+    pub async fn stack_trace(
+        &self,
+        max_frames: Option<u32>,
+    ) -> Result<DebugStackTraceResult, ClientError> {
+        let params = DebugStackTraceParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            max_frames,
+        };
+        self.client.call::<DebugStackTrace>(params).await
     }
 
     /// Read and decode the Arm fault status (CFSR, HFSR, MMFAR, BFAR) in one read of 32-bit words

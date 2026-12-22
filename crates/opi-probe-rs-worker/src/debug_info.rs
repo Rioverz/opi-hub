@@ -10,13 +10,16 @@ use crate::failure::error;
 /// Parsed debug info worker keeps for its session
 pub(crate) struct LoadedDebugInfo {
     // Maps ELF file for as long as it lives
-    #[expect(
-        dead_code,
-        reason = "kept parsed for the session, nothing reads it yet"
-    )]
     info: DebugInfo,
     /// Length of ELF file it was parsed from
     pub(crate) elf_bytes: u64,
+}
+
+impl LoadedDebugInfo {
+    /// Parsed debug info the stack walk reads
+    pub(crate) fn info(&self) -> &DebugInfo {
+        &self.info
+    }
 }
 
 // Probe-rs type has no Debug (adapter derives it)

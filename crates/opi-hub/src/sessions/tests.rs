@@ -6776,6 +6776,7 @@ fn every_worker_command() -> Vec<(&'static str, WorkerCommand)> {
                 elf_path: "/tmp/debug.elf".into(),
             },
         ),
+        ("StackTrace", WorkerCommand::StackTrace { max_frames: 1 }),
     ]
 }
 
@@ -6812,6 +6813,7 @@ fn worker_command_place(command: &WorkerCommand) -> usize {
         WorkerCommand::RttWrite { .. } => 26,
         WorkerCommand::FlashEraseRange { .. } => 27,
         WorkerCommand::LoadDebugInfo { .. } => 28,
+        WorkerCommand::StackTrace { .. } => 29,
     }
 }
 
@@ -6871,9 +6873,10 @@ fn every_worker_command_has_its_session_policy() {
         ("FlashEraseRange", policy(true, false, false, Read)),
         // Plain: lease or one-shot, no flash gate, no core effect
         ("LoadDebugInfo", policy(false, false, false, None)),
+        ("StackTrace", policy(false, true, false, None)),
     ];
     let commands = every_worker_command();
-    assert_eq!(commands.len(), 29);
+    assert_eq!(commands.len(), 30);
     for (index, (name, command)) in commands.iter().enumerate() {
         assert_eq!(worker_command_place(command), index, "{name}");
     }
@@ -13608,4 +13611,46 @@ fn a_subscribe_at_a_reported_clock_yields_until_its_scaled_scan_edge() {
     };
     assert_ne!(budgets, HubBounds::FROZEN.at_clock(without_ram).budgets());
     assert_eq!(status_of_session(&hub, session).call_budgets, Some(budgets));
+}
+
+// In-process worker: refused before a load, frames after it, a rebuilt
+// worker has nothing loaded (any readable file loads there)
+#[test]
+fn a_rebuilt_worker_answers_a_stack_trace_with_no_debug_info() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = attached_session(&mut hub, &owner);
+    let trace = |hub: &mut TestHub<_, _>, max_frames| {
+        test_driver::execute_command(
+            hub,
+            session,
+            &owner,
+            Method::DebugStackTrace,
+            WorkerCommand::StackTrace { max_frames },
+        )
+    };
+    let refused = |answer: Result<(u64, WorkerReply), SessionError>| {
+        format!("{:?}", answer.expect_err("nothing is loaded"))
+    };
+    assert!(refused(trace(&mut hub, 64)).contains("NoDebugInfo"));
+    test_driver::execute_command(
+        &mut hub,
+        session,
+        &owner,
+        Method::DebugLoadDebugInfo,
+        WorkerCommand::LoadDebugInfo {
+            elf_path: concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into(),
+        },
+    )
+    .unwrap();
+    for (max_frames, cut) in [(64, false), (1, true)] {
+        let (_, reply) = trace(&mut hub, max_frames).unwrap();
+        let WorkerReply::StackTrace { frames, truncated } = reply else {
+            panic!("{reply:?}")
+        };
+        assert_eq!((frames.len(), truncated), (1, cut));
+    }
+    test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
+    assert_eq!(state_of(&hub, session), SessionState::Connected);
+    assert!(refused(trace(&mut hub, 64)).contains("NoDebugInfo"));
 }

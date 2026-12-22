@@ -32,7 +32,7 @@ ALLOWED_METHODS = frozenset({
     "hub.negotiate", "probe.list", "target.resolve", "session.attach",
     "session.subscribe", "session.list", "session.acquire_control",
     "session.release_control", "session.force_control", "session.detach",
-    "debug.halt", "debug.read_memory", "debug.read_register",
+    "debug.halt", "debug.read_memory", "debug.read_register", "debug.stack_trace",
     "probe.vtref", "probe.temperature", "session.capabilities", "session.status",
 })
 FORBIDDEN_METHODS = frozenset({

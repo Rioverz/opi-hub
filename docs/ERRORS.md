@@ -163,6 +163,7 @@ The operation is invalid in the current session state.
 | `invalid_debug_info` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
 | `invalid_image_encoding` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
 | `invalid_worker_state` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
+| `no_debug_info` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
 | `no_operation_in_flight` |  | `stop` | false |  | hub |
 | `observer_read_in_flight` |  | `retry_later` | false |  | hub |
 | `operation_in_flight` |  | `retry_later` | false |  | hub |
@@ -241,6 +242,7 @@ Target auto-detection failed.
 | `invalid_image_encoding` |  | `stop` | by_knowledge | `detail` |  |
 | `invalid_worker_state` |  | `stop` | by_knowledge | `detail` |  |
 | `malformed_reply` |  | `stop` | false | `detail` |  |
+| `no_debug_info` |  | `stop` | by_knowledge | `detail` |  |
 | `not_attached` |  | `stop` | by_knowledge | `detail` |  |
 | `not_detected` |  | `stop` | false | `detail` |  |
 | `probe_disconnected` |  | `stop` | by_knowledge | `detail` |  |
@@ -293,6 +295,7 @@ The call may have affected the target; the outcome is unverified.
 | `invalid_debug_info` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `invalid_image_encoding` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `invalid_worker_state` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
+| `no_debug_info` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `not_attached` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `probe_open_failed` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `probe_selection_required` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |

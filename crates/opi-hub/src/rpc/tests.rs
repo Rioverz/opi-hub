@@ -749,7 +749,7 @@ fn a_method_that_takes_no_params_refuses_any_params_member() {
 }
 
 // Accepted member names match contract per method
-// 6 take no params, 34 take some, 19 of those list client_id
+// 6 take no params, 36 take some, 21 of those list client_id
 #[test]
 fn every_method_s_member_names_are_the_contract_s() {
     let contract = opi_protocol::frozen_openrpc();
@@ -777,7 +777,7 @@ fn every_method_s_member_names_are_the_contract_s() {
             }
         }
     }
-    assert_eq!((none, some, labelled), (6, 35, 20));
+    assert_eq!((none, some, labelled), (6, 36, 21));
 }
 
 // hub.stop bad params refused -32602, unnegotiated -32014
@@ -1576,7 +1576,7 @@ fn every_honouring_method_refuses_a_zero_start_deadline() {
         .into_iter()
         .filter(|method| opi_protocol::honours_start_within(*method))
         .collect();
-    assert_eq!(honouring.len(), 19, "{honouring:?}");
+    assert_eq!(honouring.len(), 20, "{honouring:?}");
     for method in honouring {
         let text = json!({
             "jsonrpc": "2.0",
@@ -16468,4 +16468,43 @@ fn a_worker_closing_after_the_stop_decision_is_hub_stopped_at_entry() {
             crate::worker::KillPath::Stop
         ))
     );
+}
+
+// max_frames is an integer 1 to 256, 64 when absent
+#[test]
+fn stack_trace_max_frames_is_bounded_and_defaults_to_64() {
+    let id: RpcId = serde_json::from_value(json!(1)).unwrap();
+    for (params, max_frames) in [
+        (json!({}), 64),
+        (json!({"max_frames": 1}), 1),
+        (json!({"max_frames": 256}), 256),
+    ] {
+        let command = debug::stack_trace(&id, Some(&params)).unwrap();
+        assert_eq!(
+            command,
+            WorkerCommand::StackTrace { max_frames },
+            "{params}"
+        );
+    }
+    let too_wide = u64::from(u32::MAX) + 2;
+    for bad in [
+        json!(0),
+        json!(257),
+        json!(too_wide),
+        json!(-1),
+        json!(1.5),
+        json!("3"),
+    ] {
+        let params = json!({"max_frames": bad});
+        let refused = debug::stack_trace(&id, Some(&params)).unwrap_err();
+        let refused = serde_json::to_value(refused).unwrap();
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("max_frames must be an integer from 1 to 256"),
+            "{refused}"
+        );
+    }
 }

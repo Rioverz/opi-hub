@@ -186,6 +186,7 @@ fn probe_code(code: WorkerErrorCode) -> bool {
         | WorkerErrorCode::InvalidDebugInfo
         | WorkerErrorCode::InvalidImageEncoding
         | WorkerErrorCode::InvalidWorkerState
+        | WorkerErrorCode::NoDebugInfo
         | WorkerErrorCode::NotAttached
         | WorkerErrorCode::ProbeSelectionRequired
         | WorkerErrorCode::ReadFailed

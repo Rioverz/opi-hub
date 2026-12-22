@@ -42,6 +42,7 @@ use crate::probe_time::{OPEN_TIME, PROBE_SCOPES, PROBE_TIME, probed};
 use crate::probe_warn::WarnCounts;
 use crate::progress::Report;
 use crate::rtt;
+use crate::stack_trace;
 
 // Core calls a run needs (probe-rs core or test double)
 pub(crate) trait RunCore {
@@ -171,7 +172,8 @@ pub(crate) fn reset_block(command: &WorkerCommand, held: Option<u64>) -> Option<
         | WorkerCommand::RttAttach { .. }
         | WorkerCommand::RttPoll { .. }
         | WorkerCommand::RttWrite { .. }
-        | WorkerCommand::LoadDebugInfo { .. } => None,
+        | WorkerCommand::LoadDebugInfo { .. }
+        | WorkerCommand::StackTrace { .. } => None,
     }
 }
 
@@ -210,7 +212,8 @@ pub(crate) fn forgets_last_rtt_block(command: &WorkerCommand) -> bool {
         | WorkerCommand::RttAttach { .. }
         | WorkerCommand::RttPoll { .. }
         | WorkerCommand::RttWrite { .. }
-        | WorkerCommand::LoadDebugInfo { .. } => false,
+        | WorkerCommand::LoadDebugInfo { .. }
+        | WorkerCommand::StackTrace { .. } => false,
     }
 }
 
@@ -224,7 +227,8 @@ pub(crate) fn keeps_erase_mark(command: &WorkerCommand) -> bool {
         | WorkerCommand::ReadRegister { .. }
         | WorkerCommand::ListRegisters
         | WorkerCommand::DescribeTarget
-        | WorkerCommand::LoadDebugInfo { .. } => true,
+        | WorkerCommand::LoadDebugInfo { .. }
+        | WorkerCommand::StackTrace { .. } => true,
         WorkerCommand::Attach { .. }
         | WorkerCommand::Detach
         | WorkerCommand::FlashProgram { .. }
@@ -686,6 +690,12 @@ impl ProbeRsAdapter {
             WorkerCommand::LoadDebugInfo { elf_path } => {
                 debug_info::load(&mut self.debug_info, &elf_path)
             }
+            WorkerCommand::StackTrace { max_frames } => stack_trace::stack_trace(
+                session,
+                self.debug_info.as_ref(),
+                max_frames,
+                &mut self.reset_latch,
+            ),
             WorkerCommand::Hello { .. }
             | WorkerCommand::Attach { .. }
             | WorkerCommand::Detach

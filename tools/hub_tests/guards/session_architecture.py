@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 # Frozen 1.0 method count (contract change to edit)
-FROZEN_METHOD_COUNT = 41
+FROZEN_METHOD_COUNT = 42
 
 
 def frozen_count_error(method_count: int) -> str | None:

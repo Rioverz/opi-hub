@@ -706,7 +706,8 @@ impl FlashRestart {
                 | WorkerReply::RttAttached { .. }
                 | WorkerReply::RttData { .. }
                 | WorkerReply::RttWritten { .. }
-                | WorkerReply::DebugInfoLoaded { .. },
+                | WorkerReply::DebugInfoLoaded { .. }
+                | WorkerReply::StackTrace { .. },
             )
             | Err(_) => Self::NotRestarted,
         }
