@@ -32,8 +32,8 @@ Contract, within 1.x:
 - **MCP:**
   - Tool names, descriptions that affect use, argument schemas, result schemas and tool error categories.
   - Addresses and values in results are `0x` hex strings. A single address or value has 8 digits when it fits in
-    32 bits, else 16; memory words (`memory_read` `words`, `debug_run_until` `word`) are padded to the access
-    width, 2, 4 or 8 digits. `memory_read` `data` is hex bytes without `0x`, and addresses inside events,
+    32 bits, else 16; memory words (`opi_memory_read` `words`, `opi_debug_run_until` `word`) are padded to the access
+    width, 2, 4 or 8 digits. `opi_memory_read` `data` is hex bytes without `0x`, and addresses inside events,
     refusals and session status stay as the hub sends them. An address argument (`address`, `base_address`,
     `until.address`, `until.at_least`, `control_block`) is a JSON integer 0 or more, or a string `0x` (or `0X`)
     and 1 to 16 hex digits; anything else is refused (today: `opi-mcp/docs/tools.md`, "Results" and
