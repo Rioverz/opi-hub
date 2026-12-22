@@ -435,6 +435,53 @@ fn flash_ranges_are_the_maps_flash_regions_joined() {
     );
 }
 
+// STM32H743VITx Armv7em map entries as the probe-rs worker gives them
+// before the gap fill (opi-engine 71b04b3c)
+const H743_LISTED: &str = concat!(
+    r#"<memory type="ram" start="0x0" length="0x10000"/>\n"#,
+    r#"<memory type="ram" start="0x20000000" length="0x20000"/>\n"#,
+    r#"<memory type="ram" start="0x24000000" length="0x80000"/>\n"#,
+    r#"<memory type="ram" start="0x30000000" length="0x20000"/>\n"#,
+    r#"<memory type="ram" start="0x30020000" length="0x20000"/>\n"#,
+    r#"<memory type="ram" start="0x30040000" length="0x8000"/>\n"#,
+    r#"<memory type="ram" start="0x38000000" length="0x10000"/>\n"#,
+    r#"<memory type="flash" start="0x8000000" length="0x100000"><property name="blocksize">0x20000</property></memory>\n"#,
+    r#"<memory type="flash" start="0x8100000" length="0x100000"><property name="blocksize">0x20000</property></memory>\n"#,
+    r#"<memory type="flash" start="0x60000000" length="0x4000000"><property name="blocksize">0x20000</property></memory>\n"#,
+    r#"<memory type="flash" start="0x90000000" length="0x4000000"><property name="blocksize">0x10000</property></memory>\n"#,
+    r#"<memory type="flash" start="0xa0000000" length="0x20000000"><property name="blocksize">0x200</property></memory>\n"#,
+);
+// The ram entries the gap fill adds for every H743 address no entry covers
+const H743_GAPS: &str = concat!(
+    r#"<memory type="ram" start="0x10000" length="0x7ff0000"/>\n"#,
+    r#"<memory type="ram" start="0x8200000" length="0x17e00000"/>\n"#,
+    r#"<memory type="ram" start="0x20020000" length="0x3fe0000"/>\n"#,
+    r#"<memory type="ram" start="0x24080000" length="0xbf80000"/>\n"#,
+    r#"<memory type="ram" start="0x30048000" length="0x7fb8000"/>\n"#,
+    r#"<memory type="ram" start="0x38010000" length="0x27ff0000"/>\n"#,
+    r#"<memory type="ram" start="0x64000000" length="0x2c000000"/>\n"#,
+    r#"<memory type="ram" start="0x94000000" length="0xc000000"/>\n"#,
+    r#"<memory type="ram" start="0xc0000000" length="0x3fffffff"/>\n"#,
+);
+
+// GDB load sees the same flash on the H743 with or without the gap fill
+#[test]
+fn ram_gap_entries_leave_the_flash_ranges_unchanged() {
+    let head = "<?xml version=\"1.0\"?>\n<memory-map>\n";
+    let before = format!("{head}{H743_LISTED}</memory-map>");
+    let after = format!("{head}{H743_LISTED}{H743_GAPS}</memory-map>");
+    assert_eq!(
+        flash_ranges(&before),
+        [
+            0x0800_0000..0x0820_0000,
+            0x6000_0000..0x6400_0000,
+            0x9000_0000..0x9400_0000,
+            0xa000_0000..0xc000_0000
+        ]
+    );
+    assert_eq!(flash_ranges(&after), flash_ranges(&before));
+}
+
 // Program skips erase only when every run lies in the erased ranges
 // Touching or overlapping ranges join in any order, no ranges is false
 #[test]

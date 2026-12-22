@@ -16,7 +16,7 @@ are removed.
 | upstream commit | `92325c7a4ec8a9141ba00a03438b055608628135` (upstream `master`, an exact upstream master commit) |
 | OPI fork repo (production) | `https://github.com/Rioverz/opi-engine` |
 | OPI fork branch | `opi/main` |
-| OPI fork revision | `71b04b3cd3197fabd60ca6feb3883825d836f6b9` |
+| OPI fork revision | `d6c005021919302f5d0d7ef99377af1e4e1f334f` |
 | legacy vendored core (input) | `<legacy>/vendor/probe-rs-0.32.0-opi` in a local copy of the legacy OPI workspace (`.cargo_vcs_info` sha1 `48f5e4d5…`; historical input only, not the production fork) |
 
 The `origin` remote is OPI's own production fork; `upstream` names the
@@ -30,7 +30,7 @@ series on the approved base is `opi/main`.
 
 The synchronized OPI probe-rs fork exists and is published at
 `https://github.com/Rioverz/opi-engine`, branch `opi/main`, revision
-`71b04b3cd…`, with the local and remote branch tips synchronized. It carries the
+`d6c005021…`, with the local and remote branch tips synchronized. It carries the
 OPI patch stack directly on top of the pinned upstream base `92325c7a4…`, an exact
 upstream master commit (the workspace
 version there is still 0.32.0). The previous publication on this base was branch
@@ -43,7 +43,7 @@ pinned — it is not upgraded or rebased without a separate rebaseline decision.
 
 ### Downstream commit stack
 
-The fork adds exactly eighteen OPI commits on top of the upstream base, in order:
+The fork adds exactly nineteen OPI commits on top of the upstream base, in order:
 
 | Order | Commit | Patch ids | Upstream equivalent | Change |
 | --- | --- | --- | --- | --- |
@@ -65,14 +65,15 @@ The fork adds exactly eighteen OPI commits on top of the upstream base, in order
 | 15 | `09591851021721df0e8b3a394c4045bd232a1c15` | OPI-RTT-SCAN-VALIDATE | — | an RTT ID whose control block would run past its RAM region is skipped |
 | 16 | `91ff057874ce364cf742551487cb19ba462fcfb1` | OPI-RESET-HALT-TIMEOUT | — | Cortex-M reset and halt waits the timeout its caller gives |
 | 17 | `336f8f08d6acaa529461346e4356e95ceaccc51c` | OPI-STATUS-KEEPS-PC-WRITE | — | on RISC-V and Xtensa a status read keeps a PC write |
-| 18 | `71b04b3cd3197fabd60ca6feb3883825d836f6b9` | OPI-CMSISDAP-CLAIM-ERROR, OPI-STLINK-CLAIM-ONCE | — | tests restored (fork tip) |
+| 18 | `71b04b3cd3197fabd60ca6feb3883825d836f6b9` | OPI-CMSISDAP-CLAIM-ERROR, OPI-STLINK-CLAIM-ONCE | — | tests restored |
+| 19 | `d6c005021919302f5d0d7ef99377af1e4e1f334f` | OPI-GDB-MAP-GAPS | — | the GDB memory map lists the addresses the target data leaves out as RAM (fork tip) |
 
 The table is read by `tools/probe_rs_update.py`: full SHAs only, and every patch
 id must have its section under "Patch inventory". An upstream equivalent is an
 upstream commit carrying the same change; when the update target contains it,
 the updater skips that row as already upstream.
 
-`92325c7a4…` is an ancestor of the fork tip `71b04b3cd…`. The root
+`92325c7a4…` is an ancestor of the fork tip `d6c005021…`. The root
 `Cargo.toml` pins the fork revision; no per-target hashes are kept (removed
 2026-12-01).
 
@@ -375,6 +376,19 @@ No other core file differs for this change; it is additive and defaults to
 | Removal condition | remove when upstream keeps a PC write across a status read on both architectures |
 | Kind | probe-rs defect (found by OPI): a status read undid a PC write |
 | opi-hub workaround avoided | none |
+
+### OPI-GDB-MAP-GAPS — the GDB memory map lists unlisted addresses as RAM
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `d6c00502…` |
+| Purpose | The memory map listed only the target's memory regions and flash sectors, so GDB, which refuses any address outside the map by default, could not read the Cortex-M system area or the peripherals: a backtrace through an FPU exception frame stopped, and a peripheral register read was refused. The map now adds one `ram` entry for each address range no listed entry covers, from 0 to the end of the core's address space (the last byte of that space stays out). Cortex-A cores and targets with no regions keep their one whole-space entry. |
+| Files | `probe-rs-gdb/src/description.rs`, `probe-rs-gdb/EXTRACTION.md`, `probe-rs-gdb/tests/description.rs` and `changelog/fixed-gdb-memory-map-gaps.md` |
+| Tests | the `probe-rs-gdb` memory-map tests in `tests/description.rs`; in opi-hub the worker's golden test (`crates/opi-probe-rs-worker/src/gdb_description_tests.rs`, `gdb_description_golden.txt`) |
+| Upstream issue/PR | none |
+| Removal condition | remove when upstream's GDB memory map covers the addresses the target data leaves out |
+| Kind | probe-rs defect (found by OPI): GDB refused reads outside the listed regions |
+| opi-hub workaround avoided | a hub-side rewrite of the memory map the fork crate builds |
 
 ### OPI-CMSISDAP-LATE-STALE-INFO — ignore a late stale DAP_Info reply at open
 
