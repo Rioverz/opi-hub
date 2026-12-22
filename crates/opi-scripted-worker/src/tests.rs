@@ -19,7 +19,7 @@ use crate::consts::{RTT_DOWN_SIZE, RTT_ECHO_SIZE, RTT_SCRIPTED_TEXT, RTT_TERMINA
 use crate::fixture::{command_log, probe_index, rtt_lost, rtt_poll_ms, rtt_rate, scripted_probes};
 use crate::log::untimed;
 use crate::pin::{WORKSPACE_MANIFEST, pinned_version, probe_rs_version};
-use crate::replies::{Flood, WRONG_IMAGE_DETAIL, flood_line};
+use crate::replies::{Flood, WRONG_IMAGE_DETAIL, flood_line, scenario_flood};
 use crate::startup::{held_start, ready, wait_for};
 
 #[test]
@@ -1682,6 +1682,47 @@ fn a_full_buffer_drops_whole_lines_and_the_numbers_go_on() {
         flood_lines(&buffer).first(),
         Some(&(rate / RTT_FLOOD_LINE as u64))
     );
+}
+
+// A waiting flood fills the buffer to the last whole line, then goes on after each drain
+// from the first line it held, so no number is skipped
+#[test]
+fn a_waiting_flood_fills_the_buffer_exactly_and_skips_no_number_across_drains() {
+    let full = (RTT_FLOOD_BUFFER / RTT_FLOOD_LINE) as u64;
+    // 1562 lines due a second, three times the buffer by the third
+    let mut flood = Flood::waiting(100_000);
+    let mut buffer = Vec::new();
+    for round in 0..3 {
+        buffer.clear();
+        flood.fill(&mut buffer, Duration::from_secs(round + 1));
+        assert_eq!(buffer.len(), RTT_FLOOD_BUFFER, "round {round}");
+        let first = round * full;
+        assert!(
+            flood_lines(&buffer).into_iter().eq(first..first + full),
+            "round {round}"
+        );
+    }
+}
+
+// The scenario's image flood drops while full; its plain flood waits
+#[test]
+fn the_image_flood_drops_and_the_plain_flood_waits() {
+    let rate = 100_000;
+    for (image, after_drain) in [
+        (true, rate / RTT_FLOOD_LINE as u64),
+        (false, (RTT_FLOOD_BUFFER / RTT_FLOOD_LINE) as u64),
+    ] {
+        let mut flood = scenario_flood(rate, image);
+        let mut buffer = Vec::new();
+        flood.fill(&mut buffer, Duration::from_secs(1));
+        buffer.clear();
+        flood.fill(&mut buffer, Duration::from_secs(2));
+        assert_eq!(
+            flood_lines(&buffer).first(),
+            Some(&after_drain),
+            "image {image}"
+        );
+    }
 }
 
 // Attached image flood (--rtt-image) with its rate set as main does
