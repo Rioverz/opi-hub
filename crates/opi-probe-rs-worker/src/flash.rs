@@ -248,13 +248,12 @@ fn inside(chunks: &[Range<u64>], ranges: &[Range<u64>]) -> bool {
 }
 
 // Program options, verify when asked
-// Keep sector bytes image skips (whole sector erased, then rewritten)
+// Touched sectors are erased whole, their other bytes are not kept
 pub(crate) fn program_options(verify: bool, skip_erase: bool) -> DownloadOptions<'static> {
     let mut options = DownloadOptions::default();
     options.verify = verify;
     // A GDB load that erased its sectors first erases and keeps nothing
     options.skip_erase = skip_erase;
-    options.keep_unwritten_bytes = !skip_erase;
     options
 }
 

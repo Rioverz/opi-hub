@@ -327,6 +327,9 @@ Each is a contract fact of 1.0.
   grows bytes by 4/3, so the `image` of `flash.program` and the `elf` of `debug.load_debug_info` hold about 12 MiB.
   opi-hub ends a connection that sends a longer message without reading it; opi-client refuses such a call before it
   sends anything, and the connection stays usable.
+- **What a program erases:** a program erases every flash sector the image touches, whole, and then writes the image.
+  Bytes in those sectors that the image does not cover read as erased afterwards, so settings, a bootloader or other
+  data that share a sector with the image are erased with it.
 - **A program whose run reset failed:** the success it answered becomes -32028 `FlashResetFailed`, a breaking outcome
   change allowed under 0.1.0, where every client moves with the hub pin (opi-cli and opi-mcp follow).
 - **A full worker queue at attach:** its -32015 answer takes `worker_busy`, the word `target.resolve` gives, and the
