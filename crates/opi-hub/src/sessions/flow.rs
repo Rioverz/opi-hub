@@ -1232,8 +1232,8 @@ pub(crate) fn wire_word<T: Serialize + Debug>(value: T) -> String {
         .unwrap_or_else(|| format!("{value:?}"))
 }
 
-// Detached reason on the hub log (every rebuild that detaches)
-fn log_detached(session: SessionId, reason: &ReattachFailure) {
+// Detached reason on the hub log (every detach by a worker loss)
+pub(super) fn log_detached(session: SessionId, reason: &ReattachFailure) {
     let reason = serde_json::to_string(reason)
         .unwrap_or_else(|error| format!("unwritable reason ({error})"));
     crate::lifecycle::hub_log(&format!("rebuild: session {session} detached {reason}"));
