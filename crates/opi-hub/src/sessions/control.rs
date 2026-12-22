@@ -491,9 +491,7 @@ impl<W: SessionWorker> SessionHub<W> {
     ) -> Result<RttSubscribe, SessionError> {
         self.refuse_closed(connection)?;
         let runtime = self.runtime_mut(session)?;
-        if runtime.phase.state() == SessionState::Detached {
-            return Err(SessionError::SessionDetached);
-        }
+        runtime.refuse_detached()?;
         let known = runtime.rtt.is_subscriber(channel, connection);
         let generation = runtime.generation;
         let subscribed = runtime
@@ -557,9 +555,7 @@ impl<W: SessionWorker> SessionHub<W> {
         now: Instant,
     ) -> Result<RttTry, SessionError> {
         let runtime = self.runtime_mut(session)?;
-        if runtime.phase.state() == SessionState::Detached {
-            return Err(SessionError::SessionDetached);
-        }
+        runtime.refuse_detached()?;
         if first.is_some_and(|first| first != runtime.generation) {
             return Err(SessionError::StaleGeneration);
         }
@@ -712,9 +708,7 @@ impl<W: SessionWorker> SessionHub<W> {
         channel: u32,
     ) -> Result<(Arc<RttFeed>, u64, bool), SessionError> {
         let runtime = self.runtime(session)?;
-        if runtime.phase.state() == SessionState::Detached {
-            return Err(SessionError::SessionDetached);
-        }
+        runtime.refuse_detached()?;
         if !runtime.rtt.is_subscriber(channel, connection) {
             return Err(SessionError::RttNotSubscribed);
         }
@@ -759,9 +753,7 @@ impl<W: SessionWorker> SessionHub<W> {
         session: SessionId,
     ) -> Result<Option<ConsoleView>, SessionError> {
         let runtime = self.runtime(session)?;
-        if runtime.phase.state() == SessionState::Detached {
-            return Err(SessionError::SessionDetached);
-        }
+        runtime.refuse_detached()?;
         Ok(runtime
             .semihosting
             .as_ref()

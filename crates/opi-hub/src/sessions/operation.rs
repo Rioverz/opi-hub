@@ -182,9 +182,7 @@ impl<W: SessionWorker> SessionHub<W> {
         if let WriteAccess::Refused(hold) = self.leases.write_access(session, credential) {
             return Err(self.refuse_observer(session, credential, kind, hold));
         }
-        if self.is_detached(session)? {
-            return Err(SessionError::SessionDetached);
-        }
+        self.refuse_detached(session)?;
         self.check_flash_step(session, command)?;
         Ok(accepted)
     }

@@ -133,7 +133,7 @@ pub(super) fn session_error(error: &SessionError, method: Method) -> HubError {
         SessionError::StatusInFlight => state_error(StateRefusal::StatusInFlight),
         SessionError::ObserverReadInFlight => state_error(StateRefusal::ObserverReadInFlight),
         SessionError::NoOperationInFlight => state_error(StateRefusal::NoOperationInFlight),
-        SessionError::SessionDetached => state_error(StateRefusal::SessionDetached),
+        SessionError::SessionDetached { .. } => state_error(StateRefusal::SessionDetached),
         SessionError::TargetRecovering => state_error(StateRefusal::SessionRecovering),
         SessionError::Worker(worker) => worker_error(worker, Phase::Command, method),
         SessionError::ProbeNeedsReplug { probe, error } => {

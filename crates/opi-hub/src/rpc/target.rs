@@ -525,12 +525,8 @@ fn join(
     transport: Option<Transport>,
     state: &RpcState,
 ) -> Finished {
-    match hub.is_detached(session) {
-        Ok(false) => {}
-        Ok(true) => {
-            return session_reply(id, &SessionError::SessionDetached, Method::SessionAttach).into();
-        }
-        Err(error) => return session_reply(id, &error, Method::SessionAttach).into(),
+    if let Err(error) = hub.refuse_detached(session) {
+        return session_reply(id, &error, Method::SessionAttach).into();
     }
     if choice.under_reset || choice.speed_khz.is_some() {
         return session_reply(

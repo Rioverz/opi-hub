@@ -468,7 +468,7 @@ pub(crate) fn begin_waiting_until<W: SessionWorker>(
                     | SessionError::EventSequence
                     | SessionError::NoOperationInFlight
                     | SessionError::StaleGeneration
-                    | SessionError::SessionDetached
+                    | SessionError::SessionDetached { .. }
                     | SessionError::TargetRecovering
                     | SessionError::MutationRefused(_)
                     | SessionError::UserFileCheckFailed(_)
@@ -1162,6 +1162,11 @@ fn reattach_try<W: SessionWorker>(
         }
         Ok(Ok((Some(reason), _))) => {
             log_detached(session, &reason);
+            // Phase set by finish_rebuild above, so the hint reads it
+            let hint = hub.with(|h| h.runtime(session).is_ok_and(Runtime::reset_hint));
+            if hint {
+                crate::lifecycle::hub_log(&format!("rebuild: {session}: {UNDER_RESET_HINT}"));
+            }
             stop_then_release(hub, session, Some(tagged));
             (Ok(()), RebuildOutcome::Detached)
         }

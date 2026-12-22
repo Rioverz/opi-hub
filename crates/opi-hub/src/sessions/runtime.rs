@@ -225,6 +225,32 @@ impl<W> Runtime<W> {
     pub(super) fn target_epoch(&self) -> u64 {
         self.generation.saturating_add(self.external_resets)
     }
+
+    /// Under-reset session whose hot re-attach failed
+    pub(super) fn reset_hint(&self) -> bool {
+        let reattach_failed = self
+            .phase
+            .failure()
+            .is_some_and(|failure| failure.code() == SessionDetachedReason::ReattachFailed);
+        let under_reset = matches!(
+            self.attach,
+            Some(WorkerCommand::Attach {
+                under_reset: true,
+                ..
+            })
+        );
+        reattach_failed && under_reset
+    }
+
+    /// Err(SessionDetached), with the hint, when detached
+    pub(super) fn refuse_detached(&self) -> Result<(), SessionError> {
+        if self.phase.state() == SessionState::Detached {
+            return Err(SessionError::SessionDetached {
+                under_reset_hint: self.reset_hint(),
+            });
+        }
+        Ok(())
+    }
 }
 
 impl<W: Clone> Runtime<W> {

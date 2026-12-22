@@ -644,7 +644,7 @@ ASSERTIONS: tuple[Assertion, ...] = (
     Assertion('hub.recovery.reattach-no-write-replay', 'session', 'mock', ('windows', 'linux'), 'workspace-suite', 'named-tests-ok',
               ('opi-hub::sessions::tests::the_tries_never_replay_a_write_a_breakpoint_or_a_flash',), 'minutes', 'mock-host-windows'),
     Assertion('hub.recovery.rebuild-attaches-hot', 'session', 'mock', ('windows', 'linux'), 'workspace-suite', 'named-tests-ok',
-              ('opi-hub::sessions::tests::a_recovery_under_reset_after_three_tries_attaches_hot_on_every_try', 'opi-hub::sessions::tests::a_rebuild_attaches_without_reset_after_a_crash_a_link_loss_or_a_lost_flash', 'opi-hub::sessions::tests::a_rebuilt_under_reset_session_takes_its_core_state_from_the_status_reply',), 'minutes', 'mock-host-windows'),
+              ('opi-hub::sessions::tests::a_recovery_under_reset_after_three_tries_attaches_hot_on_every_try', 'opi-hub::sessions::tests::a_rebuild_attaches_without_reset_after_a_crash_a_link_loss_or_a_lost_flash', 'opi-hub::sessions::tests::a_rebuilt_under_reset_session_takes_its_core_state_from_the_status_reply', 'opi-hub::sessions::log_lines_tests::a_failed_hot_reattach_of_an_under_reset_session_says_attach_under_reset',), 'minutes', 'mock-host-windows'),
     Assertion('hub.recovery.reattach-call-bound', 'session', 'mock', ('windows', 'linux'), 'workspace-suite', 'named-tests-ok',
               ('opi-hub::sessions::tests::a_repeat_that_fails_twice_recovers_on_the_third_try_an_interval_apart',), 'minutes', 'mock-host-windows'),
     Assertion('hub.config.reattach-tries-checked', 'lifecycle', 'mock', ('windows', 'linux'), 'workspace-suite', 'named-tests-ok',
