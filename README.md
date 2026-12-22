@@ -48,7 +48,7 @@ The [install page](https://github.com/Rioverz/opi/blob/main/install/README.md) h
 
 ## Probe access
 
-On Linux a probe needs a udev rule before a normal user can open it. When a probe cannot be opened, `opi hub doctor` prints the rule and the commands that install it. The rule covers ST-LINK probes and the Raspberry Pi Debug Probe only; any other probe needs a rule of your own.
+On Linux a probe needs a udev rule before a normal user can open it. When a probe cannot be opened, `opi doctor` prints the rule and the commands that install it. The rule covers ST-LINK probes and the Raspberry Pi Debug Probe only; any other probe needs a rule of your own.
 
 `probe.list` claims each CMSIS-DAP probe's interface and at once releases it, with no command or transfer sent. If this hub already holds the probe for a session, or is taking it, the probe is listed `in_use` and is not opened.
 
@@ -74,7 +74,7 @@ $ opi session attach --target STM32F072RB
 $ opi session detach
 ```
 
-opi-cli finds a running hub and starts one when none answers. `opi probe list` prints one row per connected probe with the columns `SELECTOR`, `KIND`, `SERIAL`, `STATE` and `VTREF`. If a probe is listed but cannot be opened, `opi hub doctor` says why. The commands are described in the opi-cli documentation.
+opi-cli finds a running hub and starts one when none answers. `opi probe list` prints one row per connected probe with the columns `SELECTOR`, `KIND`, `SERIAL`, `STATE` and `VTREF`. If a probe is listed but cannot be opened, `opi doctor` says why. The commands are described in the opi-cli documentation.
 
 To run the hub yourself, start it in a terminal. A source build has only the hub and its worker, so opi-cli comes from the installer or from its own repository. The hub starts its worker from its own directory, so [build](#build-from-source) first:
 

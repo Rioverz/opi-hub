@@ -17,7 +17,7 @@ const AMBIGUOUS_ADVICE: &str =
 const ZADIG_ADVICE: &str = "A probe is connected but its USB interface is probably not on the WinUSB driver: bind \
                             it with Zadig (https://zadig.akeo.ie): Options, List All Devices, pick the probe's \
                             debug interface, choose WinUSB, Install Driver. Rebinding can stop other debug tools \
-                            that use the vendor's driver. Then reconnect the probe and run opi hub doctor again.";
+                            that use the vendor's driver. Then reconnect the probe and run opi doctor again.";
 
 // OPI udev rule (packaging/linux), printed by the Linux permission text
 const UDEV_RULES: &str = include_str!("../../../../packaging/linux/60-opi.rules");
@@ -71,7 +71,7 @@ fn permission_advice(host: HostOs) -> String {
              The rule covers the ST-LINK V2, V2-1 and V3 and the Raspberry Pi Debug Probe. Any other \
              probe needs its vendor's udev rule or probe-rs's documented rules (the probe \
              setup page on probe.rs).\n\
-             Then unplug and replug the probe and run opi hub doctor again."
+             Then unplug and replug the probe and run opi doctor again."
         ),
         HostOs::Windows | HostOs::Unsupported => PERMISSION_ADVICE.to_owned(),
     }
