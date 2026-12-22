@@ -72,6 +72,7 @@ mod target;
 pub(crate) mod test_hub;
 pub(crate) mod transport;
 mod upgrade;
+mod upload;
 mod workers;
 
 use errors::*;
@@ -164,6 +165,8 @@ pub struct RpcState {
     pub(crate) runtime: Option<tokio::runtime::Handle>,
     // Flash images staged for the worker
     images: Arc<flash::ImageDir>,
+    // Files sent in pieces, per connection (in the image folder)
+    uploads: Arc<upload::Uploads>,
     // opi-hub waits, from the worker config (fixed for the hub life)
     bounds: opi_protocol::HubBounds,
     // Call budgets every accepted negotiate advertises
@@ -631,6 +634,7 @@ impl RpcState {
             gdb_ports: None,
             runtime: tokio::runtime::Handle::try_current().ok(),
             images: Arc::default(),
+            uploads: Arc::default(),
             bounds,
             budgets: Arc::new(bounds.budgets()),
             operator_token: None,
@@ -945,6 +949,9 @@ fn dispatch_at(
         }
         Method::RttRead => rtt::read(state, credential, request.id, request.params.as_ref()),
         Method::RttWrite => worker_command(caller, request, rtt::write),
+        Method::UploadCreate => upload::create_job(caller, request),
+        Method::UploadAppend => upload::append_job(caller, request),
+        Method::UploadDiscard => upload::discard_job(caller, request),
     }
 }
 

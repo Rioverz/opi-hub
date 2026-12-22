@@ -14022,7 +14022,7 @@ async fn a_member_its_contract_does_not_list_is_refused_by_name() {
             Some((method.name(), params))
         })
         .collect();
-    assert_eq!(rows.len(), 36);
+    assert_eq!(rows.len(), 39);
     let status = status_of(&mut owner, &session).await;
     let sent = logged(&log);
     for (method, params) in &rows {
@@ -23066,4 +23066,582 @@ async fn a_stack_trace_needs_a_load_and_a_halt_but_no_lease() {
     task.shutdown().await;
     let _ = std::fs::remove_file(log);
     let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Uploads
+
+// Flash base the upload rows program at
+const UPLOAD_BASE: u32 = 0x0800_0000;
+
+// Bytes that differ by position (period 251, prime to any piece size)
+fn patterned(len: usize, seed: u8) -> Vec<u8> {
+    (0..len)
+        .map(|at| u8::try_from((at + usize::from(seed)) % 251).unwrap())
+        .collect()
+}
+
+async fn upload_created(socket: &mut Socket) -> u64 {
+    let created = rpc(socket, "upload.create", serde_json::json!({})).await;
+    let result = created
+        .result
+        .unwrap_or_else(|| panic!("upload.create failed: {:?}", created.error));
+    result["upload_id"].as_u64().unwrap()
+}
+
+async fn append(socket: &mut Socket, id: u64, offset: usize, bytes: &[u8]) -> RpcResponse {
+    let params = serde_json::json!({"upload_id": id, "offset": offset, "data": base64_text(bytes)});
+    rpc(socket, "upload.append", params).await
+}
+
+// Upload length after a piece the hub took
+async fn appended_length(socket: &mut Socket, id: u64, offset: usize, bytes: &[u8]) -> u64 {
+    let answer = append(socket, id, offset, bytes).await;
+    let result = answer
+        .result
+        .unwrap_or_else(|| panic!("the piece at {offset} failed: {:?}", answer.error));
+    result["length"].as_u64().unwrap()
+}
+
+// Upload of these bytes in one piece
+async fn uploaded(socket: &mut Socket, bytes: &[u8]) -> u64 {
+    let id = upload_created(socket).await;
+    let length = appended_length(socket, id, 0, bytes).await;
+    assert_eq!(length, u64::try_from(bytes.len()).unwrap());
+    id
+}
+
+async fn discard(socket: &mut Socket, id: u64) -> RpcResponse {
+    rpc(
+        socket,
+        "upload.discard",
+        serde_json::json!({"upload_id": id}),
+    )
+    .await
+}
+
+fn program_by_upload(session: &serde_json::Value, id: u64) -> serde_json::Value {
+    let program = serde_json::json!({"format": "raw", "upload": id, "base_address": UPLOAD_BASE});
+    session_params("flash.program", session, &program)
+}
+
+fn load_by_upload(session: &serde_json::Value, id: u64) -> serde_json::Value {
+    session_params(
+        "debug.load_debug_info",
+        session,
+        &serde_json::json!({"upload": id}),
+    )
+}
+
+// Refusal of an id this connection does not hold
+fn assert_no_upload(answer: &RpcResponse, id: u64, what: &str) {
+    let error = answer
+        .error
+        .as_ref()
+        .unwrap_or_else(|| panic!("{what}: upload {id} was taken: {:?}", answer.result));
+    assert_eq!(error.code, -32602, "{what}: {error:?}");
+    assert!(
+        error
+            .message
+            .contains(&format!("no upload {id} on this connection")),
+        "{what}: {error:?}"
+    );
+}
+
+// Three pieces land in one file of the image folder, each on disk before
+// the next is sent, and the file is byte-equal to the pieces in order
+#[tokio::test]
+async fn three_upload_pieces_land_byte_equal_in_one_file_written_piece_by_piece() {
+    let log = command_log("upload-pieces");
+    let state_dir = scratch("upload-pieces");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let id = upload_created(&mut owner).await;
+    let mut sent = Vec::new();
+    for (seed, len) in [(1, 1000), (2, 1), (3, 4097)] {
+        let piece = patterned(len, seed);
+        let length = appended_length(&mut owner, id, sent.len(), &piece).await;
+        sent.extend_from_slice(&piece);
+        assert_eq!(length, u64::try_from(sent.len()).unwrap());
+        let files = image_files(&state_dir);
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(std::fs::read(&files[0]).unwrap(), sent, "after {len} bytes");
+    }
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Piece at an offset other than the length, or not base64, is refused
+// -32602 and leaves the file as it was; the right offset still appends
+#[tokio::test]
+async fn a_piece_at_a_wrong_offset_or_not_base64_is_refused_and_changes_nothing() {
+    let log = command_log("upload-offset");
+    let state_dir = scratch("upload-offset");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let first = patterned(8, 1);
+    let id = uploaded(&mut owner, &first).await;
+    let file = image_files(&state_dir).remove(0);
+    let other = patterned(8, 9);
+    for offset in [0, 4, 7, 9, 16] {
+        let refused = append(&mut owner, id, offset, &other).await;
+        let error = refused
+            .error
+            .as_ref()
+            .unwrap_or_else(|| panic!("a piece at {offset} was taken"));
+        assert_eq!(error.code, -32602, "{offset}: {error:?}");
+        assert!(
+            error
+                .message
+                .contains("offset must be 8, the upload's length"),
+            "{offset}: {error:?}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), first, "{offset}");
+    }
+    let refused = rpc(
+        &mut owner,
+        "upload.append",
+        serde_json::json!({"upload_id": id, "offset": 8, "data": "AA!A"}),
+    )
+    .await;
+    assert_eq!(refused_code(&refused), -32602, "{refused:?}");
+    assert_eq!(std::fs::read(&file).unwrap(), first);
+    assert_eq!(appended_length(&mut owner, id, 8, &other).await, 16);
+    assert_eq!(std::fs::read(&file).unwrap(), [first, other].concat());
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Another connection naming an upload is refused -32602 on append,
+// discard, program and load; the owner's upload is untouched and works
+#[tokio::test]
+async fn another_connection_cannot_name_an_upload_and_the_owner_keeps_it() {
+    let log = command_log("upload-other-connection");
+    let state_dir = scratch("upload-other-connection");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    let bytes = b"\x7fELF\x01\x01\x01\x00".to_vec();
+    let id = uploaded(&mut owner, &bytes).await;
+    let file = image_files(&state_dir).remove(0);
+    let mut other = negotiated(&task).await;
+    let program = serde_json::json!({"format": "raw", "upload": id, "base_address": UPLOAD_BASE});
+    for (method, params) in [
+        (
+            "upload.append",
+            serde_json::json!({"upload_id": id, "offset": 8, "data": base64_text(&[1])}),
+        ),
+        ("upload.discard", serde_json::json!({"upload_id": id})),
+        ("flash.program", as_client(&session, "other", program)),
+        (
+            "debug.load_debug_info",
+            as_client(&session, "other", serde_json::json!({"upload": id})),
+        ),
+    ] {
+        let answer = rpc(&mut other, method, params).await;
+        assert_no_upload(&answer, id, method);
+    }
+    assert_eq!(logged_commands(&log, "flash_program"), 0);
+    assert_eq!(logged_commands(&log, "load_debug_info"), 0);
+    assert_eq!(image_files(&state_dir), vec![file.clone()]);
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    assert_eq!(appended_length(&mut owner, id, 8, &[1]).await, 9);
+    let discarded = discard(&mut owner, id).await;
+    assert!(discarded.result.is_some(), "{discarded:?}");
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Closing a connection deletes its uploads' files; another connection's
+// upload stays and still takes pieces
+#[tokio::test]
+async fn closing_a_connection_removes_its_uploads_and_leaves_other_connections_uploads() {
+    let log = command_log("upload-close");
+    let state_dir = scratch("upload-close");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut leaving = negotiated(&task).await;
+    let mut staying = negotiated(&task).await;
+    for seed in [1, 2] {
+        uploaded(&mut leaving, &patterned(16, seed)).await;
+    }
+    let kept = patterned(16, 3);
+    let id = uploaded(&mut staying, &kept).await;
+    let files = image_files(&state_dir);
+    assert_eq!(files.len(), 3, "{files:?}");
+    let kept_file: Vec<PathBuf> = files
+        .into_iter()
+        .filter(|file| std::fs::read(file).unwrap() == kept)
+        .collect();
+    assert_eq!(kept_file.len(), 1);
+    drop(leaving);
+    let by = Instant::now() + LIVENESS_BOUND;
+    while image_files(&state_dir) != kept_file {
+        assert!(Instant::now() < by, "{:?}", image_files(&state_dir));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(appended_length(&mut staying, id, 16, &[0]).await, 17);
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// upload.discard answers its id and deletes the file; the id is then
+// unknown to append and discard
+#[tokio::test]
+async fn a_discarded_upload_loses_its_file_and_its_id() {
+    let log = command_log("upload-discard");
+    let state_dir = scratch("upload-discard");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let id = uploaded(&mut owner, &patterned(32, 1)).await;
+    assert_eq!(image_files(&state_dir).len(), 1);
+    let discarded = discard(&mut owner, id).await;
+    let result = discarded
+        .result
+        .unwrap_or_else(|| panic!("{:?}", discarded.error));
+    assert_eq!(result["upload_id"], id, "{result}");
+    assert_eq!(image_files(&state_dir), Vec::<PathBuf>::new());
+    let answer = append(&mut owner, id, 32, &[1]).await;
+    assert_no_upload(&answer, id, "append after discard");
+    assert_no_upload(&discard(&mut owner, id).await, id, "second discard");
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Fifth open upload on a connection is refused -32602 naming the cap;
+// another connection may still open one, and a discard frees a slot
+#[tokio::test]
+async fn a_fifth_open_upload_is_refused_until_one_is_discarded() {
+    const CAP_MESSAGE: &str = "at most 4 uploads may be open on one connection; discard one first";
+    let log = command_log("upload-cap");
+    let state_dir = scratch("upload-cap");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let mut ids = Vec::new();
+    for _ in 0..4 {
+        ids.push(upload_created(&mut owner).await);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 4, "{ids:?}");
+    for round in ["before", "after"] {
+        let refused = rpc(&mut owner, "upload.create", serde_json::json!({})).await;
+        let error = refused
+            .error
+            .unwrap_or_else(|| panic!("{round}: a fifth upload opened"));
+        assert_eq!(error.code, -32602, "{round}: {error:?}");
+        assert!(error.message.contains(CAP_MESSAGE), "{round}: {error:?}");
+        if round == "before" {
+            let mut other = negotiated(&task).await;
+            upload_created(&mut other).await;
+            let discarded = discard(&mut owner, ids[0]).await;
+            assert!(discarded.result.is_some(), "{discarded:?}");
+            upload_created(&mut owner).await;
+        }
+    }
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Six flashes by upload on one connection, each upload discarded after,
+// all succeed and leave the image folder empty
+#[tokio::test]
+async fn six_flashes_by_upload_each_discarded_after_all_succeed_and_leave_no_file() {
+    const FLASHES: u8 = 6;
+    let log = command_log("upload-six-flashes");
+    let state_dir = scratch("upload-six-flashes");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    for round in 0..FLASHES {
+        let bytes = patterned(64 + usize::from(round), round);
+        let id = uploaded(&mut owner, &bytes).await;
+        let programmed = rpc(&mut owner, "flash.program", program_by_upload(&session, id)).await;
+        let result = programmed
+            .result
+            .unwrap_or_else(|| panic!("flash {round} failed: {:?}", programmed.error));
+        assert_eq!(result["bytes_written"], bytes.len(), "{round}: {result}");
+        let discarded = discard(&mut owner, id).await;
+        let result = discarded
+            .result
+            .unwrap_or_else(|| panic!("discard {round}: {:?}", discarded.error));
+        assert_eq!(result["upload_id"], id, "{round}");
+        assert_eq!(image_files(&state_dir), Vec::<PathBuf>::new(), "{round}");
+    }
+    assert_eq!(logged_commands(&log, "flash_program"), usize::from(FLASHES));
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// FlashResult or subscriber event without its operation id
+fn without_operation_id(mut value: serde_json::Value) -> serde_json::Value {
+    value.as_object_mut().unwrap().remove("operation_id");
+    value
+}
+
+// Program by upload answers and tells subscribers what the same bytes
+// inline do (worker line a path); the upload stays for a second program
+#[tokio::test]
+async fn a_program_by_upload_gives_what_the_same_bytes_inline_give_and_keeps_the_upload() {
+    const IMAGE_BYTES: usize = 3000;
+    let log = command_log("upload-like-inline");
+    let state_dir = scratch("upload-like-inline");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    let mut watcher = negotiated(&task).await;
+    subscribed_from(&mut watcher).await;
+    let bytes = patterned(IMAGE_BYTES, 5);
+    let program = serde_json::json!({"format": "raw", "image": base64_text(&bytes),
+        "base_address": UPLOAD_BASE});
+    let inline = rpc(
+        &mut owner,
+        "flash.program",
+        session_params("flash.program", &session, &program),
+    )
+    .await;
+    let inline = inline
+        .result
+        .unwrap_or_else(|| panic!("inline: {:?}", inline.error));
+    let inline_events = next_operation(&mut watcher).await;
+    let id = uploaded(&mut owner, &bytes).await;
+    for round in ["first", "again"] {
+        let programmed = rpc(&mut owner, "flash.program", program_by_upload(&session, id)).await;
+        let result = programmed
+            .result
+            .unwrap_or_else(|| panic!("{round}: {:?}", programmed.error));
+        assert_eq!(
+            without_operation_id(result),
+            without_operation_id(inline.clone()),
+            "{round}"
+        );
+        let events = next_operation(&mut watcher).await;
+        assert_eq!(events.len(), inline_events.len(), "{round}: {events:?}");
+        assert_eq!(
+            events[0]["summary"], inline_events[0]["summary"],
+            "{round}: {events:?}"
+        );
+    }
+    assert_eq!(
+        inline_events[0]["summary"]["image_bytes"], IMAGE_BYTES,
+        "{inline_events:?}"
+    );
+    let lines = line_bytes(&log);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(
+        lines.iter().all(|line| *line < PATH_LINE_BOUND),
+        "{lines:?}"
+    );
+    assert_eq!(image_files(&state_dir).len(), 1);
+    let discarded = discard(&mut owner, id).await;
+    assert!(discarded.result.is_some(), "{discarded:?}");
+    assert_eq!(image_files(&state_dir), Vec::<PathBuf>::new());
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Program or load with both the bytes and an upload, or neither, is
+// refused -32602 before the worker and stages nothing
+#[tokio::test]
+async fn a_program_or_load_with_both_or_neither_of_bytes_and_upload_is_invalid_params() {
+    let log = command_log("upload-one-of");
+    let state_dir = scratch("upload-one-of");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    let elf = b"\x7fELF\x01\x01\x01\x00".to_vec();
+    let id = uploaded(&mut owner, &elf).await;
+    let staged = image_files(&state_dir);
+    let text = base64_text(&elf);
+    let program = |extra: serde_json::Value| {
+        let mut program = serde_json::json!({"format": "raw", "base_address": UPLOAD_BASE});
+        program
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        session_params("flash.program", &session, &program)
+    };
+    let load = |extra: serde_json::Value| session_params("debug.load_debug_info", &session, &extra);
+    for (method, params) in [
+        (
+            "flash.program",
+            program(serde_json::json!({"image": text, "upload": id})),
+        ),
+        ("flash.program", program(serde_json::json!({}))),
+        (
+            "debug.load_debug_info",
+            load(serde_json::json!({"elf": text, "upload": id})),
+        ),
+        ("debug.load_debug_info", load(serde_json::json!({}))),
+    ] {
+        let refused = rpc(&mut owner, method, params.clone()).await;
+        assert_eq!(refused_code(&refused), -32602, "{method} {params}");
+        assert_eq!(
+            refusal_code(&refused),
+            "invalid_params",
+            "{method} {params}"
+        );
+        if method == "flash.program" {
+            let message = &refused.error.as_ref().unwrap().message;
+            assert!(
+                message.contains("give exactly one of image or upload"),
+                "{params}: {message}"
+            );
+        }
+    }
+    assert_eq!(logged_commands(&log, "flash_program"), 0);
+    assert_eq!(logged_commands(&log, "load_debug_info"), 0);
+    assert_eq!(image_files(&state_dir), staged);
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Program or load naming an upload this connection never had is refused
+// -32602 with nothing sent to the worker and the session as it was
+#[tokio::test]
+async fn an_unknown_upload_on_program_or_load_is_invalid_params_and_leaves_the_session_untouched() {
+    const NEVER_MADE: u64 = 99;
+    let log = command_log("upload-unknown");
+    let state_dir = scratch("upload-unknown");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    assert_eq!(loaded(&mut owner, &session, &elf_text(64)).await, 64);
+    let kept = image_files(&state_dir);
+    let status = status_of(&mut owner, &session).await;
+    let sent = logged(&log);
+    for (method, params) in [
+        ("flash.program", program_by_upload(&session, NEVER_MADE)),
+        (
+            "debug.load_debug_info",
+            load_by_upload(&session, NEVER_MADE),
+        ),
+    ] {
+        let answer = rpc(&mut owner, method, params).await;
+        assert_no_upload(&answer, NEVER_MADE, method);
+    }
+    assert_eq!(logged(&log), sent);
+    assert_eq!(status_of(&mut owner, &session).await, status);
+    assert_eq!(image_files(&state_dir), kept);
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Load by upload the worker refuses leaves the upload open; one that
+// loads uses it up (worker keeps its file), its id unknown, slot free
+#[tokio::test]
+async fn a_debug_info_load_uses_its_upload_up_only_when_it_loads() {
+    let log = command_log("upload-load");
+    let state_dir = scratch("upload-load");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    let junk = b"not an ELF";
+    let refused_id = uploaded(&mut owner, junk).await;
+    let refused = rpc(
+        &mut owner,
+        "debug.load_debug_info",
+        load_by_upload(&session, refused_id),
+    )
+    .await;
+    assert_eq!(refusal_code(&refused), "invalid_debug_info", "{refused:?}");
+    assert_eq!(
+        appended_length(&mut owner, refused_id, junk.len(), b"!").await,
+        11
+    );
+
+    let mut elf = b"\x7fELF".to_vec();
+    elf.extend(patterned(996, 4));
+    let loaded_id = uploaded(&mut owner, &elf).await;
+    let answer = rpc(
+        &mut owner,
+        "debug.load_debug_info",
+        load_by_upload(&session, loaded_id),
+    )
+    .await;
+    let result = answer
+        .result
+        .unwrap_or_else(|| panic!("the load failed: {:?}", answer.error));
+    assert_eq!(result["elf_bytes"], 1000, "{result}");
+    let kept: Vec<PathBuf> = image_files(&state_dir)
+        .into_iter()
+        .filter(|file| std::fs::read(file).unwrap() == elf)
+        .collect();
+    assert_eq!(kept.len(), 1, "the loaded file is gone");
+    assert_no_upload(
+        &discard(&mut owner, loaded_id).await,
+        loaded_id,
+        "discard after load",
+    );
+    assert_no_upload(
+        &append(&mut owner, loaded_id, elf.len(), b"!").await,
+        loaded_id,
+        "append after load",
+    );
+    // The refused one and three more make four open
+    for _ in 0..3 {
+        upload_created(&mut owner).await;
+    }
+    let fifth = rpc(&mut owner, "upload.create", serde_json::json!({})).await;
+    assert_eq!(refused_code(&fifth), -32602, "{fifth:?}");
+    assert_eq!(logged_commands(&log, "load_debug_info"), 2);
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
+}
+
+// Program by upload refused by a failing user file check is resent with
+// the checks accepted naming the same upload, and runs once
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_by_upload_refused_by_a_user_file_check_is_resent_accepted_with_the_same_upload()
+{
+    const IMAGE_BYTES: usize = 256;
+    if let Some(dir) = stop_child_dir() {
+        return stop_child(dir).await;
+    }
+    let dir = command_log("upload-accepted-resend");
+    let log = dir.join("commands.log");
+    let user_targets = dir.join("user-targets");
+    std::fs::create_dir_all(&user_targets).unwrap();
+    let file = user_targets.join("stm32f0-algorithm.yaml");
+    std::fs::write(&file, ALGORITHM_CORRECTION).unwrap();
+    let args = ["success", "--command-log", log.to_str().unwrap()];
+    let hub = StopHub::start_env(
+        "a_program_by_upload_refused_by_a_user_file_check_is_resent_accepted_with_the_same_upload",
+        &dir,
+        &args,
+        None,
+        vec![(STOP_CHILD_USER_TARGETS, user_targets.as_os_str().to_owned())],
+    );
+    let mut owner = hub.client().await;
+    let attached = attach(&mut owner, serde_json::json!({"target": "STM32F072RB"})).await;
+    let session = attached.result.expect("attached")["status"]["session_id"].clone();
+    let id = uploaded(&mut owner, &patterned(IMAGE_BYTES, 6)).await;
+    let error = rpc(&mut owner, "flash.program", program_by_upload(&session, id))
+        .await
+        .error
+        .expect("program refused");
+    assert_user_file_refused(&error, &["sectors_do_not_tile"], &file);
+    assert_eq!(logged_commands(&log, "flash_program"), 0);
+    let mut resend = program_by_upload(&session, id);
+    resend["accept_failed_checks"] =
+        serde_json::json!({"target": "STM32F072RB", "checks": ["sectors_do_not_tile"]});
+    let programmed = rpc(&mut owner, "flash.program", resend).await;
+    let result = programmed
+        .result
+        .unwrap_or_else(|| panic!("the resend failed: {:?}", programmed.error));
+    assert_eq!(result["bytes_written"], IMAGE_BYTES, "{result}");
+    assert_eq!(logged_commands(&log, "flash_program"), 1);
+    let discarded = discard(&mut owner, id).await;
+    assert!(discarded.result.is_some(), "{discarded:?}");
+    drop(hub);
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -18,7 +18,8 @@ use crate::{
     SessionOperationParams, SessionParams, SessionReadParams, SessionReleaseControlResult,
     SessionSnapshot, SessionStateChangedParams, SessionStatus, SessionSubscriptionOverflowedParams,
     SessionTargetRecoveredParams, TargetIdentity, TargetListResult, TargetResolveParams,
-    TargetSearchParams,
+    TargetSearchParams, UploadAppendParams, UploadAppended, UploadCreateParams, UploadCreated,
+    UploadDiscardParams, UploadDiscarded,
 };
 
 /// Contract method with its params and result types
@@ -102,6 +103,11 @@ calls! {
     ///
     /// Short write left to caller (opi-hub does not retry)
     RttWrite => RttWrite, RttWriteParams, RttWritten;
+    UploadCreate => UploadCreate, UploadCreateParams, UploadCreated;
+    ///
+    /// Piece lands at the upload's end (offset names that length)
+    UploadAppend => UploadAppend, UploadAppendParams, UploadAppended;
+    UploadDiscard => UploadDiscard, UploadDiscardParams, UploadDiscarded;
 }
 
 /// One frozen notification (`name()` is its contract string)

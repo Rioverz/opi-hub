@@ -589,7 +589,7 @@ pub struct OperationSummary {
 }
 
 // Optional bytes on wire (base64 string when present)
-mod optional_base64 {
+pub(crate) mod optional_base64 {
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD as BASE64;
     use serde::{Deserialize, Deserializer, Serializer};
@@ -598,7 +598,7 @@ mod optional_base64 {
         clippy::ref_option,
         reason = "serde's `with` passes the member as it is"
     )]
-    pub(super) fn serialize<S: Serializer>(
+    pub(crate) fn serialize<S: Serializer>(
         bytes: &Option<Vec<u8>>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
@@ -608,7 +608,7 @@ mod optional_base64 {
         }
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<Vec<u8>>, D::Error> {
         let text = String::deserialize(deserializer)?;

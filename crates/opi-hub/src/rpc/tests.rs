@@ -749,7 +749,7 @@ fn a_method_that_takes_no_params_refuses_any_params_member() {
 }
 
 // Accepted member names match contract per method
-// 6 take no params, 36 take some, 21 of those list client_id
+// 6 take no params, 39 take some, 24 of those list client_id
 #[test]
 fn every_method_s_member_names_are_the_contract_s() {
     let contract = opi_protocol::frozen_openrpc();
@@ -777,7 +777,7 @@ fn every_method_s_member_names_are_the_contract_s() {
             }
         }
     }
-    assert_eq!((none, some, labelled), (6, 36, 21));
+    assert_eq!((none, some, labelled), (6, 39, 24));
 }
 
 // hub.stop bad params refused -32602, unnegotiated -32014
@@ -1727,6 +1727,7 @@ fn negotiate_params_that_do_not_parse_leave_the_client_unnegotiated() {
 }
 
 // Missing, null or non-string required param: -32602 naming it
+// A program with no image (missing or null) is asked for image or upload
 // Valid control row on unknown session fails later, not -32602
 #[test]
 fn a_missing_or_non_string_param_is_invalid_params_naming_it() {
@@ -1783,11 +1784,13 @@ fn a_missing_or_non_string_param_is_invalid_params_naming_it() {
             }
             let error = answer(method, params);
             assert_eq!(error["code"], -32602, "{method} {name}={value:?}");
-            assert_eq!(
-                error["message"],
-                format!("{name} must be a string"),
-                "{method} {name}={value:?}"
-            );
+            let absent = value.as_ref().is_none_or(Value::is_null);
+            let expected = if (*method, *name, absent) == ("flash.program", "image", true) {
+                "give exactly one of image or upload".to_owned()
+            } else {
+                format!("{name} must be a string")
+            };
+            assert_eq!(error["message"], expected, "{method} {name}={value:?}");
         }
     }
     // write_register reads value before name (missing both names value)
@@ -16508,4 +16511,86 @@ fn stack_trace_max_frames_is_bounded_and_defaults_to_64() {
             "{refused}"
         );
     }
+}
+
+// A piece whose write fails part way is cut back: the file is as it was,
+// and a shorter next piece leaves no bytes of the failed one behind
+#[cfg(unix)]
+#[test]
+fn a_piece_that_fails_part_way_is_cut_back_and_leaves_no_bytes() {
+    // Set in the re-run of this test only
+    const LIMITED_CHILD: &str = "UPLOAD_FILE_SIZE_LIMITED_CHILD";
+    // `ulimit -f` counts 512-byte blocks: files stop at 4096 bytes
+    const LIMIT_BLOCKS: u64 = 8;
+    const LIMIT_BYTES: usize = 4096;
+    const FIRST_BYTES: usize = 1000;
+    const SHORT_BYTES: usize = 500;
+    const TEST: &str = "rpc::tests::a_piece_that_fails_part_way_is_cut_back_and_leaves_no_bytes";
+
+    if std::env::var_os(LIMITED_CHILD).is_none() {
+        use std::ffi::OsStr;
+
+        // The limit and the ignored SIGXFSZ carry across exec, so only the
+        // child's writes past the limit fail (EFBIG)
+        let script = format!(
+            "ulimit -f {LIMIT_BLOCKS}; trap '' XFSZ; exec \"$0\" --exact \"$1\" --test-threads=1"
+        );
+        let exe = std::env::current_exe().unwrap();
+        let output = opi_spawn::run_hub_with(
+            "sh".into(),
+            &[
+                OsStr::new("-c"),
+                OsStr::new(&script),
+                exe.as_os_str(),
+                OsStr::new(TEST),
+            ],
+            &[(LIMITED_CHILD, OsStr::new("1"))],
+        )
+        .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.success,
+            "{text}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            text.contains("1 passed"),
+            "the child did not run the test: {text}"
+        );
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = upload::Uploads::default();
+    let connection = ConnectionCredential::issue().connection_id();
+    let Ok(id) = uploads.create(dir.path(), connection) else {
+        panic!("no upload made");
+    };
+    let first = vec![0x11_u8; FIRST_BYTES];
+    assert!(
+        matches!(uploads.append(connection, id, 0, &first), Ok(length) if length == FIRST_BYTES as u64)
+    );
+
+    // Crosses the limit: written in part, then refused as a staging failure
+    let crossing = vec![0x22_u8; LIMIT_BYTES];
+    assert!(matches!(
+        uploads.append(connection, id, FIRST_BYTES as u64, &crossing),
+        Err(upload::UploadRefusal::Staging(_))
+    ));
+    let Ok(upload) = uploads.get(connection, id) else {
+        panic!("the upload is gone");
+    };
+    let (path, length) = upload.snapshot();
+    assert_eq!(length, FIRST_BYTES as u64);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        first,
+        "the failed piece was not cut back"
+    );
+
+    let short = vec![0x33_u8; SHORT_BYTES];
+    assert!(
+        matches!(uploads.append(connection, id, FIRST_BYTES as u64, &short), Ok(length) if length == (FIRST_BYTES + SHORT_BYTES) as u64)
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), [first, short].concat());
 }

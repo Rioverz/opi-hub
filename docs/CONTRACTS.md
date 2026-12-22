@@ -299,8 +299,9 @@ Each is a contract fact of 1.0.
   - A failed run reset after a program answers -32028 while the status still reads `reset`.
   - A program whose verify or run reset failed reports the status as read; a program asked to halt reports `reset`.
 - **Debug info (`debug.load_debug_info`, added in 0.3.0):**
-  - The call sends one ELF file; the session's worker parses its debug info and keeps it for later calls. The result
-    reports elf_bytes, the length of the file the worker read.
+  - The call sends one ELF file, inline as `elf` or as an `upload` of the connection (exactly one of the two); the
+    session's worker parses its debug info and keeps it for later calls. The result reports elf_bytes, the length of
+    the file the worker read. A load uses its upload up; after a refusal the upload stays.
   - The session keeps one: a later load replaces it, and a file that cannot be parsed is refused -32012
     (`invalid_debug_info`) and leaves the one loaded before in place.
   - It is gone after `session.detach`, and a restarted worker holds no debug info: load it again.
@@ -325,8 +326,25 @@ Each is a contract fact of 1.0.
   - After an interrupt or a fault the stack can end at the interrupted function, with `truncated` false.
   - An ELF of another build than the one the target runs gives a wrong stack, not an error.
   - Any connection on the session may call it, with or without the control lease.
+- **Uploads (`upload.create`, `upload.append`, `upload.discard`, added in 0.3.0):**
+  - A file larger than one request goes to opi-hub in pieces. `upload.create` opens an empty file for the connection
+    and answers its `upload_id`; each `upload.append` writes one base64 piece at the file's end, its `offset` naming
+    the length before the piece; `upload.discard` closes it.
+  - `flash.program` takes `upload` in place of `image`, and `debug.load_debug_info` takes it in place of `elf`; a
+    call names exactly one of the two, else -32602. The flash leaves the upload open, so a resend with
+    `accept_failed_checks` names it again; a successful load uses it up.
+  - An upload is known only on the connection that made it; another connection's upload, a discarded one and a used
+    up one all read as unknown, -32602. One connection holds at most 4 open uploads; a fifth create is -32602.
+  - A wrong `offset` or `data` that is not base64 is -32602 and writes nothing. A file that cannot be made or written
+    is -32012 (`image_staging_failed`), and a failed piece leaves the file as it was.
+  - The uploads of a connection go when it ends. An upload's file outlives its connection only while a command
+    started with it runs.
+  - A piece is `UPLOAD_PIECE_BYTES` (1 MiB) of the file, about 1.4 MB as a request, so opi-hub holds about one
+    piece of a file at a time. Each `upload.append` has the short call budget (21 s), so the slowest usable link is
+    about 67 kB/s. The three methods need no session and no lease.
 - **Request size:** one request message is at most 16 MiB (16,777,216 bytes of JSON text), for every method. Base64
   grows bytes by 4/3, so the `image` of `flash.program` and the `elf` of `debug.load_debug_info` hold about 12 MiB.
+  A larger file goes in pieces as an upload.
   opi-hub ends a connection that sends a longer message without reading it; opi-client refuses such a call before it
   sends anything, and the connection stays usable.
 - **What a program erases:** a program erases every flash sector the image touches, whole, and then writes the image.

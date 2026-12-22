@@ -654,6 +654,8 @@ async fn run_connection(
     let closing = *stop.closing.borrow();
     close_at_end(&state, &mut link, closing).await;
     let disconnected = state.lock().hub.disconnect(connection);
+    // Its uploads go (a job still running holds its own file)
+    state.uploads.close(connection);
     // Log after lock release (writes cannot panic)
     if let Err(error) = disconnected {
         crate::lifecycle::hub_log(&format!(

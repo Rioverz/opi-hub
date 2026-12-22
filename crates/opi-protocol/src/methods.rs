@@ -49,11 +49,14 @@ pub enum Method {
     RttUnsubscribe,
     RttRead,
     RttWrite,
+    UploadCreate,
+    UploadAppend,
+    UploadDiscard,
 }
 
 impl Method {
     /// Every method in contract order
-    pub const ALL: [Method; 42] = [
+    pub const ALL: [Method; 45] = [
         Self::HubStatus,
         Self::HubNegotiate,
         Self::HubStop,
@@ -96,6 +99,9 @@ impl Method {
         Self::RttUnsubscribe,
         Self::RttRead,
         Self::RttWrite,
+        Self::UploadCreate,
+        Self::UploadAppend,
+        Self::UploadDiscard,
     ];
 
     /// Contract name (only place a method string is written)
@@ -143,6 +149,9 @@ impl Method {
             Self::RttUnsubscribe => "rtt.unsubscribe",
             Self::RttRead => "rtt.read",
             Self::RttWrite => "rtt.write",
+            Self::UploadCreate => "upload.create",
+            Self::UploadAppend => "upload.append",
+            Self::UploadDiscard => "upload.discard",
         }
     }
 

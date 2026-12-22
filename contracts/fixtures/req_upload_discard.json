@@ -1,0 +1,8 @@
+{
+  "id": 42,
+  "jsonrpc": "2.0",
+  "method": "upload.discard",
+  "params": {
+    "upload_id": 3
+  }
+}

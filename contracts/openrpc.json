@@ -3998,11 +3998,15 @@
               },
               "session_id": {
                 "$ref": "#/components/schemas/SessionId"
+              },
+              "upload": {
+                "description": "upload_id from upload.create on this connection",
+                "minimum": 1,
+                "type": "integer"
               }
             },
             "required": [
-              "session_id",
-              "elf"
+              "session_id"
             ],
             "type": "object"
           }
@@ -4014,7 +4018,7 @@
           "$ref": "#/components/schemas/DebugInfoLoaded"
         }
       },
-      "summary": "Load the debug info of an ELF file for this session. The session keeps it until session.detach or until its worker restarts; after a restart load it again. A later load replaces it. A file the debug engine cannot parse is refused -32012 (data.code invalid_debug_info) and the debug info loaded before stays. The ELF is not compared with the target's flash: load the ELF of the image the target runs. While a client holds the control lease only that client may call it; with no holder it runs as a one-shot. One request message is at most 16 MiB (16777216 bytes); base64 grows bytes by 4/3, so elf holds about 12 MiB."
+      "summary": "Load the debug info of an ELF file for this session. The session keeps it until session.detach or until its worker restarts; after a restart load it again. A later load replaces it. A file the debug engine cannot parse is refused -32012 (data.code invalid_debug_info) and the debug info loaded before stays. The ELF is not compared with the target's flash: load the ELF of the image the target runs. While a client holds the control lease only that client may call it; with no holder it runs as a one-shot. One request message is at most 16 MiB (16777216 bytes); base64 grows bytes by 4/3, so elf holds about 12 MiB. A larger file goes in pieces as an upload (upload.create). Give exactly one of elf and upload: upload names an upload of this connection that holds the whole file, else -32602. A load uses the upload up (it leaves the connection); after a refusal it stays."
     },
     {
       "errors": [
@@ -4239,6 +4243,11 @@
               "session_id": {
                 "$ref": "#/components/schemas/SessionId"
               },
+              "upload": {
+                "description": "upload_id from upload.create on this connection",
+                "minimum": 1,
+                "type": "integer"
+              },
               "verify": {
                 "default": true,
                 "type": "boolean"
@@ -4246,8 +4255,7 @@
             },
             "required": [
               "session_id",
-              "format",
-              "image"
+              "format"
             ],
             "type": "object"
           }
@@ -4259,7 +4267,7 @@
           "$ref": "#/components/schemas/FlashResult"
         }
       },
-      "summary": "Program an ELF/HEX/raw image through probe-rs. Raw requires an explicit base address. Emits flash.progress; returns the final result. A program erases every flash sector the image touches, whole, and then writes the image. Bytes in those sectors that the image does not cover read as erased afterwards, so settings, a bootloader or other data that share a sector with the image are erased with it. A program that finished (and verified, when asked) resets the core and leaves it running. An ELF image whose header (class, encoding, machine) is not one any of the session's core types runs, or whose Arm build attributes name an architecture the session's core cannot run, is refused -32019 before any erase. A session whose status has no flash_step_ms is refused -32021 (data.code no_flash_step) before the worker is asked. One request message is at most 16 MiB (16777216 bytes); base64 grows bytes by 4/3, so image holds about 12 MiB. A session target from a user target file that fails a static check is refused -32019 (data.code user_file_check_failed, data.checks every failing check, data.check the first) unless accept_failed_checks names the target and every failing check; the acceptance holds for this request only."
+      "summary": "Program an ELF/HEX/raw image through probe-rs. Raw requires an explicit base address. Emits flash.progress; returns the final result. A program erases every flash sector the image touches, whole, and then writes the image. Bytes in those sectors that the image does not cover read as erased afterwards, so settings, a bootloader or other data that share a sector with the image are erased with it. A program that finished (and verified, when asked) resets the core and leaves it running. An ELF image whose header (class, encoding, machine) is not one any of the session's core types runs, or whose Arm build attributes name an architecture the session's core cannot run, is refused -32019 before any erase. A session whose status has no flash_step_ms is refused -32021 (data.code no_flash_step) before the worker is asked. One request message is at most 16 MiB (16777216 bytes); base64 grows bytes by 4/3, so image holds about 12 MiB. A larger file goes in pieces as an upload (upload.create). Give exactly one of image and upload: upload names an upload of this connection that holds the whole file, else -32602. The upload stays after the call, so a resend with accept_failed_checks names it again. A session target from a user target file that fails a static check is refused -32019 (data.code user_file_check_failed, data.checks every failing check, data.check the first) unless accept_failed_checks names the target and every failing check; the acceptance holds for this request only."
     },
     {
       "errors": [
@@ -4932,6 +4940,176 @@
         }
       },
       "summary": "Write bytes to an RTT down channel of the target (controller only). channel defaults to 0. One write is one non-blocking target write that takes only what fits in the down buffer, so bytes_written may be less than sent, 0 included, and the opi-hub never splits, retries, queues or waits; the caller resends from data[bytes_written..]. Subscribe first: a write needs the RTT handle a subscriber makes, else rtt_not_attached. A write after the last subscriber left may still work, but only a subscribed write is promised. No written byte is logged."
+    },
+    {
+      "errors": [
+        {
+          "code": -32602,
+          "message": "Invalid method parameters."
+        },
+        {
+          "code": -32012,
+          "message": "The operation is invalid in the current session state."
+        }
+      ],
+      "name": "upload.create",
+      "params": [
+        {
+          "name": "params",
+          "required": false,
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "client_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [],
+            "type": "object"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "upload_id": {
+              "description": "upload_id from upload.create on this connection",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "upload_id"
+          ],
+          "type": "object"
+        }
+      },
+      "summary": "Open an upload: an empty file opi-hub holds for this connection. A connection holds at most 4 open uploads; a further create is refused -32602 until one is discarded or used up. An upload is known only on the connection that made it and goes when that connection ends; a command started with it keeps its file until that command ends. A file that cannot be made is refused -32012 (data.code image_staging_failed)."
+    },
+    {
+      "errors": [
+        {
+          "code": -32602,
+          "message": "Invalid method parameters."
+        },
+        {
+          "code": -32012,
+          "message": "The operation is invalid in the current session state."
+        }
+      ],
+      "name": "upload.append",
+      "params": [
+        {
+          "name": "params",
+          "required": true,
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "client_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "data": {
+                "contentEncoding": "base64",
+                "description": "base64-encoded bytes",
+                "type": "string"
+              },
+              "offset": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "upload_id": {
+                "description": "upload_id from upload.create on this connection",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "upload_id",
+              "offset",
+              "data"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "length": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "length"
+          ],
+          "type": "object"
+        }
+      },
+      "summary": "Write one piece at the end of an upload. offset must be the upload's length before the piece, else -32602 and nothing is written; data that is not base64 is refused the same way. opi-client sends pieces of 1048576 bytes (1 MiB), so each request stays well under the message limit. An upload of another connection, or one discarded or used up, is refused -32602. A piece that cannot be written is refused -32012 (data.code image_staging_failed) and leaves the file as it was. Returns the upload's length after the piece."
+    },
+    {
+      "errors": [
+        {
+          "code": -32602,
+          "message": "Invalid method parameters."
+        }
+      ],
+      "name": "upload.discard",
+      "params": [
+        {
+          "name": "params",
+          "required": true,
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "client_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "upload_id": {
+                "description": "upload_id from upload.create on this connection",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "upload_id"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "upload_id": {
+              "description": "upload_id from upload.create on this connection",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "upload_id"
+          ],
+          "type": "object"
+        }
+      },
+      "summary": "Close an upload of this connection; its file goes (once a command started with it has ended). An unknown upload is refused -32602."
     }
   ],
   "openrpc": "1.3.2",

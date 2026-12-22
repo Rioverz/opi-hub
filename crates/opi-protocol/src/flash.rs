@@ -5,11 +5,13 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    FlashOutcome, FlashRegion, ImageFormat, Lenient, SessionId, TargetIdentity, UserFileCheck,
+    FlashOutcome, FlashRegion, ImageFormat, Lenient, SessionId, TargetIdentity, UploadId,
+    UserFileCheck,
 };
 
 /// `flash.program` params (image base64 on the wire)
 ///
+/// Exactly one of `image` and `upload` (opi-hub refuses both or none)
 /// Base address and verify omitted when None (opi-hub defaults apply)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,8 +21,15 @@ pub struct FlashProgramParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
     pub format: ImageFormat,
-    #[serde(with = "crate::ipc::base64_bytes")]
-    pub image: Vec<u8>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::session::optional_base64"
+    )]
+    pub image: Option<Vec<u8>>,
+    /// Upload of this connection that holds the image
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<UploadId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_address: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

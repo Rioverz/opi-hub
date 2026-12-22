@@ -2173,6 +2173,9 @@ fn the_calls_table_holds_every_typed_method_in_table_order() {
             Method::RttUnsubscribe,
             Method::RttRead,
             Method::RttWrite,
+            Method::UploadCreate,
+            Method::UploadAppend,
+            Method::UploadDiscard,
         ]
     );
     for ((method, params, result), name, want_params, want_result) in hub_and_target_calls() {
@@ -2203,6 +2206,35 @@ fn the_calls_table_holds_every_typed_method_in_table_order() {
         assert_eq!(params, want_params, "{name} params");
         assert_eq!(result, want_result, "{name} result");
     }
+    for ((method, params, result), name, want_params, want_result) in upload_calls() {
+        assert_eq!(method.name(), name);
+        assert_eq!(params, want_params, "{name} params");
+        assert_eq!(result, want_result, "{name} result");
+    }
+}
+
+fn upload_calls() -> [(CallTypes, &'static str, std::any::TypeId, std::any::TypeId); 3] {
+    use std::any::TypeId;
+    [
+        (
+            call_types::<UploadCreate>(),
+            "upload.create",
+            TypeId::of::<UploadCreateParams>(),
+            TypeId::of::<UploadCreated>(),
+        ),
+        (
+            call_types::<UploadAppend>(),
+            "upload.append",
+            TypeId::of::<UploadAppendParams>(),
+            TypeId::of::<UploadAppended>(),
+        ),
+        (
+            call_types::<UploadDiscard>(),
+            "upload.discard",
+            TypeId::of::<UploadDiscardParams>(),
+            TypeId::of::<UploadDiscarded>(),
+        ),
+    ]
 }
 
 fn rtt_calls() -> [(CallTypes, &'static str, std::any::TypeId, std::any::TypeId); 4] {
@@ -4571,7 +4603,8 @@ fn flash_params_and_debug_and_flash_results_encode_the_contracts_properties() {
             session_id: FIXTURE_SESSION,
             client_id: Some("cli".into()),
             format: ImageFormat::Raw,
-            image: vec![0xde, 0xad],
+            image: Some(vec![0xde, 0xad]),
+            upload: Some(UploadId(7)),
             base_address: Some(0x0800_0000),
             verify: Some(true),
             accept_failed_checks: Some(acceptance.clone()),
@@ -4698,7 +4731,10 @@ fn every_method_has_its_call_bound_formula() {
             | Method::SessionReleaseControl
             | Method::SessionForceControl
             | Method::GdbInfo
-            | Method::RttUnsubscribe => fixed(d + margin),
+            | Method::RttUnsubscribe
+            | Method::UploadCreate
+            | Method::UploadAppend
+            | Method::UploadDiscard => fixed(d + margin),
             // Two core waits, one per stop decision
             Method::HubStop => fixed(2 * core + margin),
             // Read waits at most its cap, then the margin
@@ -6443,8 +6479,8 @@ fn the_call_margin_is_the_longest_non_flash_class_plus_the_slack() {
     assert_eq!(frozen.call_margin(), ms(17_000));
 }
 
-// Session methods that take the display label, by contract name
-const LABELLED_METHODS: [&str; 21] = [
+// Methods that take the display label, by contract name
+const LABELLED_METHODS: [&str; 24] = [
     "session.attach",
     "session.detach",
     "session.acquire_control",
@@ -6466,6 +6502,9 @@ const LABELLED_METHODS: [&str; 21] = [
     "flash.program",
     "flash.erase",
     "rtt.write",
+    "upload.create",
+    "upload.append",
+    "upload.discard",
 ];
 
 // client_id is an optional string or null on every labelled method
@@ -7200,16 +7239,20 @@ fn debug_info_load_params_read_base64_and_refuse_bad_shapes() {
     let bare = serde_json::json!({"session_id": session, "elf": "f0VMRgEBAQClpaWl"});
     let read: DebugLoadDebugInfoParams = serde_json::from_value(bare).unwrap();
     assert_eq!(read.client_id, None);
-    assert_eq!(read.elf, b"\x7fELF\x01\x01\x01\x00\xa5\xa5\xa5\xa5");
+    assert_eq!(
+        read.elf.as_deref(),
+        Some(&b"\x7fELF\x01\x01\x01\x00\xa5\xa5\xa5\xa5"[..])
+    );
+    assert!(read.upload.is_none());
     assert_eq!(read.session_id.to_string(), session);
     let written = serde_json::to_value(&read).unwrap();
     assert_eq!(written["elf"], "f0VMRgEBAQClpaWl", "{written}");
     let named = serde_json::json!({"session_id": session, "client_id": "cli", "elf": "AA=="});
     let read: DebugLoadDebugInfoParams = serde_json::from_value(named).unwrap();
     assert_eq!(read.client_id.as_deref(), Some("cli"));
-    assert_eq!(read.elf, vec![0]);
+    assert_eq!(read.elf, Some(vec![0]));
+    // Neither elf nor upload is the hub's refusal (-32602), not the type's
     for bad in [
-        serde_json::json!({"session_id": session}),
         serde_json::json!({"elf": "AA=="}),
         serde_json::json!({"session_id": session, "elf": "AA!A"}),
         serde_json::json!({"session_id": session, "elf": [0, 1]}),
@@ -7355,4 +7398,171 @@ fn a_cut_text_ends_in_the_marker_within_its_limit() {
         let cut = cut_text(text.clone(), LIMIT);
         assert_eq!(cut, format!("{}{CUT_MARKER}", &text[..whole]), "{at}");
     }
+}
+
+// Upload id is a bare integer on the wire; each upload params and result
+// type writes exactly its contract members, params refuse an extra one
+#[test]
+fn upload_params_and_results_write_their_contract_members_and_the_id_as_a_bare_integer() {
+    assert_eq!(serde_json::to_value(UploadId(7)).unwrap(), 7);
+    let read: UploadId = serde_json::from_value(serde_json::json!(7)).unwrap();
+    assert_eq!(read.0, 7);
+    assert!(serde_json::from_value::<UploadId>(serde_json::json!("7")).is_err());
+    params_keys(
+        &UploadCreateParams {
+            client_id: Some("cli".into()),
+        },
+        "upload.create",
+    );
+    let append = UploadAppendParams {
+        upload_id: UploadId(7),
+        offset: 4,
+        data: vec![0xde, 0xad, 0xbe, 0xef],
+        client_id: Some("cli".into()),
+    };
+    params_keys(&append, "upload.append");
+    let written = serde_json::to_value(&append).unwrap();
+    assert_eq!(
+        written,
+        serde_json::json!({"upload_id": 7, "offset": 4, "data": "3q2+7w==", "client_id": "cli"})
+    );
+    params_keys(
+        &UploadDiscardParams {
+            upload_id: UploadId(7),
+            client_id: Some("cli".into()),
+        },
+        "upload.discard",
+    );
+    refuses_an_extra_member::<UploadCreateParams>(&serde_json::json!({}), "UploadCreateParams");
+    refuses_an_extra_member::<UploadAppendParams>(&written, "UploadAppendParams");
+    refuses_an_extra_member::<UploadDiscardParams>(
+        &serde_json::json!({"upload_id": 7}),
+        "UploadDiscardParams",
+    );
+    for bad in [
+        serde_json::json!({"upload_id": 7, "offset": 0, "data": "AA!A"}),
+        serde_json::json!({"upload_id": 7, "offset": -1, "data": "AA=="}),
+        serde_json::json!({"upload_id": 7, "data": "AA=="}),
+        serde_json::json!({"offset": 0, "data": "AA=="}),
+    ] {
+        assert!(
+            serde_json::from_value::<UploadAppendParams>(bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+    for (keys, method) in [
+        (
+            encoded_keys(&UploadCreated {
+                upload_id: UploadId(7),
+            }),
+            "upload.create",
+        ),
+        (encoded_keys(&UploadAppended { length: 8 }), "upload.append"),
+        (
+            encoded_keys(&UploadDiscarded {
+                upload_id: UploadId(7),
+            }),
+            "upload.discard",
+        ),
+    ] {
+        assert_eq!(
+            keys,
+            schema_properties(&method_result_schema(method)),
+            "{method}"
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(UploadAppended { length: 8 }).unwrap(),
+        serde_json::json!({"length": 8})
+    );
+}
+
+// Program and load params read either the bytes or an upload and write
+// back only the member they hold
+#[test]
+fn program_and_load_params_round_trip_the_bytes_or_the_upload_alone() {
+    let session = "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e";
+    let by_upload = serde_json::json!({"session_id": session, "format": "raw",
+        "base_address": 0x0800_0000, "upload": 7});
+    let read: FlashProgramParams = serde_json::from_value(by_upload.clone()).unwrap();
+    assert_eq!(read.image, None);
+    assert_eq!(read.upload.as_ref().map(|upload| upload.0), Some(7));
+    assert_eq!(serde_json::to_value(&read).unwrap(), by_upload);
+    let inline = serde_json::json!({"session_id": session, "format": "raw",
+        "base_address": 0x0800_0000, "image": "3q0="});
+    let read: FlashProgramParams = serde_json::from_value(inline.clone()).unwrap();
+    assert_eq!(read.image, Some(vec![0xde, 0xad]));
+    assert!(read.upload.is_none());
+    assert_eq!(serde_json::to_value(&read).unwrap(), inline);
+    refuses_an_extra_member::<FlashProgramParams>(&by_upload, "FlashProgramParams");
+
+    let by_upload = serde_json::json!({"session_id": session, "upload": 7});
+    let read: DebugLoadDebugInfoParams = serde_json::from_value(by_upload.clone()).unwrap();
+    assert_eq!(read.elf, None);
+    assert_eq!(read.upload.as_ref().map(|upload| upload.0), Some(7));
+    assert_eq!(serde_json::to_value(&read).unwrap(), by_upload);
+    let inline = serde_json::json!({"session_id": session, "elf": "AA=="});
+    let read: DebugLoadDebugInfoParams = serde_json::from_value(inline.clone()).unwrap();
+    assert!(read.upload.is_none());
+    assert_eq!(serde_json::to_value(&read).unwrap(), inline);
+    refuses_an_extra_member::<DebugLoadDebugInfoParams>(&by_upload, "DebugLoadDebugInfoParams");
+    params_keys(
+        &DebugLoadDebugInfoParams {
+            session_id: FIXTURE_SESSION,
+            client_id: Some("cli".into()),
+            elf: Some(vec![0x7f]),
+            upload: Some(UploadId(7)),
+        },
+        "debug.load_debug_info",
+    );
+    // Neither member is required: the hub asks for exactly one
+    for (method, members) in [
+        ("flash.program", ["image", "upload"]),
+        ("debug.load_debug_info", ["elf", "upload"]),
+    ] {
+        let required = schema_strings(&method_params_schema(method)["required"]);
+        for member in members {
+            assert!(
+                !required.contains(&member.to_owned()),
+                "{method}: {required:?}"
+            );
+        }
+    }
+    for bad in [
+        serde_json::json!({"session_id": session, "upload": "7"}),
+        serde_json::json!({"session_id": session, "upload": -1}),
+    ] {
+        assert!(
+            serde_json::from_value::<DebugLoadDebugInfoParams>(bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+// A whole piece as a full upload.append request fits one message with
+// room to spare, and a connection may hold four uploads
+#[test]
+fn a_whole_upload_piece_request_fits_one_message() {
+    use base64::Engine as _;
+    // JSON around the piece's text the client may add (method, ids, label)
+    const REQUEST_ROOM_BYTES: usize = 4096;
+    let piece_text = UPLOAD_PIECE_BYTES.div_ceil(3) * 4;
+    assert!(piece_text + REQUEST_ROOM_BYTES <= MAX_REQUEST_MESSAGE_BYTES);
+    let piece = vec![0xff_u8; UPLOAD_PIECE_BYTES];
+    assert_eq!(
+        base64::engine::general_purpose::STANDARD
+            .encode(&piece)
+            .len(),
+        piece_text
+    );
+    let params = UploadAppendParams {
+        upload_id: UploadId(u64::MAX),
+        offset: u64::MAX,
+        data: piece,
+        client_id: Some("opi-client".into()),
+    };
+    let request = serde_json::json!({"jsonrpc": "2.0", "id": u64::MAX,
+        "method": Method::UploadAppend.name(), "params": params});
+    assert!(request.to_string().len() + REQUEST_ROOM_BYTES / 2 <= MAX_REQUEST_MESSAGE_BYTES);
+    assert_eq!(MAX_OPEN_UPLOADS, 4);
 }

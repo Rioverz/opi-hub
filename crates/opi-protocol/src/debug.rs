@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BreakpointKind, MAX_IPC_LINE_BYTES, SessionId, WatchAccess};
+use crate::{BreakpointKind, MAX_IPC_LINE_BYTES, SessionId, UploadId, WatchAccess};
 
 /// Access width of memory read or write (8, 16 or 32 bits)
 ///
@@ -189,6 +189,8 @@ pub struct DebugListRegistersResult {
 }
 
 /// `debug.load_debug_info` params (ELF base64 on the wire)
+///
+/// Exactly one of `elf` and `upload` (opi-hub refuses both or none)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DebugLoadDebugInfoParams {
@@ -196,8 +198,15 @@ pub struct DebugLoadDebugInfoParams {
     /// Display label (absent or null reads as None, None not written)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
-    #[serde(with = "crate::ipc::base64_bytes")]
-    pub elf: Vec<u8>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::session::optional_base64"
+    )]
+    pub elf: Option<Vec<u8>>,
+    /// Upload of this connection that holds the ELF
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<UploadId>,
 }
 
 /// `debug.load_debug_info` result (length of ELF file worker read)

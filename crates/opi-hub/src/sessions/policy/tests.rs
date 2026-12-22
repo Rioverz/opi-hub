@@ -77,7 +77,10 @@ fn sent_command(method: Method) -> Option<WorkerCommand> {
         | Method::GdbInfo
         | Method::RttSubscribe
         | Method::RttUnsubscribe
-        | Method::RttRead => return None,
+        | Method::RttRead
+        | Method::UploadCreate
+        | Method::UploadAppend
+        | Method::UploadDiscard => return None,
     })
 }
 
@@ -98,4 +101,12 @@ fn a_method_whose_command_policy_changes_the_target_changes_the_target() {
     // Debug info load reads a host file, never the target
     assert!(!changes_target(Method::DebugLoadDebugInfo));
     assert!(!changes_target(Method::DebugStackTrace));
+    // An upload writes a host file, never the target
+    for method in [
+        Method::UploadCreate,
+        Method::UploadAppend,
+        Method::UploadDiscard,
+    ] {
+        assert!(!changes_target(method), "{method:?}");
+    }
 }

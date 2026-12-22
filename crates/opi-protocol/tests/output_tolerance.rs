@@ -9,7 +9,7 @@ use opi_protocol::{
     RttUnsubscribe, RttWrite, SessionAttach, SessionCapabilities, SessionControlChanged,
     SessionDetach, SessionForceControl, SessionList, SessionOperation, SessionStateChanged,
     SessionSubscribe, SessionSubscriptionOverflowed, SessionTargetRecovered, TargetList,
-    TargetResolve, TargetSearch,
+    TargetResolve, TargetSearch, UploadAppend, UploadCreate, UploadDiscard,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -78,6 +78,9 @@ const OUTPUTS: &[(&str, Check, &[&str])] = &[
     ("target.list", result::<TargetList>, &["res_target_list"]),
     ("target.resolve", result::<TargetResolve>, &["res_target_resolve"]),
     ("target.search", result::<TargetSearch>, &["res_target_search"]),
+    ("upload.append", result::<UploadAppend>, &["res_upload_append"]),
+    ("upload.create", result::<UploadCreate>, &["res_upload_create"]),
+    ("upload.discard", result::<UploadDiscard>, &["res_upload_discard"]),
     ("flash.progress", event::<FlashProgress>, &["ntf_flash_progress"]),
     ("hub.stopping", event::<HubStopping>, &[
         "ntf_hub_stopping_operator", "ntf_hub_stopping_signal", "ntf_hub_stopping_unforced",
@@ -114,6 +117,7 @@ const INPUTS: &[(&str, Check)] = &[
     ("req_debug_read_memory", params::<DebugReadMemory>),
     ("req_debug_stack_trace", params::<DebugStackTrace>),
     ("req_flash_program", params::<FlashProgram>),
+    ("req_flash_program_upload", params::<FlashProgram>),
     ("req_gdb_info", params::<GdbInfo>),
     ("req_gdb_info_any_port", params::<GdbInfo>),
     ("req_hub_negotiate", params::<HubNegotiate>),
@@ -132,6 +136,9 @@ const INPUTS: &[(&str, Check)] = &[
     ("req_session_status", params::<GetSessionStatus>),
     ("req_target_resolve", params::<TargetResolve>),
     ("req_target_search", params::<TargetSearch>),
+    ("req_upload_append", params::<UploadAppend>),
+    ("req_upload_create", params::<UploadCreate>),
+    ("req_upload_discard", params::<UploadDiscard>),
 ];
 
 // Methods that take no params

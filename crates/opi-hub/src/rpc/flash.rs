@@ -2,7 +2,7 @@
 
 use std::io::Write as _;
 
-use opi_protocol::{ImageRun, ResetAfterProgram, UserFileAcceptance, WorkerErrorCode};
+use opi_protocol::{ImageRun, ResetAfterProgram, UploadId, UserFileAcceptance, WorkerErrorCode};
 use tempfile::{NamedTempFile, TempPath};
 
 use super::*;
@@ -13,6 +13,8 @@ pub(super) enum ImageSource {
     Base64(String),
     /// GDB load runs (address and bytes)
     Runs(Vec<(u64, Vec<u8>)>),
+    /// File of an upload on the caller's connection (not copied)
+    Upload(UploadId, Arc<super::upload::Upload>),
 }
 
 /// One flash write the blocking job stages and sends
@@ -74,6 +76,8 @@ pub(super) struct StagedImage {
     pub(super) path: String,
     bytes: u64,
     runs: Vec<ImageRun>,
+    // Held so an upload's file outlives the command
+    _upload: Option<Arc<super::upload::Upload>>,
 }
 
 // TempPath drop ignores a failed delete (the sweep at start clears it)
@@ -93,6 +97,17 @@ impl Drop for StagedImage {
 ///   `image_staging_failed`: folder or file cannot be made or written
 pub(super) fn stage(dir: &Path, source: ImageSource) -> Result<StagedImage, WorkerError> {
     let (bytes, runs) = match source {
+        // Already a file in the folder (read where it is)
+        ImageSource::Upload(_, upload) => {
+            let (path, bytes) = upload.snapshot();
+            return Ok(StagedImage {
+                file: None,
+                path,
+                bytes,
+                runs: Vec::new(),
+                _upload: Some(upload),
+            });
+        }
         ImageSource::Base64(text) => match BASE64.decode(text) {
             Ok(bytes) => (bytes, Vec::new()),
             Err(error) => {
@@ -116,6 +131,7 @@ pub(super) fn stage(dir: &Path, source: ImageSource) -> Result<StagedImage, Work
         file: Some(file),
         bytes: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
         runs,
+        _upload: None,
     })
 }
 
@@ -234,7 +250,7 @@ pub(super) fn program_job(caller: Caller<'_>, request: RpcRequest) -> Dispatched
     }
     let (id, params) = (request.id, request.params.as_ref());
     // Check method params first, then session
-    let (job, acceptance) = match program(&id, params)
+    let (job, acceptance) = match program(caller, &id, params)
         .and_then(|job| accept_failed_checks(&id, params).map(|acceptance| (job, acceptance)))
     {
         Ok(parsed) => parsed,
@@ -260,7 +276,11 @@ pub(super) fn program_job(caller: Caller<'_>, request: RpcRequest) -> Dispatched
 
 // base_address absent or null for elf and hex, required for raw
 // Refuse other non-integer before write (never read as no address)
-fn program(id: &RpcId, params: Option<&Value>) -> Result<FlashJob, Box<RpcResponse>> {
+fn program(
+    caller: Caller<'_>,
+    id: &RpcId,
+    params: Option<&Value>,
+) -> Result<FlashJob, Box<RpcResponse>> {
     if params
         .and_then(|params| params.get("base_address"))
         .is_some_and(|value| !value.is_null() && value.as_u64().is_none())
@@ -270,7 +290,8 @@ fn program(id: &RpcId, params: Option<&Value>) -> Result<FlashJob, Box<RpcRespon
             "base_address must be a non-negative integer or null",
         )));
     }
-    let image = required_str(id, params, "image")?;
+    // The upload, if named, stays for a resend with acceptance
+    let source = super::upload::image_source(caller, id, params, "image")?;
     let format = required_enum::<ImageFormat>(id, params, "format", "\"elf\", \"hex\" or \"raw\"")?;
     let base_address = param_u64(params, "base_address");
     if matches!(format, ImageFormat::Raw) && base_address.is_none() {
@@ -280,7 +301,7 @@ fn program(id: &RpcId, params: Option<&Value>) -> Result<FlashJob, Box<RpcRespon
         )));
     }
     Ok(FlashJob {
-        source: ImageSource::Base64(image),
+        source,
         format,
         base_address,
         verify: params
