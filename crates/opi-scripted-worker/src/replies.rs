@@ -389,6 +389,7 @@ impl ScriptedAdapter {
                             stop_reason
                         },
                         reset_seen: false,
+                        semihosting: None,
                     },
                     reply => {
                         self.reason_read = false;
@@ -674,6 +675,10 @@ impl ScriptedAdapter {
     }
 
     // Reply with no scenario in the way
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per command, every command named"
+    )]
     pub(crate) fn plain_reply(&mut self, command: WorkerCommand) -> WorkerReply {
         match command {
             WorkerCommand::Attach { .. } if self.attached => {
@@ -691,6 +696,7 @@ impl ScriptedAdapter {
                 transport,
                 under_reset,
                 speed_khz,
+                ..
             } => self.attach(target, transport, under_reset, speed_khz),
             WorkerCommand::Detach => self.detach(),
             WorkerCommand::Detect { transport } => self.detect(transport),
@@ -715,6 +721,7 @@ impl ScriptedAdapter {
                     },
                     stop_reason: self.halted,
                     reset_seen: false,
+                    semihosting: None,
                 }
             }
             WorkerCommand::ReadMemory {
@@ -993,6 +1000,7 @@ impl ScriptedAdapter {
                 run_state,
                 stop_reason,
                 reset_seen: true,
+                semihosting: None,
             },
             other => other,
         }

@@ -19,6 +19,7 @@ pub(super) fn overflow_notification(notice: &OverflowNotice) -> RpcNotification 
                 StopReason::UserHalt => &mut counts.user_halt,
                 StopReason::Breakpoint => &mut counts.breakpoint,
                 StopReason::Watchpoint => &mut counts.watchpoint,
+                StopReason::SemihostingExit => &mut counts.semihosting_exit,
                 StopReason::Fault => &mut counts.fault,
                 StopReason::Reset => &mut counts.reset,
                 StopReason::Step => &mut counts.step,

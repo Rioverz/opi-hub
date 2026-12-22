@@ -1578,6 +1578,7 @@ fn the_attach_step_sets_the_flash_idle_clock_until_a_detach() {
             transport: Some(opi_protocol::TargetTransport::Swd),
             under_reset: false,
             speed_khz: None,
+            semihosting: false,
         },
     );
     let stepped = CommandDeadlines::FROZEN

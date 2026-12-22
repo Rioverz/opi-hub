@@ -156,7 +156,9 @@ impl ProbeClaim {
     // Cancel stops and reaps the worker and releases the reservation
     #[allow(
         clippy::too_many_arguments,
-        reason = "each argument is one part of the attach request the RPC hands in"
+        clippy::too_many_lines,
+        reason = "each argument is one part of the attach request the RPC hands in; \
+                  the attach and its handover stay one locked step"
     )]
     pub(super) fn attach(
         mut self,
@@ -175,6 +177,7 @@ impl ProbeClaim {
             transport: sent,
             under_reset,
             speed_khz,
+            semihosting: false,
         };
         let command = attach(selection.target());
         // User target file entry name, logged once session exists

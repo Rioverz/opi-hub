@@ -1,0 +1,360 @@
+//! Semihosting console calls of a core the client ran
+
+use std::num::NonZeroU32;
+
+use opi_protocol::{
+    ResetAfterProgram, SemihostingExit, SemihostingPiece, SemihostingReport, SemihostingStream,
+    StopReason, WorkerCommand, WorkerReply,
+};
+use probe_rs::semihosting::SemihostingCommand;
+use probe_rs::{BreakpointCause, Core, CoreStatus, HaltReason};
+
+/// Calls one status read answers at most
+pub(crate) const SEMIHOSTING_CALLS_PER_POLL: u32 = 16;
+/// Bytes after which one status read answers no further call
+///
+/// One call reads at most 64 KiB (probe-rs caps)
+pub(crate) const SEMIHOSTING_BYTES_PER_POLL: usize = 4096;
+/// Handles given for `:tt` opened to write and to append
+pub(crate) const STDOUT_HANDLE: NonZeroU32 = NonZeroU32::MIN;
+pub(crate) const STDERR_HANDLE: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
+
+const CONSOLE_PATH: &str = ":tt";
+
+/// Console state of one attach
+///
+/// Answers only while option is on and client ran core
+#[derive(Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of the session and the last run, not one state"
+)]
+pub(crate) struct Console {
+    enabled: bool,
+    client_run: bool,
+    // Core still halted on the exit reported
+    exited: bool,
+    // No status since attach
+    fresh: bool,
+    // PC written since the last run, step or reset
+    pc_written: bool,
+    // Opens not closed yet, stdout and stderr
+    open: [u32; 2],
+    // Answered since last status reply
+    held: SemihostingReport,
+}
+
+// What the core does after one call
+enum Handled {
+    Resume { read: usize },
+    Exit,
+}
+
+impl Console {
+    /// Track who runs core, called before every command
+    pub(crate) fn note(&mut self, command: &WorkerCommand) {
+        match command {
+            WorkerCommand::Attach { semihosting, .. } => {
+                *self = Self {
+                    enabled: *semihosting,
+                    fresh: true,
+                    ..Self::default()
+                };
+            }
+            // before_run ends the PC mark
+            WorkerCommand::Run => {
+                self.client_run = true;
+                self.exited = false;
+            }
+            WorkerCommand::Step => {
+                self.client_run = false;
+                self.exited = false;
+            }
+            WorkerCommand::Reset
+            | WorkerCommand::FlashProgram {
+                reset: ResetAfterProgram::Run,
+                ..
+            } => {
+                self.client_run = true;
+                self.exited = false;
+                self.pc_written = false;
+            }
+            // Core stays where it is, so an exit halt keeps its reason
+            WorkerCommand::Halt { .. } => self.client_run = false,
+            WorkerCommand::Detach
+            | WorkerCommand::ResetHalt { .. }
+            | WorkerCommand::FlashProgram {
+                reset: ResetAfterProgram::Halt,
+                ..
+            }
+            | WorkerCommand::FlashErase { .. }
+            | WorkerCommand::FlashEraseRange { .. } => {
+                self.client_run = false;
+                self.exited = false;
+                self.pc_written = false;
+            }
+            WorkerCommand::Hello { .. }
+            | WorkerCommand::Detect { .. }
+            | WorkerCommand::Status
+            | WorkerCommand::ReadMemory { .. }
+            | WorkerCommand::WriteMemory { .. }
+            | WorkerCommand::ReadRegister { .. }
+            | WorkerCommand::WriteRegister { .. }
+            | WorkerCommand::ListRegisters
+            | WorkerCommand::DescribeTarget
+            | WorkerCommand::BreakpointSet { .. }
+            | WorkerCommand::BreakpointClear { .. }
+            | WorkerCommand::WatchpointSet { .. }
+            | WorkerCommand::WatchpointClear { .. }
+            | WorkerCommand::Cancel { .. }
+            | WorkerCommand::Shutdown
+            | WorkerCommand::RttAttach { .. }
+            | WorkerCommand::RttPoll { .. }
+            | WorkerCommand::RttWrite { .. }
+            | WorkerCommand::LoadDebugInfo { .. }
+            | WorkerCommand::StackTrace { .. } => {}
+        }
+    }
+
+    /// Outside reset seen, core no longer stands on the exit
+    ///
+    /// Answers nothing until the next run, which then serves the call
+    /// the core halted on after the reset
+    pub(crate) fn restarted(&mut self) {
+        self.exited = false;
+    }
+
+    /// Client wrote the PC, so the core may have left its call
+    ///
+    /// probe-rs reports the call until the core runs again
+    pub(crate) fn pc_written(&mut self) {
+        self.pc_written = true;
+    }
+
+    /// Whether status read answers this halt (never a user halt)
+    ///
+    /// First status after attach only reports. A core it finds running is
+    /// the client's, a halted one waits for a run
+    pub(crate) fn serves(&mut self, status: CoreStatus) -> bool {
+        if std::mem::take(&mut self.fresh) {
+            self.client_run = matches!(status, CoreStatus::Running | CoreStatus::Sleeping);
+            return false;
+        }
+        self.enabled && self.client_run && !self.pc_written && call_of(status).is_some()
+    }
+
+    /// Answer calls until core runs, halts otherwise or a bound stops
+    ///
+    ///   return: status to report (running when a bound left a call waiting)
+    pub(crate) fn serve(
+        &mut self,
+        core: &mut Core<'_>,
+        mut status: CoreStatus,
+    ) -> Result<CoreStatus, probe_rs::Error> {
+        let (mut calls, mut bytes) = (0, 0);
+        while let Some(command) = call_of(status) {
+            // probe-rs keeps the call for next poll
+            if calls == SEMIHOSTING_CALLS_PER_POLL || bytes >= SEMIHOSTING_BYTES_PER_POLL {
+                return Ok(CoreStatus::Running);
+            }
+            calls += 1;
+            match self.answer(core, command) {
+                Handled::Resume { read } => bytes += read,
+                Handled::Exit => {
+                    self.client_run = false;
+                    self.exited = true;
+                    return Ok(status);
+                }
+            }
+            core.run()?;
+            status = core.status()?;
+        }
+        Ok(status)
+    }
+
+    /// Answer the call a halted core stands on before a run or step
+    ///
+    /// An exit is passed, whether reported before or not. After a PC write
+    /// nothing is answered: run then skips its step over the BKPT, so a core
+    /// still on the call halts there again and the next status answers it
+    pub(crate) fn before_run(&mut self, core: &mut Core<'_>) -> Result<(), probe_rs::Error> {
+        if std::mem::take(&mut self.pc_written) || !self.enabled {
+            return Ok(());
+        }
+        match call_of(core.status()?) {
+            None | Some(SemihostingCommand::ExitSuccess | SemihostingCommand::ExitError(_)) => {}
+            Some(command) => {
+                self.answer(core, command);
+            }
+        }
+        Ok(())
+    }
+
+    /// Stop reason of a core that already stands on a call (None else)
+    ///
+    /// A halt request there can hide the call from the next status, and
+    /// probe-rs then decodes it again with its operation number gone
+    pub(crate) fn holds(&self, core: &mut Core<'_>) -> Result<Option<StopReason>, probe_rs::Error> {
+        if !self.enabled || call_of(core.status()?).is_none() {
+            return Ok(None);
+        }
+        Ok(Some(if self.exited {
+            StopReason::SemihostingExit
+        } else {
+            StopReason::Breakpoint
+        }))
+    }
+
+    /// Status reply with the text held and the exit as stop reason
+    pub(crate) fn finish(&mut self, reply: WorkerReply) -> WorkerReply {
+        let WorkerReply::Status {
+            run_state,
+            stop_reason,
+            reset_seen,
+            ..
+        } = reply
+        else {
+            return reply;
+        };
+        let held = std::mem::take(&mut self.held);
+        WorkerReply::Status {
+            run_state,
+            stop_reason: stop_reason.map(|reason| {
+                if self.exited {
+                    StopReason::SemihostingExit
+                } else {
+                    reason
+                }
+            }),
+            reset_seen,
+            semihosting: (held != SemihostingReport::default()).then_some(held),
+        }
+    }
+
+    // Answer one call and count it
+    // An unreadable call is not served, a lost link fails the next run
+    fn answer(&mut self, core: &mut Core<'_>, command: SemihostingCommand) -> Handled {
+        self.held.calls += 1;
+        let handled = self.handle(core, command).ok().flatten();
+        handled.unwrap_or_else(|| {
+            self.held.unsupported += 1;
+            Handled::Resume { read: 0 }
+        })
+    }
+
+    // Answer the calls the probe-rs tool answers
+    //   return: None for a call not served (r0 stays as decoded)
+    fn handle(
+        &mut self,
+        core: &mut Core<'_>,
+        command: SemihostingCommand,
+    ) -> Result<Option<Handled>, probe_rs::Error> {
+        let mut read = 0;
+        match command {
+            SemihostingCommand::ExitSuccess => {
+                self.held.exit = Some(SemihostingExit {
+                    success: true,
+                    reason: None,
+                    exit_status: None,
+                    subcode: None,
+                });
+                return Ok(Some(Handled::Exit));
+            }
+            SemihostingCommand::ExitError(details) => {
+                self.held.exit = Some(SemihostingExit {
+                    success: false,
+                    reason: Some(details.reason),
+                    exit_status: details.exit_status,
+                    subcode: details.subcode,
+                });
+                return Ok(Some(Handled::Exit));
+            }
+            SemihostingCommand::WriteConsole(request) => {
+                let bytes = request.read(core)?.into_bytes();
+                read = bytes.len();
+                self.push(SemihostingStream::Stdout, bytes);
+            }
+            SemihostingCommand::Open(request) => {
+                if request.path(core)? != CONSOLE_PATH {
+                    return Ok(None);
+                }
+                let handle = match request.mode().as_bytes().first() {
+                    Some(b'w') => STDOUT_HANDLE,
+                    Some(b'a') => STDERR_HANDLE,
+                    _ => return Ok(None),
+                };
+                request.respond_with_handle(core, handle)?;
+                if let Some(opens) = self.opens(handle.get()) {
+                    *opens += 1;
+                }
+            }
+            SemihostingCommand::Write(request) => {
+                let handle = request.file_handle();
+                let (Some(stream), Some(1..)) = (stream_of(handle), self.opens(handle)) else {
+                    return Ok(None);
+                };
+                let bytes = request.read(core)?;
+                read = bytes.len();
+                // Bytes past one transfer are reported not written
+                let unwritten = request.bytes_to_write() as usize - read;
+                request.write_status(core, i32::try_from(unwritten).unwrap_or(i32::MAX))?;
+                self.push(stream, bytes);
+            }
+            SemihostingCommand::Close(request) => match self.opens(request.file_handle()) {
+                Some(opens @ 1..) => {
+                    *opens -= 1;
+                    request.success(core)?;
+                }
+                _ => return Ok(None),
+            },
+            SemihostingCommand::Time(request) => request.write_current_time(core)?,
+            SemihostingCommand::GetCommandLine(_)
+            | SemihostingCommand::Read(_)
+            | SemihostingCommand::Seek(_)
+            | SemihostingCommand::FileLength(_)
+            | SemihostingCommand::Remove(_)
+            | SemihostingCommand::Rename(_)
+            | SemihostingCommand::Errno(_)
+            | SemihostingCommand::Unknown(_) => return Ok(None),
+        }
+        Ok(Some(Handled::Resume { read }))
+    }
+
+    // Open count of a console handle (None for any other handle)
+    fn opens(&mut self, handle: u32) -> Option<&mut u32> {
+        let [stdout, stderr] = &mut self.open;
+        stream_of(handle).map(|stream| match stream {
+            SemihostingStream::Stdout => stdout,
+            SemihostingStream::Stderr => stderr,
+        })
+    }
+
+    // Add text to report (a call of the same stream extends last piece)
+    fn push(&mut self, stream: SemihostingStream, bytes: Vec<u8>) {
+        match self.held.pieces.last_mut() {
+            Some(last) if last.stream == stream => last.bytes.extend(bytes),
+            _ => self.held.pieces.push(SemihostingPiece { stream, bytes }),
+        }
+    }
+}
+
+// Semihosting call a halt carries
+fn call_of(status: CoreStatus) -> Option<SemihostingCommand> {
+    match status {
+        CoreStatus::Halted(HaltReason::Breakpoint(BreakpointCause::Semihosting(command))) => {
+            Some(command)
+        }
+        _ => None,
+    }
+}
+
+// Stream of a console handle
+fn stream_of(handle: u32) -> Option<SemihostingStream> {
+    if handle == STDOUT_HANDLE.get() {
+        Some(SemihostingStream::Stdout)
+    } else if handle == STDERR_HANDLE.get() {
+        Some(SemihostingStream::Stderr)
+    } else {
+        None
+    }
+}

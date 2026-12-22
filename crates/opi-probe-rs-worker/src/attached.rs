@@ -21,6 +21,7 @@ use crate::flash::{
 use crate::gdb_description::{build_target_description, gdb_memory_map};
 use crate::probe_time::probed;
 use crate::progress::reporting_options;
+use crate::semihosting::Console;
 
 #[allow(
     clippy::too_many_arguments,
@@ -151,20 +152,40 @@ fn erase_reported(
 }
 
 // DHCSR via probe-rs (also reads and clears DFSR on halt)
-// Nothing on target runs or stops
-pub(crate) fn target_status(session: &mut Session, latch: &mut ResetLatch) -> WorkerReply {
+// probe-rs decodes a semihosting call here, which may set r0 to -1
+// Console answers it and resumes only a core the client ran
+pub(crate) fn target_status(
+    session: &mut Session,
+    latch: &mut ResetLatch,
+    console: &mut Console,
+) -> WorkerReply {
+    let mut seen = None;
     let read = with_core_read(session, |mut core| {
         note_core_reset(&mut core, latch)?;
-        Ok(status_reply(core.status()?))
+        let status = core.status()?;
+        seen = Some(status);
+        Ok(status_reply(status))
     });
+    if latch.is_set() {
+        console.restarted();
+    }
+    // Answers and resumes, so it runs as a write
+    let read = match seen {
+        Some(status) if console.serves(status) => with_core(session, |mut core| {
+            Ok(status_reply(console.serve(&mut core, status)?))
+        }),
+        _ => read,
+    };
     if !latch.is_set() || !matches!(read, WorkerReply::Status { .. }) {
-        return read;
+        return console.finish(read);
     }
     // Writes on target, so a failure leaves its state unknown
-    with_core(session, |mut core| {
+    let read = with_core(session, |mut core| {
         let seen = restore_after_reset(&mut core, latch)?;
         Ok(with_reset_seen(read, seen))
-    })
+    });
+    // Last, so a failed restore keeps the text for the next status
+    console.finish(read)
 }
 
 // Status reply with reset_seen set (any other reply unchanged)
@@ -173,11 +194,13 @@ fn with_reset_seen(reply: WorkerReply, seen: bool) -> WorkerReply {
         WorkerReply::Status {
             run_state,
             stop_reason,
+            semihosting,
             ..
         } => WorkerReply::Status {
             run_state,
             stop_reason,
             reset_seen: seen,
+            semihosting,
         },
         other => other,
     }
@@ -262,6 +285,7 @@ pub(crate) fn write_register(
     name: &str,
     value: u64,
     latch: &mut ResetLatch,
+    console: &mut Console,
 ) -> WorkerReply {
     with_core(session, |mut core| {
         let read_failure = |failure: probe_rs::Error| {
@@ -293,6 +317,9 @@ pub(crate) fn write_register(
             return Ok(refusal);
         }
         core.write_core_reg(id, value)?;
+        if id == core.program_counter().id() {
+            console.pc_written();
+        }
         Ok(WorkerReply::Ack { stop_reason: None })
     })
 }

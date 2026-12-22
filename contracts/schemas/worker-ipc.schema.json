@@ -54,6 +54,9 @@
             "command": {
               "const": "attach"
             },
+            "semihosting": {
+              "type": "boolean"
+            },
             "speed_khz": {
               "maximum": 4294967,
               "minimum": 1,
@@ -905,7 +908,8 @@
                 "fault",
                 "reset",
                 "step",
-                "unknown"
+                "unknown",
+                "semihosting_exit"
               ],
               "type": "string"
             }
@@ -1219,6 +1223,79 @@
               ],
               "type": "string"
             },
+            "semihosting": {
+              "additionalProperties": false,
+              "properties": {
+                "calls": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "exit": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "exit_status": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "description": "ADP code of a failure",
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "subcode": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ],
+                  "type": "object"
+                },
+                "pieces": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bytes": {
+                        "contentEncoding": "base64",
+                        "description": "base64-encoded bytes",
+                        "type": "string"
+                      },
+                      "stream": {
+                        "enum": [
+                          "stdout",
+                          "stderr"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "stream",
+                      "bytes"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "unsupported": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "calls",
+                "unsupported"
+              ],
+              "type": "object"
+            },
             "stop_reason": {
               "enum": [
                 "user_halt",
@@ -1227,7 +1304,8 @@
                 "fault",
                 "reset",
                 "step",
-                "unknown"
+                "unknown",
+                "semihosting_exit"
               ],
               "type": "string"
             }

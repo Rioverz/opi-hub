@@ -42,6 +42,7 @@ use crate::probe_time::{OPEN_TIME, PROBE_SCOPES, PROBE_TIME, probed};
 use crate::probe_warn::WarnCounts;
 use crate::progress::Report;
 use crate::rtt;
+use crate::semihosting::Console;
 use crate::stack_trace;
 
 // Core calls a run needs (probe-rs core or test double)
@@ -273,6 +274,8 @@ pub(crate) struct ProbeRsAdapter {
     pub(crate) erased: Option<Vec<Range<u64>>>,
     // Debug info of last loaded ELF (dropped with session)
     pub(crate) debug_info: Option<LoadedDebugInfo>,
+    // Semihosting console of this attach
+    pub(crate) console: Console,
     // Bench lag before the named command (lag-hook builds only)
     #[cfg(feature = "lag-hook")]
     pub(crate) lag: Option<(String, std::time::Duration)>,
@@ -309,6 +312,7 @@ impl WorkerAdapter for ProbeRsAdapter {
         } else {
             self.erased.take()
         };
+        self.console.note(&command);
         // Drop RTT handle whether command succeeds or fails
         let ends = command.ends_rtt_handle();
         if ends {
@@ -320,6 +324,7 @@ impl WorkerAdapter for ProbeRsAdapter {
                 transport,
                 under_reset,
                 speed_khz,
+                ..
             } => self.attach(target.as_deref(), transport, under_reset, speed_khz),
             WorkerCommand::Detach => {
                 let watchpoints = self.watchpoint_units > 0;
@@ -582,6 +587,12 @@ impl ProbeRsAdapter {
         match command {
             WorkerCommand::Halt { timeout_ms } => with_core_wait(session, |mut core| {
                 note_core_reset(&mut core, &mut self.reset_latch)?;
+                // A halt request here would lose the call the core stands on
+                if let Some(reason) = self.console.holds(&mut core)? {
+                    return Ok(WorkerReply::Ack {
+                        stop_reason: Some(reason),
+                    });
+                }
                 core.halt(Duration::from_millis(timeout_ms))?;
                 Ok(WorkerReply::Ack {
                     stop_reason: Some(stop_reason(core.status()?)),
@@ -589,10 +600,12 @@ impl ProbeRsAdapter {
             }),
             WorkerCommand::Run => with_core_settle(session, |mut core| {
                 note_core_reset(&mut core, &mut self.reset_latch)?;
+                self.console.before_run(&mut core)?;
                 run(&mut core)
             }),
             WorkerCommand::Step => with_core_wait(session, |mut core| {
                 note_core_reset(&mut core, &mut self.reset_latch)?;
+                self.console.before_run(&mut core)?;
                 step_instruction(&mut core)
             }),
             // Core runs after plain reset (no stop reason)
@@ -623,9 +636,13 @@ impl ProbeRsAdapter {
             WorkerCommand::ReadRegister { name } => {
                 read_register(session, name, &mut self.reset_latch)
             }
-            WorkerCommand::WriteRegister { name, value } => {
-                write_register(session, &name, value, &mut self.reset_latch)
-            }
+            WorkerCommand::WriteRegister { name, value } => write_register(
+                session,
+                &name,
+                value,
+                &mut self.reset_latch,
+                &mut self.console,
+            ),
             WorkerCommand::ListRegisters => list_registers(session),
             WorkerCommand::DescribeTarget => describe_target(session),
             WorkerCommand::BreakpointSet { address, .. } => with_core(session, |mut core| {
@@ -679,7 +696,9 @@ impl ProbeRsAdapter {
             WorkerCommand::FlashEraseRange { address, length } => {
                 flash_erase_range(session, running, address, length)
             }
-            WorkerCommand::Status => target_status(session, &mut self.reset_latch),
+            WorkerCommand::Status => {
+                target_status(session, &mut self.reset_latch, &mut self.console)
+            }
             WorkerCommand::RttAttach { scan } => rtt::attach(session, &mut self.rtt, &scan),
             WorkerCommand::RttPoll { channel, max_bytes } => {
                 rtt::poll(session, &mut self.rtt, channel, max_bytes)

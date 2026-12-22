@@ -6429,6 +6429,7 @@ fn installed() -> (
             transport: Some(opi_protocol::TargetTransport::Swd),
             under_reset: false,
             speed_khz: None,
+            semihosting: false,
         };
         hub.lock()
             .unwrap()
@@ -6928,6 +6929,7 @@ fn session_wire_matches_the_recorded_bytes() {
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: false,
         speed_khz: None,
+        semihosting: false,
     };
     let reservation = test_driver::reserve_probe(&mut hub, "p").unwrap();
     let record = select_probe(test_driver::discover(&mut hub).unwrap(), "p").unwrap();
@@ -7496,6 +7498,7 @@ fn halting_test_hub() -> (
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: false,
         speed_khz: None,
+        semihosting: false,
     };
     let session =
         test_driver::attach_target(&*hub, "p", &ConnectionCredential::issue(), attach).unwrap();
@@ -7504,6 +7507,7 @@ fn halting_test_hub() -> (
         run_state: opi_protocol::WorkerRunState::Halted,
         stop_reason: Some(opi_protocol::StopReason::Breakpoint),
         reset_seen: false,
+        semihosting: None,
     }));
     (hub, session)
 }
@@ -11120,6 +11124,7 @@ pub(crate) fn held_read(
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: false,
         speed_khz: None,
+        semihosting: false,
     });
     assert!(
         matches!(attached, Ok(WorkerReply::Attached { .. })),
@@ -11473,6 +11478,7 @@ fn rtt_test_hub(
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: false,
         speed_khz: None,
+        semihosting: false,
     };
     let session = test_driver::attach_target(&*hub, "p", &owner, attach).unwrap();
     if subscribed {
@@ -11987,6 +11993,7 @@ async fn observer_reads_at_every_tick_keep_status_and_a_self_halt_report() {
             run_state: opi_protocol::WorkerRunState::Halted,
             stop_reason: Some(opi_protocol::StopReason::Breakpoint),
             reset_seen: false,
+            semihosting: None,
         }));
         let halted = std::time::Instant::now();
         while execution(&rig.hub, session) != reported && halted.elapsed() < LINK_TEST_BOUND {
@@ -12965,6 +12972,7 @@ fn a_state_change_and_the_snapshot_carry_the_flash_step() {
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: false,
         speed_khz: None,
+        semihosting: false,
     };
     let session = test_driver::attach_target(&mut hub, "p", &owner, attach).unwrap();
     let (snapshots, mut subscription) = hub.subscribe(&owner);
@@ -16371,6 +16379,7 @@ fn closing_hub_worker(scenario: &str, marks: &crate::worker::ProbeMarks) -> work
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: false,
         speed_khz: Some(CLOSING_CLOCK_KHZ),
+        semihosting: false,
     });
     assert!(
         matches!(attached, Ok(WorkerReply::Attached { .. })),
@@ -16593,4 +16602,26 @@ fn a_piece_that_fails_part_way_is_cut_back_and_leaves_no_bytes() {
         matches!(uploads.append(connection, id, FIRST_BYTES as u64, &short), Ok(length) if length == (FIRST_BYTES + SHORT_BYTES) as u64)
     );
     assert_eq!(std::fs::read(&path).unwrap(), [first, short].concat());
+}
+
+// Overflow notice counts semihosting exits under their own member
+#[test]
+fn an_overflow_notice_counts_semihosting_exits() {
+    let notice = OverflowNotice {
+        first_lost: 1,
+        last_lost: 9,
+        sessions: Vec::new(),
+        other_sessions: Missed {
+            halts: vec![
+                (opi_protocol::StopReason::SemihostingExit, 3),
+                (opi_protocol::StopReason::Unknown, 1),
+            ],
+            recoveries: 0,
+        },
+    };
+    let params = overflow_notification(&notice).params.unwrap();
+    assert_eq!(
+        params["other_sessions"]["halts"],
+        json!({"semihosting_exit": 3, "unknown": 1})
+    );
 }

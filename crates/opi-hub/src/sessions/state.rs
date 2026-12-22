@@ -134,6 +134,7 @@ pub(crate) fn status_report(
             run_state: WorkerRunState::Halted,
             stop_reason,
             reset_seen,
+            ..
         }) => (
             CoreExecution::Halted {
                 stop_reason: stop_reason.unwrap_or(StopReason::Unknown),

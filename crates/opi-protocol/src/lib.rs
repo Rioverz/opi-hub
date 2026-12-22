@@ -20,6 +20,7 @@ mod probe;
 mod rpc;
 mod rtt;
 mod run_dir;
+mod semihosting;
 mod session;
 mod target;
 mod timing;
@@ -86,9 +87,9 @@ pub use ipc::{
     ImageFormat, ImageRun, IpcLineError, MAX_IPC_LINE_BYTES, MAX_MEMORY_BLOCK_BYTES,
     MAX_RTT_SCAN_BYTES, ProbeConnectionState, RamRegion, ReplyEnvelope, ResetAfterProgram,
     RttChannelMode, RttDownChannel, RttRange, RttRangeError, RttReadBytes, RttReadBytesError,
-    RttScan, RttUpChannel, RttWriteData, RttWriteDataError, StopReason, WatchAccess,
-    WorkerCapabilities, WorkerCommand, WorkerDetachReason, WorkerEvent, WorkerReply,
-    WorkerRunState, cut_text, ipc_line,
+    RttScan, RttUpChannel, RttWriteData, RttWriteDataError, SemihostingPiece, SemihostingReport,
+    StopReason, WatchAccess, WorkerCapabilities, WorkerCommand, WorkerDetachReason, WorkerEvent,
+    WorkerReply, WorkerRunState, cut_text, ipc_line,
 };
 pub use methods::{
     Method, TARGET_OPERATION_ROUTES, frozen_openrpc, method_errors, method_names, universal_errors,
@@ -108,6 +109,7 @@ pub use run_dir::{
     SESSION_FILE_SUFFIX, SESSIONS_DIR, SegmentHeader, SessionFileName, discovery_path_in,
     families_file_digest, families_file_name,
 };
+pub use semihosting::{SemihostingExit, SemihostingStream};
 pub use session::{
     Capabilities, ControlHow, ControlOwner, ControlRole, DetachOutcome, GdbDoorWithheld,
     GdbInfoParams, GdbInfoResult, HaltCounts, InFlightOperation, InvalidSessionId, Lenient,

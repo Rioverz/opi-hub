@@ -86,6 +86,7 @@ pub(crate) fn log_command(path: Option<&Path>, command: &WorkerCommand) -> io::R
             transport,
             under_reset,
             speed_khz,
+            ..
         } => log(
             path,
             &format!(

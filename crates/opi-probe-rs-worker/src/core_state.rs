@@ -64,16 +64,19 @@ pub(crate) fn status_reply(status: CoreStatus) -> WorkerReply {
             run_state: WorkerRunState::Halted,
             stop_reason: Some(stop_reason(status)),
             reset_seen: false,
+            semihosting: None,
         },
         CoreStatus::Running | CoreStatus::Sleeping => WorkerReply::Status {
             run_state: WorkerRunState::Running,
             stop_reason: None,
             reset_seen: false,
+            semihosting: None,
         },
         CoreStatus::LockedUp => WorkerReply::Status {
             run_state: WorkerRunState::LockedUp,
             stop_reason: None,
             reset_seen: false,
+            semihosting: None,
         },
         CoreStatus::Unknown => error_text(
             WorkerErrorCode::CoreStateUnknown,

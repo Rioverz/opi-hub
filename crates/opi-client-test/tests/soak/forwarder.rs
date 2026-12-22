@@ -237,6 +237,7 @@ fn attach() -> WorkerCommand {
         transport: Some(TargetTransport::Swd),
         under_reset: false,
         speed_khz: None,
+        semihosting: false,
     }
 }
 

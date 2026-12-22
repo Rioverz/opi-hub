@@ -1,0 +1,20 @@
+{
+  "body": {
+    "reply": "status",
+    "reset_seen": false,
+    "run_state": "running",
+    "semihosting": {
+      "calls": 2,
+      "pieces": [
+        {
+          "bytes": "aGkK",
+          "stream": "stdout"
+        }
+      ],
+      "unsupported": 1
+    }
+  },
+  "generation": 1,
+  "request_id": 23,
+  "version": 20
+}

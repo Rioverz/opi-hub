@@ -328,9 +328,10 @@ impl HubTarget {
                     _ => SingleThreadStopReason::Signal(Signal::SIGTRAP),
                 }
             }
-            StopReason::Fault | StopReason::Reset | StopReason::Unknown => {
-                SingleThreadStopReason::Signal(Signal::SIGTRAP)
-            }
+            StopReason::Fault
+            | StopReason::Reset
+            | StopReason::SemihostingExit
+            | StopReason::Unknown => SingleThreadStopReason::Signal(Signal::SIGTRAP),
         }
     }
 
