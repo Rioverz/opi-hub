@@ -148,6 +148,9 @@ pub enum SessionDetachedReason {
     ReattachFailed,
     IdentityMismatch,
     CapabilityMismatch,
+    /// Replacement worker did not start, or the crash budget is spent
+    ///
+    /// Each session gets 2 crash rebuilds and the third crash detaches
     WorkerStartFailed,
     /// Recovery open after a worker kill failed (probe may need a replug)
     ProbeNeedsReplug,

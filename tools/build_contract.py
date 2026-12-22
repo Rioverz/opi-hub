@@ -374,7 +374,20 @@ SCHEMAS_DEFS: dict[str, dict] = {
     "SessionDetachedReason": {"type": "string",
                        "enum": ["reattach_failed", "identity_mismatch",
                                 "capability_mismatch", "worker_start_failed",
-                                "probe_needs_replug"]},
+                                "probe_needs_replug"],
+                       "description": "why a rebuild left the session detached: "
+                                      "reattach_failed, the replacement worker "
+                                      "did not attach again; identity_mismatch, "
+                                      "it reached another target, probe or "
+                                      "transport; capability_mismatch, the same "
+                                      "target reported other facts; "
+                                      "worker_start_failed, the replacement "
+                                      "worker did not start, or the session's "
+                                      "crash budget of 2 rebuilds was spent and "
+                                      "its third worker crash started none; "
+                                      "probe_needs_replug, the probe open after "
+                                      "a worker kill failed and the probe may "
+                                      "need a replug"},
     # Core state around detach (worker run states, or unknown if unseen)
     # Not RunState, which feeds every status and event
     "DetachState": {"type": "string",

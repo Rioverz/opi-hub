@@ -9973,6 +9973,58 @@ fn a_replacement_that_cannot_start_logs_its_detach() {
     );
 }
 
+// Third crash with a budget of 2 detaches and logs one detach line,
+// crashes 1 and 2 rebuild and log none
+#[test]
+fn a_spent_crash_budget_logs_one_detach_line_on_the_third_crash() {
+    const BUDGET: u32 = 2;
+    if std::env::var_os(REBUILD_LINE_CHILD).is_some() {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        hub.crash_rebuilds = Some(BUDGET);
+        let owner = ConnectionCredential::issue();
+        let session = attached_session(&mut hub, &owner);
+        eprintln!("case budget session {session}");
+        for crash in 1..=BUDGET + 1 {
+            eprintln!("case crash {crash}");
+            let _ = test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed);
+        }
+        assert_eq!(state_of(&hub, session), SessionState::Detached);
+        eprintln!("case budget done");
+        return;
+    }
+    let stderr = crate::test_child::child_stderr(
+        "sessions::tests::a_spent_crash_budget_logs_one_detach_line_on_the_third_crash",
+        REBUILD_LINE_CHILD,
+        crate::test_child::CHILD_BOUND,
+        true,
+    );
+    let start = stderr.find("case budget session ").expect(&stderr);
+    let end = stderr.find("case budget done").expect(&stderr);
+    let session = stderr[start..].lines().next().unwrap()["case budget session ".len()..].trim();
+    let reason =
+        serde_json::to_string(&ReattachFailure::RestartBudgetSpent { rebuilds: BUDGET }).unwrap();
+    // Each detach line with the crash it follows
+    let mut crash = String::new();
+    let mut detached = Vec::new();
+    for line in stderr[start..end].lines() {
+        if let Some(at) = line.find("case crash ") {
+            crash = line[at..].to_owned();
+        } else if let Some(at) = line.find("rebuild: session ")
+            && line.contains(" detached ")
+        {
+            detached.push((crash.clone(), line[at..].to_owned()));
+        }
+    }
+    assert_eq!(
+        detached,
+        [(
+            "case crash 3".to_owned(),
+            format!("rebuild: session {session} detached {reason}")
+        )],
+        "{stderr}"
+    );
+}
+
 // Access closing the session at its Nth opi-hub access, before running
 // (a close landing while the worker answers, outside the lock)
 struct ClosesAt<'a> {

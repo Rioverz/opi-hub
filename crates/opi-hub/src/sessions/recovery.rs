@@ -473,10 +473,12 @@ impl<W: SessionWorker> SessionHub<W> {
                     if runtime.crash_rebuilds >= budget {
                         // Bump generation (in-flight command token goes stale)
                         runtime.generation = runtime.generation.saturating_add(1);
-                        runtime.phase =
-                            SessionPhase::Detached(ReattachFailure::RestartBudgetSpent {
-                                rebuilds: runtime.crash_rebuilds,
-                            });
+                        let reason = ReattachFailure::RestartBudgetSpent {
+                            rebuilds: runtime.crash_rebuilds,
+                        };
+                        // Same detach line as a failed rebuild
+                        super::flow::log_detached(session, &reason);
+                        runtime.phase = SessionPhase::Detached(reason);
                         self.emit(session, SessionEventKind::Recovery { cause })?;
                         self.emit_state_change(session)?;
                         return Ok(None);
