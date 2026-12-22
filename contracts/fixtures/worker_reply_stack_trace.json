@@ -1,0 +1,35 @@
+{
+  "body": {
+    "frames": [
+      {
+        "function": "leaf",
+        "inlined": false,
+        "location": {
+          "column": 5,
+          "file": "src/main.rs",
+          "line": 12
+        },
+        "pc": 134218048
+      },
+      {
+        "function": "middle",
+        "inlined": true,
+        "location": {
+          "file": "src/main.rs",
+          "line": 20
+        },
+        "pc": 134218016
+      },
+      {
+        "function": "main",
+        "inlined": false,
+        "pc": 134217984
+      }
+    ],
+    "reply": "stack_trace",
+    "truncated": false
+  },
+  "generation": 1,
+  "request_id": 30,
+  "version": 20
+}

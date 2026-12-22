@@ -14022,7 +14022,7 @@ async fn a_member_its_contract_does_not_list_is_refused_by_name() {
             Some((method.name(), params))
         })
         .collect();
-    assert_eq!(rows.len(), 35);
+    assert_eq!(rows.len(), 36);
     let status = status_of(&mut owner, &session).await;
     let sent = logged(&log);
     for (method, params) in &rows {
@@ -22982,4 +22982,88 @@ async fn a_message_over_the_limit_in_several_frames_ends_its_connection() {
     );
     task.shutdown().await;
     let _ = std::fs::remove_file(log);
+}
+
+async fn stack_trace(
+    caller: &mut Socket,
+    session: &serde_json::Value,
+    label: &str,
+    extra: serde_json::Value,
+) -> RpcResponse {
+    rpc(
+        caller,
+        "debug.stack_trace",
+        as_client(session, label, extra),
+    )
+    .await
+}
+
+// No load is told before a running core, a halted one gives its frames
+// to an observer too, and a detach drops the load
+#[tokio::test]
+async fn a_stack_trace_needs_a_load_and_a_halt_but_no_lease() {
+    let none = || serde_json::json!({});
+    let log = command_log("stack-trace");
+    let state_dir = scratch("stack-trace");
+    let task = image_server("fill-progress", &[], &log, &state_dir).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    let run = as_client(&session, "cli", none());
+    assert!(rpc(&mut owner, "debug.run", run).await.error.is_none());
+
+    let refused = stack_trace(&mut owner, &session, "cli", none()).await;
+    assert_eq!(refused_code(&refused), -32012, "{refused:?}");
+    assert_eq!(refusal_code(&refused), "no_debug_info", "{refused:?}");
+    loaded(&mut owner, &session, &elf_text(64)).await;
+    let refused = stack_trace(&mut owner, &session, "cli", none()).await;
+    assert_eq!(refused_code(&refused), -32012, "{refused:?}");
+    assert_eq!(refusal_code(&refused), "core_not_halted", "{refused:?}");
+
+    let halt = as_client(&session, "cli", none());
+    assert!(rpc(&mut owner, "debug.halt", halt).await.error.is_none());
+    let mut observer = negotiated(&task).await;
+    let watch = serde_json::json!({
+        "client_id": "watch", "probe": "scripted-probe", "hold": false
+    });
+    let joined = rpc(&mut observer, "session.attach", watch).await;
+    assert!(joined.result.is_some(), "{joined:?}");
+    let whole = stack_trace(&mut owner, &session, "cli", none()).await;
+    let whole = whole.result.unwrap_or_else(|| panic!("{:?}", whole.error));
+    let frames = whole["frames"].as_array().unwrap();
+    let names: Vec<_> = frames.iter().map(|frame| &frame["function"]).collect();
+    assert_eq!(names, ["scripted_leaf", "scripted_inline", "scripted_main"]);
+    let inlined: Vec<_> = frames.iter().map(|frame| &frame["inlined"]).collect();
+    assert_eq!(inlined, [false, true, false]);
+    assert!(frames[0]["location"]["column"].is_u64(), "{whole}");
+    assert!(frames[1]["location"].get("column").is_none(), "{whole}");
+    assert!(frames[2].get("location").is_none(), "{whole}");
+    assert_eq!(whole["truncated"], false);
+    for (max_frames, truncated) in [(256, false), (3, true), (2, true)] {
+        let asked = serde_json::json!({"max_frames": max_frames});
+        let answer = stack_trace(&mut observer, &session, "watch", asked).await;
+        let answer = answer
+            .result
+            .unwrap_or_else(|| panic!("{:?}", answer.error));
+        let kept = max_frames.min(3);
+        assert_eq!(answer["frames"], serde_json::json!(frames[..kept]));
+        assert_eq!(answer["truncated"], truncated, "{max_frames}");
+    }
+
+    let sent = logged_commands(&log, "stack_trace");
+    for max_frames in [0, 257] {
+        let asked = serde_json::json!({"max_frames": max_frames});
+        let refused = stack_trace(&mut owner, &session, "cli", asked).await;
+        assert_eq!(refused_code(&refused), -32602, "{refused:?}");
+    }
+    assert_eq!(logged_commands(&log, "stack_trace"), sent);
+
+    let detach = as_client(&session, "cli", none());
+    let detached = rpc(&mut owner, "session.detach", detach).await;
+    assert!(detached.result.is_some(), "{detached:?}");
+    let session = flash_session(&mut owner).await;
+    let refused = stack_trace(&mut owner, &session, "cli", none()).await;
+    assert_eq!(refusal_code(&refused), "no_debug_info", "{refused:?}");
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+    let _ = std::fs::remove_dir_all(state_dir);
 }

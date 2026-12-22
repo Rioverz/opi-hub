@@ -1388,6 +1388,65 @@
         ],
         "type": "object"
       },
+      "StackTrace": {
+        "additionalProperties": false,
+        "description": "Frame 0 is the current pc, each next frame its caller. truncated: the walk reached max_frames or the reply size bound dropped frames.",
+        "properties": {
+          "frames": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "function": {
+                  "type": "string"
+                },
+                "inlined": {
+                  "type": "boolean"
+                },
+                "location": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "column": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "file": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "file"
+                  ],
+                  "type": "object"
+                },
+                "pc": {
+                  "description": "byte address",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "function",
+                "pc",
+                "inlined"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "frames",
+          "truncated"
+        ],
+        "type": "object"
+      },
       "StopReason": {
         "enum": [
           "user_halt",
@@ -4010,6 +4069,100 @@
         {
           "code": -32031,
           "message": "No free hardware breakpoint or watchpoint unit."
+        }
+      ],
+      "name": "debug.stack_trace",
+      "params": [
+        {
+          "name": "params",
+          "required": true,
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "client_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "max_frames": {
+                "default": 64,
+                "maximum": 256,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "session_id": {
+                "$ref": "#/components/schemas/SessionId"
+              }
+            },
+            "required": [
+              "session_id"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/StackTrace"
+        }
+      },
+      "summary": "Walk the call stack of the halted core with the debug info loaded by debug.load_debug_info. Reads registers and stack memory only. With no debug info loaded it is refused -32012 (data.code no_debug_info); a core that is not halted is refused -32012 (data.code core_not_halted), halt it first. Any connection on the session may call it, with or without the control lease."
+    },
+    {
+      "errors": [
+        {
+          "code": -32602,
+          "message": "Invalid method parameters."
+        },
+        {
+          "code": -32012,
+          "message": "The operation is invalid in the current session state."
+        },
+        {
+          "code": -32011,
+          "message": "The control lease is not held by this client."
+        },
+        {
+          "code": -32010,
+          "message": "The probe transport dropped."
+        },
+        {
+          "code": -32017,
+          "message": "Debug-link recovery is in progress."
+        },
+        {
+          "code": -32016,
+          "message": "The call may have affected the target; the outcome is unverified."
+        },
+        {
+          "code": -32022,
+          "message": "The operation was cancelled."
+        },
+        {
+          "code": -32023,
+          "message": "The operation exceeded its deadline."
+        },
+        {
+          "code": -32024,
+          "message": "Too many calls with a start deadline wait for the session's running command."
+        },
+        {
+          "code": -32025,
+          "message": "The supervised worker crashed; session was rebuilt."
+        },
+        {
+          "code": -32029,
+          "message": "The target is locked; it refuses debug access."
+        },
+        {
+          "code": -32030,
+          "message": "The target refused the memory or register access."
+        },
+        {
+          "code": -32031,
+          "message": "No free hardware breakpoint or watchpoint unit."
         },
         {
           "code": -32019,
@@ -5593,6 +5746,24 @@
           {
             "properties": {
               "action": {
+                "const": "fix_request"
+              },
+              "code": {
+                "const": "no_debug_info"
+              },
+              "target_state_uncertain": {
+                "const": false
+              }
+            },
+            "required": [
+              "code",
+              "action",
+              "target_state_uncertain"
+            ]
+          },
+          {
+            "properties": {
+              "action": {
                 "const": "stop"
               },
               "code": {
@@ -6449,6 +6620,25 @@
             }
           ],
           "reason": "invalid_worker_state",
+          "uncertainty": "false"
+        },
+        {
+          "action": "fix_request",
+          "members": [
+            {
+              "name": "detail",
+              "required": false
+            },
+            {
+              "name": "address",
+              "required": false
+            },
+            {
+              "name": "completed_bytes",
+              "required": false
+            }
+          ],
+          "reason": "no_debug_info",
           "uncertainty": "false"
         },
         {
@@ -7385,6 +7575,21 @@
                 "const": "stop"
               },
               "code": {
+                "const": "no_debug_info"
+              }
+            },
+            "required": [
+              "code",
+              "action",
+              "target_state_uncertain"
+            ]
+          },
+          {
+            "properties": {
+              "action": {
+                "const": "stop"
+              },
+              "code": {
                 "const": "not_attached"
               }
             },
@@ -8097,6 +8302,17 @@
               "required": false
             }
           ],
+          "reason": "no_debug_info",
+          "uncertainty": "by_knowledge"
+        },
+        {
+          "action": "stop",
+          "members": [
+            {
+              "name": "detail",
+              "required": false
+            }
+          ],
           "reason": "not_attached",
           "uncertainty": "by_knowledge"
         },
@@ -8682,6 +8898,24 @@
               },
               "code": {
                 "const": "invalid_worker_state"
+              },
+              "target_state_uncertain": {
+                "const": true
+              }
+            },
+            "required": [
+              "code",
+              "action",
+              "target_state_uncertain"
+            ]
+          },
+          {
+            "properties": {
+              "action": {
+                "const": "check_target"
+              },
+              "code": {
+                "const": "no_debug_info"
               },
               "target_state_uncertain": {
                 "const": true
@@ -9413,6 +9647,33 @@
             }
           ],
           "reason": "invalid_worker_state",
+          "uncertainty": "true"
+        },
+        {
+          "action": "check_target",
+          "members": [
+            {
+              "name": "detail",
+              "required": false
+            },
+            {
+              "name": "address",
+              "required": false
+            },
+            {
+              "name": "completed_bytes",
+              "required": false
+            },
+            {
+              "name": "next_step",
+              "required": false
+            },
+            {
+              "name": "last_progress",
+              "required": false
+            }
+          ],
+          "reason": "no_debug_info",
           "uncertainty": "true"
         },
         {

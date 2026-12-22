@@ -70,6 +70,7 @@ pub(crate) fn command_policy(command: &WorkerCommand) -> CommandPolicy {
         | WorkerCommand::ReadRegister { .. }
         | WorkerCommand::ListRegisters
         | WorkerCommand::DescribeTarget
+        | WorkerCommand::StackTrace { .. }
         // RTT drain is opi-hub own read (its read pointer write too)
         | WorkerCommand::RttAttach { .. }
         | WorkerCommand::RttPoll { .. } => CommandPolicy {
@@ -167,7 +168,8 @@ pub(crate) fn changes_target(method: Method) -> bool {
         | Method::RttSubscribe
         | Method::RttUnsubscribe
         | Method::RttRead
-        | Method::DebugLoadDebugInfo => false,
+        | Method::DebugLoadDebugInfo
+        | Method::DebugStackTrace => false,
     }
 }
 

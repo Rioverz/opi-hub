@@ -33,8 +33,8 @@ pub use voltage::{VoltageFailure, voltage_via_worker};
 // Refusal text cap for store and replies (1 KiB, cut at char boundary)
 // Not measured, above one-line probe-rs errors, worker line cap 1 MiB
 pub(crate) const MAX_REFUSAL_MESSAGE_BYTES: usize = 1024;
-// Marker ending a cut refusal text
-pub(crate) const CUT_MARKER: &str = " [cut]";
+#[cfg(test)]
+pub(crate) use opi_protocol::CUT_MARKER;
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
@@ -135,7 +135,8 @@ fn timing_line(
             | WorkerReply::WriteFault { .. }
             | WorkerReply::ReadFault { .. }
             | WorkerReply::RttWritten { .. }
-            | WorkerReply::DebugInfoLoaded { .. },
+            | WorkerReply::DebugInfoLoaded { .. }
+            | WorkerReply::StackTrace { .. },
         )
         | Err(
             WorkerError::QueueFull
@@ -1257,12 +1258,8 @@ fn reply_envelope(line: &str) -> Result<ReplyEnvelope, WorkerError> {
 }
 
 // Cut refusal text to max bytes (cut marker inside bound)
-pub(crate) fn bounded_refusal(mut message: String) -> String {
-    if message.len() > MAX_REFUSAL_MESSAGE_BYTES {
-        message.truncate(message.floor_char_boundary(MAX_REFUSAL_MESSAGE_BYTES - CUT_MARKER.len()));
-        message.push_str(CUT_MARKER);
-    }
-    message
+pub(crate) fn bounded_refusal(message: String) -> String {
+    opi_protocol::cut_text(message, MAX_REFUSAL_MESSAGE_BYTES)
 }
 
 // Memory a command reads or writes (none for the rest)
@@ -1304,7 +1301,8 @@ impl MemoryKind {
             | WorkerCommand::RttAttach { .. }
             | WorkerCommand::RttPoll { .. }
             | WorkerCommand::RttWrite { .. }
-            | WorkerCommand::LoadDebugInfo { .. } => Self::Other,
+            | WorkerCommand::LoadDebugInfo { .. }
+            | WorkerCommand::StackTrace { .. } => Self::Other,
         }
     }
 }
@@ -1393,7 +1391,8 @@ fn reply_result(reply: ReplyEnvelope, memory: MemoryKind) -> Result<WorkerReply,
         | WorkerReply::RttAttached { .. }
         | WorkerReply::RttData { .. }
         | WorkerReply::RttWritten { .. }
-        | WorkerReply::DebugInfoLoaded { .. }) => Ok(body),
+        | WorkerReply::DebugInfoLoaded { .. }
+        | WorkerReply::StackTrace { .. }) => Ok(body),
     }
 }
 

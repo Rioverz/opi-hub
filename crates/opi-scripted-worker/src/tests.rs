@@ -1428,6 +1428,34 @@ fn after_detach_rtt_is_not_attached_and_a_new_attach_starts_without_a_handle() {
     assert!(!bytes.is_empty());
 }
 
+// A detach drops the debug info load, a new attach starts without one
+#[test]
+fn after_detach_a_new_attach_starts_without_debug_info() {
+    let elf = std::env::temp_dir().join(format!("opi-scripted-worker-{}.elf", std::process::id()));
+    std::fs::write(&elf, b"\x7fELF").unwrap();
+    let mut adapter = attached_with(Scenario::Success, &[]);
+    let loaded = adapter.execute(WorkerCommand::LoadDebugInfo {
+        elf_path: elf.display().to_string(),
+    });
+    assert_eq!(loaded, WorkerReply::DebugInfoLoaded { elf_bytes: 4 });
+    adapter.execute(WorkerCommand::Halt { timeout_ms: 100 });
+    let walk = WorkerCommand::StackTrace { max_frames: 64 };
+    let walked = adapter.execute(walk.clone());
+    assert!(
+        matches!(walked, WorkerReply::StackTrace { .. }),
+        "{walked:?}"
+    );
+    adapter.execute(WorkerCommand::Detach);
+    let attached = adapter.execute(attach_f072());
+    assert!(
+        matches!(attached, WorkerReply::Attached { .. }),
+        "{attached:?}"
+    );
+    let refused = adapter.execute(walk);
+    assert_eq!(error_code(&refused), Some(WorkerErrorCode::NoDebugInfo));
+    std::fs::remove_file(elf).unwrap();
+}
+
 fn strings(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
 }

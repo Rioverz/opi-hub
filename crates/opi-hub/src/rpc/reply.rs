@@ -3,9 +3,9 @@
 use super::*;
 use crate::sessions::{CodeClass, ControlHolder, Disposition, code_class, disposition};
 use opi_protocol::{
-    Ack, ControlHold, DebugListRegistersResult, DebugLoadDebugInfoResult, ErrorCode, ErrorReason,
-    FlashResult, HubStateReason, MemoryBlock, OwnerKind, RegisterValue, RpcErrorData, RttWritten,
-    WorkerDetachReason, WorkerErrorCode,
+    Ack, ControlHold, DebugListRegistersResult, DebugLoadDebugInfoResult, DebugStackTraceResult,
+    ErrorCode, ErrorReason, FlashResult, HubStateReason, MemoryBlock, OwnerKind, RegisterValue,
+    RpcErrorData, RttWritten, WorkerDetachReason, WorkerErrorCode,
 };
 
 // Flash operation address and region (for FlashResult)
@@ -41,7 +41,8 @@ pub(super) fn flash_affected(command: &WorkerCommand) -> (Option<u64>, Option<Fl
         | WorkerCommand::RttAttach { .. }
         | WorkerCommand::RttPoll { .. }
         | WorkerCommand::RttWrite { .. }
-        | WorkerCommand::LoadDebugInfo { .. } => (None, None),
+        | WorkerCommand::LoadDebugInfo { .. }
+        | WorkerCommand::StackTrace { .. } => (None, None),
     }
 }
 
@@ -130,6 +131,12 @@ pub(super) fn render_reply(
         Method::DebugLoadDebugInfo => match reply {
             WorkerReply::DebugInfoLoaded { elf_bytes } => {
                 encoded(&DebugLoadDebugInfoResult { elf_bytes })
+            }
+            other => return Err(unexpected(&other)),
+        },
+        Method::DebugStackTrace => match reply {
+            WorkerReply::StackTrace { frames, truncated } => {
+                encoded(&DebugStackTraceResult { frames, truncated })
             }
             other => return Err(unexpected(&other)),
         },

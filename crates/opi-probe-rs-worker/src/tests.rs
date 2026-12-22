@@ -3068,6 +3068,7 @@ fn only_reads_and_status_keep_the_erase_mark() {
                 | WorkerCommand::ListRegisters
                 | WorkerCommand::DescribeTarget
                 | WorkerCommand::LoadDebugInfo { .. }
+                | WorkerCommand::StackTrace { .. }
         );
         assert_eq!(
             crate::adapter::keeps_erase_mark(command),
@@ -4785,7 +4786,7 @@ const SHSTRTAB: &[u8] = b"\0.shstrtab\0";
 
 // Minimal little-endian ARM ELF32: header, null section, .shstrtab
 // No DWARF, pad bytes after string table set file length
-fn minimal_elf(pad: usize) -> Vec<u8> {
+pub(crate) fn minimal_elf(pad: usize) -> Vec<u8> {
     const SHT_STRTAB: u32 = 3;
     const EM_ARM: u16 = 40;
     const ET_EXEC: u16 = 2;
@@ -4827,7 +4828,7 @@ fn minimal_elf(pad: usize) -> Vec<u8> {
 }
 
 // File in temp folder holding bytes, its path text and length
-fn written(tag: &str, bytes: &[u8]) -> (std::path::PathBuf, String, u64) {
+pub(crate) fn written(tag: &str, bytes: &[u8]) -> (std::path::PathBuf, String, u64) {
     let path = crate::test_support::temp_path(tag);
     std::fs::write(&path, bytes).unwrap();
     let text = path.to_str().unwrap().to_owned();
@@ -4838,7 +4839,7 @@ fn held_bytes(adapter: &ProbeRsAdapter) -> Option<u64> {
     adapter.debug_info.as_ref().map(|held| held.elf_bytes)
 }
 
-fn load_debug_info(adapter: &mut ProbeRsAdapter, elf_path: &str) -> WorkerReply {
+pub(crate) fn load_debug_info(adapter: &mut ProbeRsAdapter, elf_path: &str) -> WorkerReply {
     adapter.execute(WorkerCommand::LoadDebugInfo {
         elf_path: elf_path.to_owned(),
     })

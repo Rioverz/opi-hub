@@ -51,6 +51,7 @@ fn sent_command(method: Method) -> Option<WorkerCommand> {
         Method::DebugLoadDebugInfo => WorkerCommand::LoadDebugInfo {
             elf_path: String::new(),
         },
+        Method::DebugStackTrace => WorkerCommand::StackTrace { max_frames: 1 },
         Method::RttWrite => WorkerCommand::RttWrite {
             channel: 0,
             data: opi_protocol::RttWriteData::new(vec![0]).expect("one byte"),
@@ -96,4 +97,5 @@ fn a_method_whose_command_policy_changes_the_target_changes_the_target() {
     assert!(changes_target(Method::SessionDetach));
     // Debug info load reads a host file, never the target
     assert!(!changes_target(Method::DebugLoadDebugInfo));
+    assert!(!changes_target(Method::DebugStackTrace));
 }

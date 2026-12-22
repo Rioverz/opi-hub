@@ -132,6 +132,7 @@ pub(crate) fn every_worker_command() -> Vec<WorkerCommand> {
         WorkerCommand::LoadDebugInfo {
             elf_path: "no-such-file.elf".into(),
         },
+        WorkerCommand::StackTrace { max_frames: 1 },
     ]
 }
 
@@ -169,5 +170,6 @@ pub(crate) fn worker_command_place(command: &WorkerCommand) -> usize {
         WorkerCommand::RttWrite { .. } => 26,
         WorkerCommand::FlashEraseRange { .. } => 27,
         WorkerCommand::LoadDebugInfo { .. } => 28,
+        WorkerCommand::StackTrace { .. } => 29,
     }
 }

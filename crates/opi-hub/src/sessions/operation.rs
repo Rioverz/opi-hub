@@ -985,7 +985,8 @@ fn issued_summary(command: &WorkerCommand, image_bytes: Option<u64>) -> Option<O
         | WorkerCommand::RttAttach { .. }
         | WorkerCommand::RttPoll { .. }
         | WorkerCommand::RttWrite { .. }
-        | WorkerCommand::LoadDebugInfo { .. } => None,
+        | WorkerCommand::LoadDebugInfo { .. }
+        | WorkerCommand::StackTrace { .. } => None,
     }
 }
 

@@ -136,6 +136,7 @@ pub fn honours_start_within(method: Method) -> bool {
         | Method::DebugSetWatchpoint
         | Method::DebugClearWatchpoint
         | Method::DebugLoadDebugInfo
+        | Method::DebugStackTrace
         | Method::FlashProgram
         | Method::FlashErase
         | Method::RttWrite => true,
@@ -349,6 +350,7 @@ impl HubBounds {
             Method::DebugLoadDebugInfo => worker(WorkerCommand::LoadDebugInfo {
                 elf_path: String::new(),
             }),
+            Method::DebugStackTrace => worker(WorkerCommand::StackTrace { max_frames: 0 }),
             // No step known from the method alone (session callers pass it)
             Method::FlashProgram | Method::FlashErase => Some(self.flash_call_bound(None)),
             Method::SessionList

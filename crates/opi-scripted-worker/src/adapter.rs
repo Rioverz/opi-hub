@@ -67,6 +67,8 @@ pub(crate) struct ScriptedAdapter {
     pub(crate) probe_gone: bool,
     // Attached (target commands need it, as in production worker)
     pub(crate) attached: bool,
+    // Debug info load answered since the last detach (stack trace needs it)
+    pub(crate) debug_info_loaded: bool,
     // Run received (status-hang hangs from then on)
     pub(crate) ran: bool,
     // Halt reason (None while core runs)
@@ -858,6 +860,7 @@ pub(crate) fn adapter(scenario: Scenario, args: &[String]) -> ScriptedAdapter {
             .then_some(2),
         probe_gone: scenario == Scenario::ProbeGone,
         attached: false,
+        debug_info_loaded: false,
         ran: false,
         halted: None,
         self_halt: None,

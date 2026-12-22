@@ -790,6 +790,17 @@ pub(crate) enum Negotiation {
     Refused,
 }
 
+impl Negotiation {
+    /// The refusal for a method that needs negotiation, none once accepted
+    fn refusal(self) -> Option<ErrorReason> {
+        match self {
+            Self::Accepted => None,
+            Self::None => Some(ErrorReason::NegotiationRequired),
+            Self::Refused => Some(ErrorReason::VersionIncompatible),
+        }
+    }
+}
+
 // Dispatch request read now (start deadline counts from here)
 fn dispatch(
     state: &RpcState,
@@ -841,12 +852,7 @@ fn dispatch_at(
     }
     let method = Method::from_name(&request.method);
     // Unknown method before negotiation is refused for negotiation
-    let refused = match *negotiation {
-        Negotiation::Accepted => None,
-        Negotiation::None => Some(ErrorReason::NegotiationRequired),
-        Negotiation::Refused => Some(ErrorReason::VersionIncompatible),
-    };
-    if let Some(reason) = refused
+    if let Some(reason) = negotiation.refusal()
         && method.is_none_or(Method::needs_negotiation)
     {
         return refuse(request.id, "protocol negotiation required", reason);
@@ -923,6 +929,7 @@ fn dispatch_at(
         Method::DebugSetWatchpoint => worker_command(caller, request, debug::watchpoint_set),
         Method::DebugClearWatchpoint => worker_command(caller, request, debug::watchpoint_clear),
         Method::DebugLoadDebugInfo => debug::load_debug_info_job(caller, request),
+        Method::DebugStackTrace => worker_command(caller, request, debug::stack_trace),
         Method::FlashProgram => flash::program_job(caller, request),
         Method::FlashErase => authorized_worker_command(caller, request, flash::erase),
         Method::RttSubscribe => rtt::subscribe(state, credential, request),

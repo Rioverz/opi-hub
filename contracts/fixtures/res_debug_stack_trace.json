@@ -1,0 +1,33 @@
+{
+  "id": 5,
+  "jsonrpc": "2.0",
+  "result": {
+    "frames": [
+      {
+        "function": "leaf",
+        "inlined": false,
+        "location": {
+          "column": 5,
+          "file": "src/main.rs",
+          "line": 12
+        },
+        "pc": 134218048
+      },
+      {
+        "function": "middle",
+        "inlined": true,
+        "location": {
+          "file": "src/main.rs",
+          "line": 20
+        },
+        "pc": 134218016
+      },
+      {
+        "function": "main",
+        "inlined": false,
+        "pc": 134217984
+      }
+    ],
+    "truncated": false
+  }
+}
