@@ -894,7 +894,7 @@ fn a_failed_auto_selection_is_target_not_detected_and_other_attach_failures_keep
         )),
     ] {
         assert_eq!(
-            failed_attach(None, &failure),
+            failed_attach(None, None, &failure),
             WorkerReply::Error {
                 code: WorkerErrorCode::TargetNotDetected,
                 message: chain_message(&failure),
@@ -908,14 +908,14 @@ fn a_failed_auto_selection_is_target_not_detected_and_other_attach_failures_keep
         probe_rs::Error::Probe(DebugProbeError::Timeout),
     ] {
         assert_eq!(
-            failed_attach(None, &failure),
+            failed_attach(None, None, &failure),
             attach_failure(&failure),
             "{failure:?}"
         );
     }
     let named = probe_rs::Error::ChipNotFound(RegistryError::ChipNotFound("nrf52".into()));
     assert_eq!(
-        failed_attach(Some("nrf52"), &named),
+        failed_attach(Some("nrf52"), None, &named),
         WorkerReply::Error {
             code: WorkerErrorCode::TargetAttachFailed,
             message: chain_message(&named),
@@ -1565,4 +1565,115 @@ fn every_core_call_kind_answers_an_unknown_failure_and_a_loss_as_today() {
             "{call:?}"
         );
     }
+}
+
+// A link loss after an asked clock names the clock and the
+// next steps ahead of today's chain; the code stays target_lost
+#[test]
+fn a_link_loss_after_an_asked_clock_names_the_clock_and_the_next_steps() {
+    const ASKED_KHZ: u32 = 100_000;
+    let failure = probe_rs::Error::Arm(ArmError::Dap(DapError::NoAcknowledge));
+    let today = attach_failure(&failure);
+    let WorkerReply::Error {
+        code: today_code,
+        target_state_uncertain: today_knowledge,
+        ..
+    } = today.clone()
+    else {
+        panic!("expected Error, got {today:?}");
+    };
+    assert_eq!(today_code, WorkerErrorCode::TargetLost);
+    for target in [Some("STM32H743VITx"), None] {
+        let reply = failed_attach(target, Some(ASKED_KHZ), &failure);
+        let WorkerReply::Error {
+            code,
+            message,
+            target_state_uncertain,
+        } = reply
+        else {
+            panic!("expected Error, got {reply:?}");
+        };
+        assert_eq!(code, WorkerErrorCode::TargetLost, "{message}");
+        assert_eq!(target_state_uncertain, today_knowledge, "{message}");
+        let clock = message
+            .find("100000 kHz")
+            .unwrap_or_else(|| panic!("no clock: {message}"));
+        let chain = chain_message(&failure);
+        let cause = message
+            .rfind(chain.as_str())
+            .unwrap_or_else(|| panic!("no chain: {message}"));
+        for step in ["power", "wiring", "lower"] {
+            let at = message
+                .find(step)
+                .unwrap_or_else(|| panic!("no {step}: {message}"));
+            assert!(
+                clock < cause && at < cause,
+                "{step} after the chain: {message}"
+            );
+        }
+        assert!(!message.contains("refused"), "{message}");
+        assert!(message.chars().count() <= MESSAGE_MAX_CHARS, "{message}");
+        // Without an asked clock: today's reply, byte for byte
+        assert_eq!(failed_attach(target, None, &failure), today);
+    }
+}
+
+// With a clock asked, every answer that is not a link loss
+// keeps today's reply (USB failure probe_failed, attach failed, locked,
+// auto selection target_not_detected), and a refused clock keeps its text
+#[test]
+fn an_asked_clock_leaves_every_other_attach_answer_as_today() {
+    const ASKED_KHZ: u32 = 100_000;
+    let usb = probe_rs::Error::Probe(DebugProbeError::Usb(std::io::Error::other("unplugged")));
+    let reply = failed_attach(Some("STM32H743VITx"), Some(ASKED_KHZ), &usb);
+    assert_eq!(reply, attach_failure(&usb));
+    let WorkerReply::Error { code, message, .. } = &reply else {
+        panic!("expected Error, got {reply:?}");
+    };
+    assert_eq!(*code, WorkerErrorCode::ProbeFailed, "{message}");
+    assert!(
+        !message.contains("kHz") && !message.contains("wiring"),
+        "{message}"
+    );
+
+    let named = probe_rs::Error::ChipNotFound(RegistryError::ChipNotFound("nrf52".into()));
+    assert_eq!(
+        failed_attach(Some("nrf52"), Some(ASKED_KHZ), &named),
+        failed_attach(Some("nrf52"), None, &named)
+    );
+    let auto = probe_rs::Error::ChipNotFound(RegistryError::ChipAutodetectFailed);
+    assert_eq!(
+        failed_attach(None, Some(ASKED_KHZ), &auto),
+        WorkerReply::Error {
+            code: WorkerErrorCode::TargetNotDetected,
+            message: chain_message(&auto),
+            target_state_uncertain: TargetStateKnowledge::Known,
+        }
+    );
+    let timeout = probe_rs::Error::Probe(DebugProbeError::Timeout);
+    let today = attach_failure(&timeout);
+    if !matches!(
+        today,
+        WorkerReply::Error {
+            code: WorkerErrorCode::TargetLost,
+            ..
+        }
+    ) {
+        assert_eq!(
+            failed_attach(Some("STM32H743VITx"), Some(ASKED_KHZ), &timeout),
+            today
+        );
+    }
+
+    let refused = DebugProbeError::UnsupportedSpeed(ASKED_KHZ);
+    let reply = crate::failure::speed_refused(ASKED_KHZ, &refused);
+    let WorkerReply::Error { code, message, .. } = &reply else {
+        panic!("expected Error, got {reply:?}");
+    };
+    assert_eq!(*code, WorkerErrorCode::UnsupportedSpeed);
+    assert!(
+        message.starts_with("speed 100000 kHz refused: "),
+        "{message}"
+    );
+    assert!(!message.contains("wiring"), "{message}");
 }

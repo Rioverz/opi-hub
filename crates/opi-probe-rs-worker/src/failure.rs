@@ -468,11 +468,41 @@ pub(crate) const LOCKED_MESSAGE: &str =
 
 // Reply for failed attach: target_not_detected when no target named
 // and auto selection found none or several chips, else attach_failure
-pub(crate) fn failed_attach(target: Option<&str>, failure: &probe_rs::Error) -> WorkerReply {
+// A link loss after an asked clock names the clock and the next steps
+pub(crate) fn failed_attach(
+    target: Option<&str>,
+    speed_khz: Option<u32>,
+    failure: &probe_rs::Error,
+) -> WorkerReply {
     if target.is_none() && matches!(failure, probe_rs::Error::ChipNotFound(_)) {
         return error(WorkerErrorCode::TargetNotDetected, failure, Known);
     }
-    attach_failure(failure)
+    match (speed_khz, attach_failure(failure)) {
+        (
+            Some(speed_khz),
+            WorkerReply::Error {
+                code: WorkerErrorCode::TargetLost,
+                target_state_uncertain,
+                ..
+            },
+        ) => lost_at_clock(speed_khz, failure, target_state_uncertain),
+        (_, reply) => reply,
+    }
+}
+
+// Loss text with the asked clock and the next steps ahead of the chain
+// Joined text cut once, so the text ahead is kept whole
+fn lost_at_clock(
+    speed_khz: u32,
+    failure: &probe_rs::Error,
+    target_state_uncertain: TargetStateKnowledge,
+) -> WorkerReply {
+    let message = cut_message(format!(
+        "no answer from the target at {speed_khz} kHz: check its power and wiring, \
+         then attach at a lower speed or without one: {}",
+        chain_text(failure)
+    ));
+    error_text(WorkerErrorCode::TargetLost, message, target_state_uncertain)
 }
 
 /// Failed session attach reply
