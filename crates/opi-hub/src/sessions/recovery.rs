@@ -158,6 +158,15 @@ impl SessionLoss {
     }
 }
 
+// Attach command with under_reset false (other commands as given)
+// A rebuild never resets the target, whatever the first attach asked
+fn without_reset(mut attach: Option<WorkerCommand>) -> Option<WorkerCommand> {
+    if let Some(WorkerCommand::Attach { under_reset, .. }) = attach.as_mut() {
+        *under_reset = false;
+    }
+    attach
+}
+
 // Check repeated attach against session attach, return its probe clock
 // Target name always compared (repeated command carries it)
 fn verify_reattach(
@@ -480,7 +489,7 @@ impl<W: SessionWorker> SessionHub<W> {
                 let runtime = self.runtime(session)?;
                 Ok(Some(RebuildPlan {
                     probe: runtime.probe.clone(),
-                    attach: runtime.attach.clone(),
+                    attach: without_reset(runtime.attach.clone()),
                     after_flash,
                     old: runtime.worker.clone(),
                     serial: runtime.probe_serial.clone(),
@@ -611,10 +620,11 @@ impl<W: SessionWorker> SessionHub<W> {
         {
             facts.speed_khz = clock;
         }
-        // Set core state from attach or status
+        // Set core state from the hot re-attach or status
         // Lost flash leaves halt reason unknown (probe-rs may reset first)
         if state == SessionState::Connected {
-            let attached = CoreExecution::after_attach(runtime.attach.as_ref());
+            let attached =
+                CoreExecution::after_attach(without_reset(runtime.attach.clone()).as_ref());
             let reported = reported.map(|reported| {
                 if after_flash {
                     reported.halted_for(StopReason::Unknown)
