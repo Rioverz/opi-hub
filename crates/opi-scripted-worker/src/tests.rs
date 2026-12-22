@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use opi_protocol::{
     BreakpointKind, FlashOutcome, FlashRegion, ImageFormat, ImageRun, Lenient,
     MAX_MEMORY_BLOCK_BYTES, ResetAfterProgram, RttChannelMode, RttReadBytes, RttScan, RttWriteData,
-    StopReason, TargetStateKnowledge, TargetTransport, WorkerCommand, WorkerErrorCode, WorkerReply,
+    SemihostingExit, SemihostingReport, SemihostingStream, StopReason, TargetStateKnowledge,
+    TargetTransport, WorkerCommand, WorkerErrorCode, WorkerReply, WorkerRunState,
 };
 use opi_worker_runtime::WorkerAdapter;
 
@@ -123,7 +124,7 @@ fn an_unknown_scenario_is_refused_with_the_known_names() {
 }
 
 // Every command-line name in ALL order
-const TODAYS_NAMES: [&str; 114] = [
+const TODAYS_NAMES: [&str; 116] = [
     "attach-block-once",
     "block-on-detach",
     "crash",
@@ -238,6 +239,8 @@ const TODAYS_NAMES: [&str; 114] = [
     "timeout-on-later-status",
     "slow-exit",
     "crash-on-read-reattach-fails-twice",
+    "semihosting-console",
+    "semihosting-rdimon",
 ];
 
 // Names and order unchanged, round trip, exactly four pinned
@@ -387,6 +390,8 @@ fn all_lists_every_scenario_exactly_once() {
             Scenario::TimeoutOnLaterStatus => 111,
             Scenario::SlowExit => 112,
             Scenario::CrashOnReadReattachFailsTwice => 113,
+            Scenario::SemihostingConsole => 114,
+            Scenario::SemihostingRdimon => 115,
         }
     };
     let mut seen = vec![false; Scenario::ALL.len()];
@@ -2030,5 +2035,114 @@ fn error_code(reply: &WorkerReply) -> Option<WorkerErrorCode> {
     match reply {
         WorkerReply::Error { code, .. } => Some(*code),
         _ => None,
+    }
+}
+
+// Semihosting scenario attached with or without the option, its first
+// status read (the hub reads one after each attach)
+fn semihosting_adapter(scenario: Scenario, on: bool) -> ScriptedAdapter {
+    let mut adapter = adapter(scenario, &[]);
+    let mut attach = attach_f072();
+    if let WorkerCommand::Attach { semihosting, .. } = &mut attach {
+        *semihosting = on;
+    }
+    let reply = adapter.execute(attach);
+    assert!(matches!(reply, WorkerReply::Attached { .. }), "{reply:?}");
+    let (_, _, report) = console_status(&mut adapter);
+    assert!(report.is_none(), "{report:?}");
+    adapter
+}
+
+type ConsoleRun = (Vec<(SemihostingStream, Vec<u8>)>, u32, SemihostingExit);
+
+// Status of the scripted core with its console report
+fn console_status(
+    adapter: &mut ScriptedAdapter,
+) -> (
+    WorkerRunState,
+    Option<StopReason>,
+    Option<SemihostingReport>,
+) {
+    match adapter.execute(WorkerCommand::Status) {
+        WorkerReply::Status {
+            run_state,
+            stop_reason,
+            semihosting,
+            ..
+        } => (run_state, stop_reason, semihosting),
+        other => panic!("no status: {other:?}"),
+    }
+}
+
+// Statuses joined until the exit halts the core
+fn console_run(adapter: &mut ScriptedAdapter) -> ConsoleRun {
+    const STATUSES: usize = 64;
+    let mut text: Vec<(SemihostingStream, Vec<u8>)> = Vec::new();
+    let mut unsupported = 0;
+    for _ in 0..STATUSES {
+        let (state, reason, report) = console_status(adapter);
+        let Some(report) = report else {
+            assert_eq!(state, WorkerRunState::Running);
+            continue;
+        };
+        for piece in report.pieces {
+            match text.last_mut() {
+                Some((stream, bytes)) if *stream == piece.stream => bytes.extend(piece.bytes),
+                _ => text.push((piece.stream, piece.bytes)),
+            }
+        }
+        unsupported += report.unsupported;
+        let Some(exit) = report.exit else {
+            assert_eq!(state, WorkerRunState::Running);
+            continue;
+        };
+        assert_eq!(
+            (state, reason),
+            (WorkerRunState::Halted, Some(StopReason::SemihostingExit))
+        );
+        return (text, unsupported, exit);
+    }
+    panic!("no exit: {text:?}");
+}
+
+// Replays follow the worker: nothing served with the option off, a
+// client halt holds the text for the run, a second run exits in error
+#[test]
+fn the_semihosting_scenarios_replay_a_console_run_to_its_exit() {
+    use SemihostingStream::{Stderr, Stdout};
+    for (scenario, streams, unserved) in [
+        (Scenario::SemihostingConsole, vec![Stdout, Stderr], 3),
+        (Scenario::SemihostingRdimon, vec![Stdout], 9),
+    ] {
+        let mut off = semihosting_adapter(scenario, false);
+        acked(&off.execute(WorkerCommand::Run));
+        assert_eq!(
+            console_status(&mut off),
+            (WorkerRunState::Halted, Some(StopReason::Breakpoint), None),
+            "{scenario:?}"
+        );
+
+        let mut whole = semihosting_adapter(scenario, true);
+        acked(&whole.execute(WorkerCommand::Run));
+        let (text, unsupported, exit) = console_run(&mut whole);
+        for stream in [Stdout, Stderr] {
+            let told = text.iter().any(|(told, _)| *told == stream);
+            assert_eq!(told, streams.contains(&stream), "{scenario:?} {text:?}");
+        }
+        assert_eq!(unsupported, unserved, "{scenario:?}");
+        assert_eq!((exit.success, exit.reason), (true, None), "{scenario:?}");
+
+        let mut cut = semihosting_adapter(scenario, true);
+        acked(&cut.execute(WorkerCommand::Run));
+        acked(&cut.execute(WorkerCommand::Halt { timeout_ms: 100 }));
+        let (state, _, report) = console_status(&mut cut);
+        assert_eq!(state, WorkerRunState::Halted, "{scenario:?}");
+        assert!(report.is_none_or(|report| report.calls == 0));
+        acked(&cut.execute(WorkerCommand::Run));
+        assert_eq!(console_run(&mut cut), (text, unsupported, exit));
+
+        acked(&whole.execute(WorkerCommand::Reset));
+        let (_, _, second) = console_run(&mut whole);
+        assert!(!second.success && second.reason.is_some(), "{second:?}");
     }
 }

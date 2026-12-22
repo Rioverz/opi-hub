@@ -26,6 +26,7 @@ use crate::detection::scripted_detection;
 use crate::fixture::attaches_before;
 use crate::log::{log, log_failed, untimed};
 use crate::scenario::Scenario;
+use crate::semihosting::ConsoleStatus;
 use crate::startup::wait_for;
 
 // Log line of a failed reset halt after a program
@@ -373,6 +374,12 @@ impl ScriptedAdapter {
                 self.sleep(DELAYED);
                 None
             }
+            // Console replay (answered calls as the real worker reports them)
+            Scenario::SemihostingConsole | Scenario::SemihostingRdimon
+                if matches!(command, WorkerCommand::Status) =>
+            {
+                Some(self.console_status())
+            }
             // Reading halt reason clears it (as DFSR on silicon)
             // Later status on same halt says unknown
             Scenario::StatusReasonClears if matches!(command, WorkerCommand::Status) => {
@@ -509,6 +516,8 @@ impl ScriptedAdapter {
             | Scenario::CrashOnFlash
             | Scenario::CrashOnFlashRestartFails
             | Scenario::RttPollLostOnce
+            | Scenario::SemihostingConsole
+            | Scenario::SemihostingRdimon
             | Scenario::ExternalResetHalted
             | Scenario::ExternalResetRunning
             | Scenario::RttHeaderChanged
@@ -801,7 +810,8 @@ impl ScriptedAdapter {
                 if let Some(delay) = self.halt_delay {
                     thread::sleep(delay);
                 }
-                self.halt(StopReason::UserHalt)
+                let reason = self.console.holds().unwrap_or(StopReason::UserHalt);
+                self.halt(reason)
             }
             // Core not halted is refused (as production), nothing changes
             RunControl::Step => {
@@ -980,6 +990,33 @@ impl ScriptedAdapter {
         WorkerReply::RttWritten {
             channel,
             bytes_written: u32::from(count),
+        }
+    }
+
+    // Status of a console scenario (exit halts as semihosting exit)
+    fn console_status(&mut self) -> WorkerReply {
+        let (halt, report) = match self.console.status(self.scenario) {
+            ConsoleStatus::Running(report) => (None, Some(report)),
+            ConsoleStatus::Exited(report) => (Some(StopReason::SemihostingExit), Some(report)),
+            ConsoleStatus::Breakpoint => (Some(StopReason::Breakpoint), None),
+            ConsoleStatus::Plain(report) => (None, report),
+        };
+        if halt.is_some() {
+            self.halted = halt;
+        }
+        match self.plain_reply(WorkerCommand::Status) {
+            WorkerReply::Status {
+                run_state,
+                stop_reason,
+                reset_seen,
+                ..
+            } => WorkerReply::Status {
+                run_state,
+                stop_reason,
+                reset_seen,
+                semihosting: report,
+            },
+            other => other,
         }
     }
 
