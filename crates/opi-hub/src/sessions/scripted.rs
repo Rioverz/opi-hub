@@ -107,6 +107,9 @@ pub enum ScriptedAttach {
     Reports(u32),
     /// Attach refuses the asked probe clock
     RefusesSpeed,
+    /// Probe drives cJTAG: attached on the asked cJTAG form, cJTAG for
+    /// JTAG or no transport asked (probe-rs scan mode), else SWD
+    CjtagProbe,
 }
 
 /// Shared worker script (attach reply, every command received)
@@ -641,7 +644,9 @@ impl ScriptedWorker {
                 if let WorkerReply::Attached { transport, .. } = &mut reply {
                     *transport = match transport {
                         TargetTransport::Swd => TargetTransport::Jtag,
-                        TargetTransport::Jtag => TargetTransport::Swd,
+                        TargetTransport::Jtag
+                        | TargetTransport::Cjtag
+                        | TargetTransport::CjtagShort => TargetTransport::Swd,
                     };
                 }
                 Ok(reply)
@@ -687,7 +692,40 @@ impl ScriptedWorker {
                 message: "scripted speed refusal".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
             }),
+            ScriptedAttach::CjtagProbe => {
+                let mut reply = attached(self.probe_serial.clone());
+                if let WorkerReply::Attached {
+                    transport: used, ..
+                } = &mut reply
+                {
+                    *used = match transport {
+                        Some(TargetTransport::Swd) => TargetTransport::Swd,
+                        Some(TargetTransport::CjtagShort) => TargetTransport::CjtagShort,
+                        Some(TargetTransport::Jtag | TargetTransport::Cjtag) | None => {
+                            TargetTransport::Cjtag
+                        }
+                    };
+                }
+                Ok(reply)
+            }
         }
+    }
+
+    // Asked cJTAG form refused as probe-rs refuses it on a CMSIS-DAP probe
+    fn cjtag_refused(&self, transport: Option<TargetTransport>) -> Option<WorkerError> {
+        if *self.script.attach.lock().unwrap() == ScriptedAttach::CjtagProbe {
+            return None;
+        }
+        let form = match transport? {
+            TargetTransport::Cjtag => "cJTAG",
+            TargetTransport::CjtagShort => "cJTAG (Short OAC)",
+            TargetTransport::Swd | TargetTransport::Jtag => return None,
+        };
+        Some(WorkerError::Typed {
+            code: WorkerErrorCode::TransportSelectFailed,
+            message: format!("The probe does not support the {form} protocol."),
+            target_state_uncertain: TargetStateKnowledge::Known,
+        })
     }
 }
 
@@ -731,6 +769,12 @@ impl SessionWorker for ScriptedWorker {
         }
         if let WorkerCommand::StackTrace { max_frames } = command {
             return scripted_stack_trace(self.debug_info_loaded.load(Ordering::SeqCst), max_frames);
+        }
+        if let WorkerCommand::Attach { transport, .. } | WorkerCommand::Detect { transport } =
+            &command
+            && let Some(error) = self.cjtag_refused(*transport)
+        {
+            return Err(error);
         }
         if let WorkerCommand::Detect { transport } = command {
             return Ok(WorkerReply::Detected {

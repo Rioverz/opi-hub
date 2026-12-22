@@ -222,8 +222,8 @@ USER_FILE_CHECKS = ["algorithm_outside_ram", "regions_overlap", "sectors_do_not_
 
 SCHEMAS_DEFS: dict[str, dict] = {
     # Transport
-    # Target wire protocol (only these two frozen for v1, never RunState)
-    "Transport": {"type": "string", "enum": ["swd", "jtag"]},
+    # Target wire protocol (cJTAG long and short forms, never RunState)
+    "Transport": {"type": "string", "enum": ["swd", "jtag", "cjtag", "cjtag_short"]},
     "SessionId": SESSION_ID,
     # Identity and Discovery
     "ProbeIdentity": {
@@ -1903,7 +1903,7 @@ METHODS: list[tuple] = [
 # Body is union (commands tagged by command, replies by reply)
 # No probe-rs types cross it (scripted worker emulates every variant)
 
-WORKER_TRANSPORT = {"type": "string", "enum": ["swd", "jtag"]}
+WORKER_TRANSPORT = {"type": "string", "enum": ["swd", "jtag", "cjtag", "cjtag_short"]}
 WORKER_STOP_REASON = {"type": "string",
                       "enum": ["user_halt", "breakpoint", "watchpoint",
                                "fault", "reset", "step", "unknown",

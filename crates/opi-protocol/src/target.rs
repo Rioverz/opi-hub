@@ -36,15 +36,37 @@ pub enum TargetProvenance {
 pub enum TargetTransport {
     Swd,
     Jtag,
+    /// Compact JTAG (IEEE 1149.7), entered with the long activation sequence
+    Cjtag,
+    /// Compact JTAG entered with the short activation sequence
+    CjtagShort,
 }
 
 impl TargetTransport {
-    /// Wire name (swd, jtag) as serde writes it
+    /// Wire name (`swd`, `jtag`, `cjtag`, `cjtag_short`) as serde writes it
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Swd => "swd",
             Self::Jtag => "jtag",
+            Self::Cjtag => "cjtag",
+            Self::CjtagShort => "cjtag_short",
         }
+    }
+
+    /// Whether a session that used `used` answers a request for `self`
+    ///
+    /// An asked `jtag` may come up over either cJTAG form (probe-rs moves a
+    /// JTAG scan to cJTAG on its own), and the two cJTAG forms answer each
+    /// other. Every other pair must match
+    pub fn accepts_used(self, used: Self) -> bool {
+        self == used
+            || matches!(
+                (self, used),
+                (
+                    Self::Jtag | Self::Cjtag | Self::CjtagShort,
+                    Self::Cjtag | Self::CjtagShort
+                )
+            )
     }
 }
 

@@ -55,7 +55,7 @@ $ arm-none-eabi-gdb app.elf -ex "$(opi gdb)"
 ## Limits
 
 - JTAG reaches a single target on the chain.
-- OPI drives JTAG, not cJTAG. A probe that falls back to cJTAG is refused.
+- Ask for cJTAG with the transport `cjtag` (long activation) or `cjtag_short`. A JTAG request reports cJTAG when the probe used it. The debug engine supports cJTAG on a J-Link (both forms) and on an XDS110 (`cjtag` only); a CMSIS-DAP or ST-LINK probe cannot, and the attach says so. cJTAG has not been run on a cJTAG target yet.
 - JTAG is tested on Arm Cortex-M4 (STM32F446, at 1 MHz) and Cortex-M7 (STM32H743, at 1, 4 and 12 MHz) with our in-house CMSIS-DAP probe. No commercial probe has been tested on JTAG yet. The tested chip and probe pairs are on the [results page](https://github.com/Rioverz/opi#supported-hardware); a pair that is not listed there is not claimed.
 - A user target file can describe a chip that is not in the built-in list ([Chips and probes](../README.md#chips-and-probes)).
 

@@ -1556,7 +1556,9 @@
       "Transport": {
         "enum": [
           "swd",
-          "jtag"
+          "jtag",
+          "cjtag",
+          "cjtag_short"
         ],
         "type": "string"
       },

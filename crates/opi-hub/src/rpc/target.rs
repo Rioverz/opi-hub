@@ -378,7 +378,7 @@ fn check_attached(
         }
     }
     if let Some(sent) = sent
-        && sent != transport
+        && !sent.accepts_used(transport)
     {
         return Err(WorkerError::Malformed(format!(
             "attached over {}, not {}",
@@ -560,7 +560,10 @@ fn join(
     }
     if let Some(transport) = transport
         && identity.as_ref().is_none_or(|target| {
-            target.transport.known() != Some(&resolve::wire_transport(transport))
+            target
+                .transport
+                .known()
+                .is_none_or(|used| !resolve::wire_transport(transport).accepts_used(*used))
         })
     {
         let error = detection(DetectionWord::TransportMismatch);

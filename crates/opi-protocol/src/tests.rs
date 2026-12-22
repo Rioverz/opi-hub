@@ -973,7 +973,12 @@ fn target_catalog_types_match_the_frozen_schema() {
         schema_strings(&entry["properties"]["provenance"]["enum"])
     );
     assert_eq!(
-        wire_names(&[TargetTransport::Swd, TargetTransport::Jtag]),
+        wire_names(&[
+            TargetTransport::Swd,
+            TargetTransport::Jtag,
+            TargetTransport::Cjtag,
+            TargetTransport::CjtagShort,
+        ]),
         schema_strings(&schemas["Transport"]["enum"])
     );
 }
