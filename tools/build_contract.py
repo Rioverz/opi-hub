@@ -122,6 +122,14 @@ RTT_CHANNEL_MODES = ["skip", "trim", "block"]
 # rtt.read caps (opi-protocol MAX_RTT_READ_BYTES and MAX_RTT_WAIT_MS)
 MAX_RTT_READ_BYTES = 65536
 MAX_RTT_WAIT_MS = 10000
+# Semihosting exit of a firmware (opi-protocol SemihostingExit)
+SEMIHOSTING_EXIT = {
+    "type": "object", "additionalProperties": False,
+    "required": ["success"],
+    "properties": {"success": {"type": "boolean"},
+                   "reason": {**U32, "description": "ADP code of a failure"},
+                   "exit_status": U32, "subcode": U32},
+}
 # RTT up channel (worker rtt_attached reply and rtt.subscribe result)
 RTT_UP_CHANNEL = {
     "type": "object", "additionalProperties": False,
@@ -361,7 +369,7 @@ SCHEMAS_DEFS: dict[str, dict] = {
                           "locked_up"]},
     "StopReason": {"type": "string",
                    "enum": ["user_halt", "breakpoint", "watchpoint", "fault",
-                            "reset", "step", "unknown"]},
+                            "reset", "step", "unknown", "semihosting_exit"]},
     # Why rebuilt session stayed detached (stable code, not backend text)
     "SessionDetachedReason": {"type": "string",
                        "enum": ["reattach_failed", "identity_mismatch",
@@ -1835,7 +1843,8 @@ METHODS: list[tuple] = [
 WORKER_TRANSPORT = {"type": "string", "enum": ["swd", "jtag"]}
 WORKER_STOP_REASON = {"type": "string",
                       "enum": ["user_halt", "breakpoint", "watchpoint",
-                               "fault", "reset", "step", "unknown"]}
+                               "fault", "reset", "step", "unknown",
+                               "semihosting_exit"]}
 # Core state in status reply (subset of session run state)
 WORKER_RUN_STATE = {"type": "string", "enum": ["running", "halted", "locked_up"]}
 WORKER_DETACH_STATE = {"type": "string", "enum": DETACH_STATES}
@@ -1876,6 +1885,21 @@ IMAGE_RUN = {"type": "object", "additionalProperties": False,
              "required": ["address", "length"],
              "properties": {"address": U64, "length": U64}}
 
+# Semihosting calls answered since last status (SemihostingReport)
+# Text by stream in call order, all calls and those not served counted
+WORKER_SEMIHOSTING = {
+    "type": "object", "additionalProperties": False,
+    "required": ["calls", "unsupported"],
+    "properties": {
+        "pieces": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False,
+            "required": ["stream", "bytes"],
+            "properties": {"stream": {"type": "string",
+                                      "enum": ["stdout", "stderr"]},
+                           "bytes": BYTES_B64}}},
+        "calls": U32, "unsupported": U32, "exit": SEMIHOSTING_EXIT},
+}
+
 # Parent to Child Commands
 WORKER_COMMANDS = [
     _cmd("hello", {"parent_pid": U32}, ["parent_pid"]),
@@ -1884,7 +1908,9 @@ WORKER_COMMANDS = [
                     "transport": WORKER_TRANSPORT,
                     "under_reset": {"type": "boolean"},
                     # Optional probe clock set first (since IPC version 15)
-                    "speed_khz": SPEED_KHZ},
+                    "speed_khz": SPEED_KHZ,
+                    # Console calls answered (since IPC version 20)
+                    "semihosting": {"type": "boolean"}},
          # Transport optional since IPC version 7 (absent: probe-rs picks)
          ["under_reset"]),
     _cmd("detach"),
@@ -2048,9 +2074,11 @@ WORKER_REPLIES = [
          ["target", "transport"]),
     # status reply (stop_reason present exactly when run_state halted)
     # reset_seen: reset since last status (DHCSR S_RESET_ST)
+    # semihosting: console calls answered since last status (IPC version 20)
     _rep("status", {"run_state": WORKER_RUN_STATE,
                     "stop_reason": WORKER_STOP_REASON,
-                    "reset_seen": {"type": "boolean"}},
+                    "reset_seen": {"type": "boolean"},
+                    "semihosting": WORKER_SEMIHOSTING},
          ["run_state", "reset_seen"]),
     # write_memory faulted part way (error fields, address, completed_bytes)
     # Failing chunk start, bytes accepted before it as lower bound
@@ -3199,6 +3227,15 @@ def _worker_fixtures() -> dict[str, dict]:
     fx["worker_cmd_attach_jtag"] = {
         "version": WORKER_IPC_VERSION, "generation": gen, "request_id": rid,
         "body": {"command": "attach", **_WORKER_CMD_BODIES["attach"], "transport": "jtag"}}
+    # Status with answered console calls (base64 "hi\n")
+    fx["worker_reply_status_semihosting"] = {
+        "version": WORKER_IPC_VERSION, "generation": gen,
+        "request_id": cmd_rid[_REPLY_ANSWERS["status"]],
+        "body": {"reply": "status", "run_state": "running",
+                 "reset_seen": False,
+                 "semihosting": {"pieces": [{"stream": "stdout",
+                                             "bytes": "aGkK"}],
+                                 "calls": 2, "unsupported": 1}}}
     # Other RTT scan kinds
     fx["worker_cmd_rtt_attach_range"] = {
         "version": WORKER_IPC_VERSION, "generation": gen, "request_id": rid + 2,

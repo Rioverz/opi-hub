@@ -43,6 +43,7 @@ fn attach_command() -> WorkerCommand {
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: false,
         speed_khz: None,
+        semihosting: false,
     }
 }
 

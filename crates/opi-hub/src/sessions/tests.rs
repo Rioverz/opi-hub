@@ -17,6 +17,7 @@ fn attach_command() -> WorkerCommand {
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: false,
         speed_khz: None,
+        semihosting: false,
     }
 }
 
@@ -2386,6 +2387,7 @@ fn an_attach_leaves_the_core_halted_under_reset_and_running_otherwise() {
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset,
         speed_khz: None,
+        semihosting: false,
     };
     assert_eq!(
         CoreExecution::after_attach(Some(&attach(true))),
@@ -2440,6 +2442,7 @@ fn a_status_keeps_the_first_halt_reason_and_maps_every_reply() {
             run_state,
             stop_reason,
             reset_seen: false,
+            semihosting: None,
         })
     };
     assert_eq!(
@@ -2504,6 +2507,7 @@ fn an_attach_reports_what_the_worker_status_says_without_an_extra_event() {
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: true,
         speed_khz: None,
+        semihosting: false,
     };
     for (attach, status, expected) in [
         // Hot attach to already halted core
@@ -2513,6 +2517,7 @@ fn an_attach_reports_what_the_worker_status_says_without_an_extra_event() {
                 run_state: WorkerRunState::Halted,
                 stop_reason: Some(StopReason::Breakpoint),
                 reset_seen: false,
+                semihosting: None,
             },
             halted(StopReason::Breakpoint),
         ),
@@ -2523,6 +2528,7 @@ fn an_attach_reports_what_the_worker_status_says_without_an_extra_event() {
                 run_state: WorkerRunState::Halted,
                 stop_reason: Some(StopReason::Unknown),
                 reset_seen: false,
+                semihosting: None,
             },
             halted(StopReason::Reset),
         ),
@@ -3366,6 +3372,7 @@ fn a_due_poll_never_outlives_the_poll_it_stands_for() {
         run_state: WorkerRunState::Running,
         stop_reason: None,
         reset_seen: false,
+        semihosting: None,
     }));
     test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
     assert_eq!(state_of(&hub, session), SessionState::Connected);
@@ -3422,6 +3429,7 @@ fn a_status_request_finds_a_halt_or_recovers_a_lost_worker_with_nothing_cancelle
         run_state: WorkerRunState::Halted,
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
+        semihosting: None,
     }));
     test_driver::refresh_status(&mut hub, session, &owner).unwrap();
     assert_eq!(
@@ -3575,6 +3583,7 @@ fn a_rebuild_reports_the_replacement_status_or_detaches_when_it_is_lost() {
         run_state: WorkerRunState::Halted,
         stop_reason: Some(StopReason::UserHalt),
         reset_seen: false,
+        semihosting: None,
     }));
     test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
     let snapshot = hub
@@ -3658,6 +3667,7 @@ fn every_status_merge_keeps_the_first_halt_reason_and_takes_any_other_report() {
                 run_state: WorkerRunState::Halted,
                 stop_reason: Some(first),
                 reset_seen: false,
+                semihosting: None,
             })),
             Ok(Some(halted(first)))
         );
@@ -3668,6 +3678,7 @@ fn every_status_merge_keeps_the_first_halt_reason_and_takes_any_other_report() {
             run_state: WorkerRunState::Running,
             stop_reason: Some(StopReason::Breakpoint),
             reset_seen: false,
+            semihosting: None,
         })),
         Ok(Some(running))
     );
@@ -3702,6 +3713,7 @@ fn an_attach_status_maps_every_report_and_a_lost_one_frees_the_probe() {
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: true,
         speed_khz: None,
+        semihosting: false,
     };
     let owner = ConnectionCredential::issue();
     let attach_with = |command: WorkerCommand, status: Result<WorkerReply, WorkerError>| {
@@ -3715,6 +3727,7 @@ fn an_attach_status_maps_every_report_and_a_lost_one_frees_the_probe() {
             run_state,
             stop_reason,
             reset_seen: false,
+            semihosting: None,
         })
     };
     let (hub, session) = attach_with(under_reset.clone(), status(WorkerRunState::Running, None));
@@ -3808,6 +3821,7 @@ fn a_rebuild_status_never_invents_a_halt_and_a_bad_one_detaches_once() {
                 run_state: WorkerRunState::Halted,
                 stop_reason: Some(StopReason::Fault),
                 reset_seen: false,
+                semihosting: None,
             }),
             CoreExecution::Halted {
                 stop_reason: StopReason::Fault,
@@ -3818,6 +3832,7 @@ fn a_rebuild_status_never_invents_a_halt_and_a_bad_one_detaches_once() {
                 run_state: WorkerRunState::Running,
                 stop_reason: None,
                 reset_seen: false,
+                semihosting: None,
             }),
             CoreExecution::Running,
         ),
@@ -3826,6 +3841,7 @@ fn a_rebuild_status_never_invents_a_halt_and_a_bad_one_detaches_once() {
                 run_state: WorkerRunState::Halted,
                 stop_reason: None,
                 reset_seen: false,
+                semihosting: None,
             }),
             CoreExecution::Halted {
                 stop_reason: StopReason::Unknown,
@@ -7121,6 +7137,7 @@ fn an_erase_records_the_core_state_its_status_reports() {
         run_state: WorkerRunState::Halted,
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
+        semihosting: None,
     }));
     test_driver::execute_authorized(
         &mut hub,
@@ -7176,6 +7193,7 @@ fn an_erase_that_kept_the_core_reads_its_status() {
         run_state: WorkerRunState::Halted,
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
+        semihosting: None,
     }));
     test_driver::execute_authorized(
         &mut hub,
@@ -7345,6 +7363,7 @@ fn program_from_a_user_halt(
         run_state: WorkerRunState::Halted,
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
+        semihosting: None,
     }));
     let mut command = program_command();
     if let WorkerCommand::FlashProgram { reset: asked, .. } = &mut command {
@@ -7406,6 +7425,7 @@ fn a_lost_flash_on_a_hot_attach_reads_an_unknown_halt_and_under_reset_reset() {
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: true,
         speed_khz: None,
+        semihosting: false,
     };
     for (attach, stop_reason) in [
         (attach_command(), StopReason::Unknown),
@@ -7418,6 +7438,7 @@ fn a_lost_flash_on_a_hot_attach_reads_an_unknown_halt_and_under_reset_reset() {
             run_state: WorkerRunState::Halted,
             stop_reason: Some(StopReason::Breakpoint),
             reset_seen: false,
+            semihosting: None,
         }));
         hub.workers.script().set_lose_commands(true);
         let starts = hub.workers.starts();
@@ -7469,6 +7490,7 @@ fn a_flash_refused_known_keeps_the_earlier_halt_reason() {
         run_state: WorkerRunState::Halted,
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
+        semihosting: None,
     }));
     hub.workers.script().set_refuse_flash(true);
     let refused = test_driver::execute_command(
@@ -7519,6 +7541,7 @@ fn a_rebuild_after_a_non_flash_loss_keeps_the_reported_breakpoint() {
             run_state: WorkerRunState::Halted,
             stop_reason: Some(StopReason::Breakpoint),
             reset_seen: false,
+            semihosting: None,
         }));
         let starts = hub.workers.starts();
         match lost {
@@ -8269,6 +8292,7 @@ fn the_halt_reporting_tick_drains_once_and_a_status_request_never() {
         run_state: WorkerRunState::Halted,
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
+        semihosting: None,
     }));
     let from = sent_count(&hub);
     tick(&mut hub, session);
@@ -8947,6 +8971,7 @@ fn halted_tick(hub: &mut Scripted, session: SessionId) -> Vec<WorkerCommand> {
         run_state: WorkerRunState::Halted,
         stop_reason: Some(StopReason::UserHalt),
         reset_seen: false,
+        semihosting: None,
     }));
     let from = sent_count(hub);
     tick(hub, session);
@@ -10344,6 +10369,7 @@ fn no_drain_follows_a_tick_without_a_subscriber_or_after_a_halted_status() {
         run_state: WorkerRunState::Halted,
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
+        semihosting: None,
     }));
     tick(&mut hub, session);
     let from = sent_count(&hub);
@@ -10436,6 +10462,7 @@ fn a_rebuild_ends_the_drain_run_until_the_next_tick() {
         run_state: WorkerRunState::Running,
         stop_reason: None,
         reset_seen: false,
+        semihosting: None,
     }));
     test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
     assert_eq!(state_of(&hub, session), SessionState::Connected);
@@ -10622,6 +10649,7 @@ fn observer_reads_waiting_at_every_tick_never_keep_status_out_two_ticks_running(
         run_state: WorkerRunState::Halted,
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
+        semihosting: None,
     }));
     tick(&mut hub, session);
     tick(&mut hub, session);
@@ -10964,6 +10992,7 @@ fn reset_reply(run_state: WorkerRunState) -> WorkerReply {
         stop_reason: (run_state == WorkerRunState::Halted).then_some(StopReason::Reset),
         run_state,
         reset_seen: true,
+        semihosting: None,
     }
 }
 
@@ -11010,6 +11039,7 @@ fn a_reset_raises_the_epoch_once_drops_the_rtt_handle_and_emits_one_state_change
         run_state: WorkerRunState::Running,
         stop_reason: None,
         reset_seen: false,
+        semihosting: None,
     }));
     assert_eq!(sent_since(&hub, from), [WorkerCommand::Status]);
     assert_eq!(epochs(&hub, session), (generation, epoch + 1));
@@ -11195,6 +11225,7 @@ fn a_rebuild_after_a_reset_never_lowers_the_epoch() {
         run_state: WorkerRunState::Running,
         stop_reason: None,
         reset_seen: false,
+        semihosting: None,
     }));
     assert_eq!(epochs(&hub, session), (generation, epoch + 1));
     test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
@@ -13899,6 +13930,7 @@ fn only_a_lost_link_or_an_undetected_target_is_tried_again() {
         run_state: WorkerRunState::Running,
         stop_reason: None,
         reset_seen: false,
+        semihosting: None,
     }));
     poll_until_settled(&mut hub, session);
     assert_eq!(state_of(&hub, session), SessionState::Connected);
@@ -14069,6 +14101,7 @@ fn a_recovery_under_reset_after_three_tries_reports_the_reset_once() {
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: true,
         speed_khz: None,
+        semihosting: false,
     };
     let owner = ConnectionCredential::issue();
     let mut hub = test_hub(vec![probe("a", Some("A"))]);
@@ -14077,6 +14110,7 @@ fn a_recovery_under_reset_after_three_tries_reports_the_reset_once() {
         run_state: WorkerRunState::Halted,
         stop_reason: Some(StopReason::UserHalt),
         reset_seen: false,
+        semihosting: None,
     });
     hub.workers.script().set_status(halted);
     let session = test_driver::attach_target(&mut hub, "a", &owner, under_reset).unwrap();

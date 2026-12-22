@@ -57,6 +57,7 @@ pub(crate) fn every_worker_command() -> Vec<WorkerCommand> {
             transport: Some(TargetTransport::Swd),
             under_reset: false,
             speed_khz: None,
+            semihosting: false,
         },
         WorkerCommand::Detach,
         WorkerCommand::Halt { timeout_ms: 100 },

@@ -77,6 +77,7 @@ fn status_reply_follows_the_frozen_status_vocabulary() {
                 run_state: WorkerRunState::Halted,
                 stop_reason: Some(expected),
                 reset_seen: false,
+                semihosting: None,
             },
             "{status:?}"
         );
@@ -88,6 +89,7 @@ fn status_reply_follows_the_frozen_status_vocabulary() {
                 run_state: WorkerRunState::Running,
                 stop_reason: None,
                 reset_seen: false,
+                semihosting: None,
             },
             "{status:?}"
         );
@@ -98,6 +100,7 @@ fn status_reply_follows_the_frozen_status_vocabulary() {
             run_state: WorkerRunState::LockedUp,
             stop_reason: None,
             reset_seen: false,
+            semihosting: None,
         }
     );
     match status_reply(CoreStatus::Unknown) {
@@ -163,6 +166,7 @@ fn status_reports_halts_with_their_reason_and_refuses_an_unknown_core() {
                 run_state: WorkerRunState::Halted,
                 stop_reason: Some(stop_reason(status)),
                 reset_seen: false,
+                semihosting: None,
             },
             "{status:?}"
         );
@@ -174,6 +178,7 @@ fn status_reports_halts_with_their_reason_and_refuses_an_unknown_core() {
                 run_state: WorkerRunState::Running,
                 stop_reason: None,
                 reset_seen: false,
+                semihosting: None,
             },
             "{status:?}"
         );
@@ -184,6 +189,7 @@ fn status_reports_halts_with_their_reason_and_refuses_an_unknown_core() {
             run_state: WorkerRunState::LockedUp,
             stop_reason: None,
             reset_seen: false,
+            semihosting: None,
         }
     );
     assert!(matches!(

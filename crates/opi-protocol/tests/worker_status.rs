@@ -18,6 +18,7 @@ fn worker_status_replies_round_trip_and_refuse_values_outside_the_vocabulary() {
         run_state: WorkerRunState::Running,
         stop_reason: None,
         reset_seen: false,
+        semihosting: None,
     };
     let body = json!({"reply": "status", "run_state": "running", "reset_seen": false});
     assert_eq!(serde_json::to_value(&running).unwrap(), body);
@@ -26,6 +27,7 @@ fn worker_status_replies_round_trip_and_refuse_values_outside_the_vocabulary() {
         run_state: WorkerRunState::LockedUp,
         stop_reason: None,
         reset_seen: false,
+        semihosting: None,
     };
     let body = json!({"reply": "status", "run_state": "locked_up", "reset_seen": false});
     assert_eq!(serde_json::to_value(&locked_up).unwrap(), body);
@@ -44,6 +46,7 @@ fn worker_status_replies_round_trip_and_refuse_values_outside_the_vocabulary() {
             run_state: WorkerRunState::Halted,
             stop_reason: Some(reason),
             reset_seen: false,
+            semihosting: None,
         };
         let body = json!({"reply": "status", "run_state": "halted", "stop_reason": wire, "reset_seen": false});
         assert_eq!(serde_json::to_value(&halted).unwrap(), body, "{wire}");
@@ -85,6 +88,7 @@ fn worker_status_replies_round_trip_and_refuse_values_outside_the_vocabulary() {
             run_state: WorkerRunState::Halted,
             stop_reason: Some(StopReason::Breakpoint),
             reset_seen: false,
+            semihosting: None,
         }
     );
     assert_eq!(serde_json::to_value(&decoded).unwrap(), positive);
@@ -141,6 +145,7 @@ fn a_status_reply_carries_reset_seen_and_is_refused_without_it() {
         run_state: WorkerRunState::Running,
         stop_reason: None,
         reset_seen: true,
+        semihosting: None,
     };
     let body = json!({"reply": "status", "run_state": "running", "reset_seen": true});
     assert_eq!(serde_json::to_value(&reset).unwrap(), body);
@@ -149,6 +154,7 @@ fn a_status_reply_carries_reset_seen_and_is_refused_without_it() {
         run_state: WorkerRunState::Halted,
         stop_reason: Some(StopReason::Reset),
         reset_seen: true,
+        semihosting: None,
     };
     let body = json!({"reply": "status", "run_state": "halted", "stop_reason": "reset", "reset_seen": true});
     assert_eq!(serde_json::to_value(&halted).unwrap(), body);

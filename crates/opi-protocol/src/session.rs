@@ -675,6 +675,8 @@ pub struct HaltCounts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watchpoint: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semihosting_exit: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fault: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<u64>,

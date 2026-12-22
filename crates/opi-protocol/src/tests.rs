@@ -4163,6 +4163,7 @@ fn overflow_members_encode_the_contracts_properties() {
         reset: Some(1),
         step: Some(1),
         unknown: Some(1),
+        semihosting_exit: Some(1),
     };
     let lost = LostEvents {
         first_event_seq: 1,
@@ -4210,6 +4211,7 @@ fn halt_counts_hold_the_contracts_stop_reasons() {
         reset: Some(5),
         step: Some(6),
         unknown: Some(7),
+        semihosting_exit: Some(8),
     };
     assert_eq!(encoded_keys(&all), reasons);
     for (reason, count) in serde_json::to_value(&all).unwrap().as_object().unwrap() {
@@ -7565,4 +7567,71 @@ fn a_whole_upload_piece_request_fits_one_message() {
         "method": Method::UploadAppend.name(), "params": params});
     assert!(request.to_string().len() + REQUEST_ROOM_BYTES / 2 <= MAX_REQUEST_MESSAGE_BYTES);
     assert_eq!(MAX_OPEN_UPLOADS, 4);
+}
+
+// Worker attach option absent reads false and is written only when true
+#[test]
+fn the_worker_attach_option_is_absent_unless_true() {
+    let attach = |semihosting| WorkerCommand::Attach {
+        target: None,
+        transport: None,
+        under_reset: false,
+        speed_khz: None,
+        semihosting,
+    };
+    for on in [false, true] {
+        let wire = serde_json::to_value(attach(on)).unwrap();
+        let member = wire.get("semihosting").cloned();
+        assert_eq!(member, on.then_some(serde_json::Value::Bool(true)));
+        let back: WorkerCommand = serde_json::from_value(wire).unwrap();
+        assert_eq!(back, attach(on));
+    }
+}
+
+// Report bytes are base64, not UTF-8, and a success exit has no code
+#[test]
+fn a_semihosting_report_carries_raw_bytes_and_the_exit_status() {
+    let failed = SemihostingExit {
+        success: false,
+        reason: Some(0x20026),
+        exit_status: Some(7),
+        subcode: None,
+    };
+    let success = SemihostingExit {
+        success: true,
+        reason: None,
+        exit_status: None,
+        subcode: None,
+    };
+    for (exit, exit_wire) in [
+        (success, serde_json::json!({"success": true})),
+        (
+            failed,
+            serde_json::json!({"success": false, "reason": 0x20026, "exit_status": 7}),
+        ),
+    ] {
+        let status = WorkerReply::Status {
+            run_state: WorkerRunState::Halted,
+            stop_reason: Some(StopReason::SemihostingExit),
+            reset_seen: false,
+            semihosting: Some(SemihostingReport {
+                pieces: vec![SemihostingPiece {
+                    stream: SemihostingStream::Stderr,
+                    bytes: vec![0xff, b'a'],
+                }],
+                calls: 1,
+                unsupported: 0,
+                exit: Some(exit),
+            }),
+        };
+        let wire = serde_json::to_value(&status).unwrap();
+        let report = &wire["semihosting"];
+        assert_eq!(
+            report["pieces"][0],
+            serde_json::json!({"stream": "stderr", "bytes": "/2E="})
+        );
+        assert_eq!(report["exit"], exit_wire);
+        let back: WorkerReply = serde_json::from_value(wire).unwrap();
+        assert_eq!(back, status);
+    }
 }

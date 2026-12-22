@@ -23,6 +23,7 @@ use crate::core_state::{
     restore_after_reset,
 };
 use crate::families::TargetRegistry;
+use crate::semihosting::Console;
 use crate::test_support::{
     attached_on, every_worker_command, fake_session, refusal, temp_path, worker_command_place,
 };
@@ -3533,7 +3534,7 @@ fn a_status_of_an_attached_session_reports_a_latched_reset_once() {
     let mut session = fake_session("STM32F072RB");
     let mut latch = ResetLatch::default();
     latch.note(DHCSR_RESET);
-    let first = crate::attached::target_status(&mut session, &mut latch);
+    let first = crate::attached::target_status(&mut session, &mut latch, &mut Console::default());
     assert!(
         matches!(
             first,
@@ -3545,7 +3546,7 @@ fn a_status_of_an_attached_session_reports_a_latched_reset_once() {
         "{first:?}"
     );
     assert!(!latch.is_set());
-    let next = crate::attached::target_status(&mut session, &mut latch);
+    let next = crate::attached::target_status(&mut session, &mut latch, &mut Console::default());
     assert!(
         matches!(
             next,
@@ -3570,14 +3571,14 @@ fn a_failed_status_read_keeps_a_latched_reset_for_the_next_status() {
     let mut latch = ResetLatch::default();
     latch.note(DHCSR_RESET);
     handles.fail_status_read.store(true, Ordering::Relaxed);
-    let failed = crate::attached::target_status(&mut session, &mut latch);
+    let failed = crate::attached::target_status(&mut session, &mut latch, &mut Console::default());
     assert!(!matches!(failed, WorkerReply::Status { .. }), "{failed:?}");
     assert!(
         !handles.fail_status_read.load(Ordering::Relaxed),
         "not read"
     );
     assert!(latch.is_set());
-    let next = crate::attached::target_status(&mut session, &mut latch);
+    let next = crate::attached::target_status(&mut session, &mut latch, &mut Console::default());
     assert!(
         matches!(
             next,
@@ -3616,6 +3617,7 @@ fn every_commanded_reset_clears_a_latched_reset_even_when_refused() {
             transport: Some(TargetTransport::Swd),
             under_reset: false,
             speed_khz: None,
+            semihosting: false,
         },
         WorkerCommand::Reset,
         WorkerCommand::ResetHalt { timeout_ms: 10 },
@@ -3762,7 +3764,13 @@ fn a_register_command_on_a_running_fake_core_sends_no_register_access() {
         });
         let mut written = None;
         let write_count = reads_during(&handles, || {
-            written = Some(write_register(&mut session, "r0", 1, &mut latch));
+            written = Some(write_register(
+                &mut session,
+                "r0",
+                1,
+                &mut latch,
+                &mut Console::default(),
+            ));
         });
         let (read, written) = (read.unwrap(), written.unwrap());
         if halted {
@@ -3804,7 +3812,13 @@ fn a_register_command_on_a_running_fake_core_sends_no_register_access() {
             ),
             "{unknown:?}"
         );
-        let (code, _, _) = refusal(write_register(&mut session, "nope", 1, &mut latch));
+        let (code, _, _) = refusal(write_register(
+            &mut session,
+            "nope",
+            1,
+            &mut latch,
+            &mut Console::default(),
+        ));
         assert_eq!(code, WorkerErrorCode::UnsupportedOperation, "{halted}");
     }
 }

@@ -405,6 +405,7 @@ impl WorkerScript {
                 run_state: WorkerRunState::Running,
                 stop_reason: None,
                 reset_seen: false,
+                semihosting: None,
             }))
     }
 

@@ -237,6 +237,7 @@ fn a_hello_after_an_attach_shows_no_probe_time() {
             transport: Some(TargetTransport::Swd),
             under_reset: false,
             speed_khz: None,
+            semihosting: false,
         };
         process.send(&frame(1, attach)).unwrap();
         process.send(&frame(2, hello())).unwrap();

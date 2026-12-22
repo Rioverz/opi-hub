@@ -586,6 +586,7 @@ fn status_timing_lines_end_with_the_core_state() {
             run_state,
             stop_reason: None,
             reset_seen: false,
+            semihosting: None,
         }));
         assert!(
             status.starts_with(
@@ -827,6 +828,7 @@ fn commands_get_their_frozen_class_deadline() {
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: true,
         speed_khz: None,
+        semihosting: false,
     };
     assert_eq!(
         FROZEN.for_command(&WorkerCommand::Detach),
@@ -870,6 +872,7 @@ fn frozen_deadlines_are_the_decided_values() {
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: false,
         speed_khz: None,
+        semihosting: false,
     };
     // A plain flash send with no idle gets the memory value
     assert_eq!(FROZEN.for_command(&program), Duration::from_secs(16));
@@ -2942,6 +2945,7 @@ fn attach_at(worker: &WorkerSupervisor, speed_khz: Option<u32>) {
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: false,
         speed_khz,
+        semihosting: false,
     });
     assert!(
         matches!(attached, Ok(WorkerReply::Attached { .. })),

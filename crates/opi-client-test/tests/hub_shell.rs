@@ -46,6 +46,7 @@ fn attach_worker(worker: &WorkerSupervisor) {
             transport: Some(opi_protocol::TargetTransport::Swd),
             under_reset: false,
             speed_khz: None,
+            semihosting: false,
         },
         Duration::from_secs(2),
     );
@@ -1123,6 +1124,7 @@ fn the_scripted_worker_reports_each_stage_before_a_flash_result() {
             transport: Some(opi_protocol::TargetTransport::Swd),
             under_reset: false,
             speed_khz: None,
+            semihosting: false,
         },
     );
     assert!(matches!(
@@ -1278,6 +1280,7 @@ fn scripted_worker_rejects_target_commands_until_attached() {
             transport: Some(opi_protocol::TargetTransport::Swd),
             under_reset: false,
             speed_khz: None,
+            semihosting: false,
         }),
         Err(WorkerError::Typed {
             code: WorkerErrorCode::AlreadyAttached,
@@ -1307,6 +1310,7 @@ fn status_running() -> WorkerReply {
         run_state: WorkerRunState::Running,
         stop_reason: None,
         reset_seen: false,
+        semihosting: None,
     }
 }
 
@@ -1315,6 +1319,7 @@ fn status_halted(reason: StopReason) -> WorkerReply {
         run_state: WorkerRunState::Halted,
         stop_reason: Some(reason),
         reset_seen: false,
+        semihosting: None,
     }
 }
 
@@ -1400,6 +1405,7 @@ fn scripted_worker_status_follows_the_core_run_state() {
         transport: Some(opi_protocol::TargetTransport::Swd),
         under_reset: true,
         speed_khz: None,
+        semihosting: false,
     });
     assert!(
         matches!(attached, Ok(WorkerReply::Attached { .. })),
@@ -1448,6 +1454,7 @@ fn scripted_worker_status_reports_a_scripted_self_halt() {
             transport: Some(opi_protocol::TargetTransport::Swd),
             under_reset: true,
             speed_khz: None,
+            semihosting: false,
         });
         assert!(
             matches!(attached, Ok(WorkerReply::Attached { .. })),

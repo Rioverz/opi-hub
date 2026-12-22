@@ -1455,7 +1455,8 @@
           "fault",
           "reset",
           "step",
-          "unknown"
+          "unknown",
+          "semihosting_exit"
         ],
         "type": "string"
       },
@@ -12146,6 +12147,10 @@
                         "minimum": 0,
                         "type": "integer"
                       },
+                      "semihosting_exit": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
                       "step": {
                         "minimum": 0,
                         "type": "integer"
@@ -12192,6 +12197,10 @@
                           "type": "integer"
                         },
                         "reset": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "semihosting_exit": {
                           "minimum": 0,
                           "type": "integer"
                         },

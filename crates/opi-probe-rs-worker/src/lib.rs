@@ -23,6 +23,7 @@ mod probe_time;
 mod probe_warn;
 mod progress;
 mod rtt;
+mod semihosting;
 mod stack_trace;
 mod usb_trace;
 mod voltage;
@@ -57,6 +58,9 @@ use pin::{WORKSPACE_MANIFEST, pinned_revision, pinned_version};
 use pin::{fork_revision, probe_rs_version};
 #[cfg(test)]
 use probe_time::{OPEN_TIME, probed};
+
+#[cfg(test)]
+mod semihosting_tests;
 
 #[cfg(test)]
 mod stop_reason_tests;
@@ -126,6 +130,7 @@ pub fn run_main() -> Result<(), Box<dyn std::error::Error>> {
         rtt_last: None,
         warns,
         reset_latch: ResetLatch::default(),
+        console: semihosting::Console::default(),
         erased: None,
         debug_info: None,
         #[cfg(feature = "lag-hook")]

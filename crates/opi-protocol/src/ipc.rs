@@ -8,6 +8,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::debug::{AccessWidth, StackFrameInfo};
+use crate::semihosting::{SemihostingExit, SemihostingStream};
 use crate::session::Lenient;
 use crate::target::TargetTransport;
 use crate::worker_error::{TargetStateKnowledge, WorkerErrorCode};
@@ -145,6 +146,9 @@ pub enum WorkerCommand {
         /// Absent keeps the driver clock
         #[serde(default, skip_serializing_if = "Option::is_none")]
         speed_khz: Option<u32>,
+        /// Serve semihosting console calls of a core the client ran
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        semihosting: bool,
     },
     Detach,
     Halt {
@@ -453,6 +457,8 @@ pub enum StopReason {
     UserHalt,
     Breakpoint,
     Watchpoint,
+    /// Firmware asked to end its run (semihosting exit, core kept halted)
+    SemihostingExit,
     Fault,
     Reset,
     Step,
@@ -662,6 +668,9 @@ pub enum WorkerReply {
         stop_reason: Option<StopReason>,
         /// Reset since last status (worker read DHCSR `S_RESET_ST`)
         reset_seen: bool,
+        /// Semihosting calls answered since last status
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        semihosting: Option<SemihostingReport>,
     },
     /// Part-way `write_memory` fault
     ///
@@ -810,6 +819,27 @@ pub enum FlashOutcome {
     Verified,
     VerifyFailed,
     Erased,
+}
+
+/// Semihosting calls answered since the last status
+///
+/// `calls` counts every call, those not served (`unsupported`) included
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SemihostingReport {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<SemihostingPiece>,
+    pub calls: u32,
+    pub unsupported: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit: Option<SemihostingExit>,
+}
+
+/// Console bytes of one stream, as the firmware wrote them
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SemihostingPiece {
+    pub stream: SemihostingStream,
+    #[serde(with = "base64_bytes")]
+    pub bytes: Vec<u8>,
 }
 
 // Memory data on wire (base64 string per contract)
