@@ -552,7 +552,7 @@ fn the_trust_and_pin_texts_are_the_design_texts() {
         mismatch.to_string(),
         format!(
             "the program at {url} shows opi-hub key {presented}, but this account trusts {saved}, so the client sent \
-             it nothing. If the hub identity was changed on purpose, verify it again: run `opi hub doctor` \
+             it nothing. If the hub identity was changed on purpose, verify it again: run `opi doctor` \
              where the hub runs, then `opi hub trust --fingerprint <fingerprint>` here."
         )
     );

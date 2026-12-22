@@ -10,7 +10,7 @@ You need:
 - Git, so Cargo can fetch the debug engine's fork.
 - `cargo-deny`. The `static` tests run `cargo deny check bans`, `cargo deny check licenses` and `cargo deny check advisories`. The advisories check fetches the RustSec database from github.com; offline it checks the last kept database and prints its date.
 - Python 3.11 or newer for `tools/` (`py -3` on Windows, `python3` on Linux).
-- Linux: the probe needs the udev rule `packaging/linux/60-opi.rules`. When a probe cannot be opened, `opi hub doctor` prints that rule and the commands that install it.
+- Linux: the probe needs the udev rule `packaging/linux/60-opi.rules`. When a probe cannot be opened, `opi doctor` prints that rule and the commands that install it.
 
 From the repository root:
 
