@@ -394,6 +394,7 @@ pub(super) fn own_code_reason(code: WorkerErrorCode) -> Option<ErrorReason> {
         | WorkerErrorCode::FlashFailed
         | WorkerErrorCode::FlashGateRejected
         | WorkerErrorCode::ImageStagingFailed
+        | WorkerErrorCode::InvalidDebugInfo
         | WorkerErrorCode::InvalidImageEncoding
         | WorkerErrorCode::InvalidWorkerState
         | WorkerErrorCode::NotAttached

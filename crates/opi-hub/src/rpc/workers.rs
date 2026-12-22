@@ -139,6 +139,14 @@ impl SessionWorker for HubWorker {
             Self::Scripted(_) | Self::Tape(_) => {}
         }
     }
+
+    fn keep_file(&self, file: Box<dyn Send>, generation: u64) {
+        match self {
+            Self::Supervisor(worker) => worker.keep_file(file, generation),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Scripted(_) | Self::Tape(_) => {}
+        }
+    }
 }
 
 /// Worker starts of RPC opi-hub

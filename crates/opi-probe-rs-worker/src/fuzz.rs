@@ -102,10 +102,12 @@ pub(crate) fn image_file() -> PathBuf {
     temp_path("opi-worker-fuzz")
 }
 
-// False for commands that open USB or hit a fake gap
+// False for commands that open USB, read host file or hit fake gap
 pub(crate) fn admitted(command: &WorkerCommand) -> bool {
     match command {
-        WorkerCommand::Attach { .. } | WorkerCommand::Detect { .. } => false,
+        WorkerCommand::Attach { .. }
+        | WorkerCommand::Detect { .. }
+        | WorkerCommand::LoadDebugInfo { .. } => false,
         WorkerCommand::Hello { .. }
         | WorkerCommand::Detach
         | WorkerCommand::Halt { .. }
@@ -211,7 +213,8 @@ pub(crate) fn clamp(command: WorkerCommand) -> WorkerCommand {
         | WorkerCommand::Shutdown
         | WorkerCommand::Detect { .. }
         | WorkerCommand::Status
-        | WorkerCommand::RttAttach { .. } => command,
+        | WorkerCommand::RttAttach { .. }
+        | WorkerCommand::LoadDebugInfo { .. } => command,
     }
 }
 

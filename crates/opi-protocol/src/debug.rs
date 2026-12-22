@@ -188,6 +188,24 @@ pub struct DebugListRegistersResult {
     pub registers: Vec<RegisterValue>,
 }
 
+/// `debug.load_debug_info` params (ELF base64 on the wire)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DebugLoadDebugInfoParams {
+    pub session_id: SessionId,
+    /// Display label (absent or null reads as None, None not written)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(with = "crate::ipc::base64_bytes")]
+    pub elf: Vec<u8>,
+}
+
+/// `debug.load_debug_info` result (length of ELF file worker read)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DebugLoadDebugInfoResult {
+    pub elf_bytes: u64,
+}
+
 /// `debug.read_memory` result (data base64 on the wire)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryBlock {

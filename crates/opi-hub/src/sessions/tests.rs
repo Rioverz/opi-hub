@@ -6770,6 +6770,12 @@ fn every_worker_command() -> Vec<(&'static str, WorkerCommand)> {
                 length: 0x800,
             },
         ),
+        (
+            "LoadDebugInfo",
+            WorkerCommand::LoadDebugInfo {
+                elf_path: "/tmp/debug.elf".into(),
+            },
+        ),
     ]
 }
 
@@ -6805,6 +6811,7 @@ fn worker_command_place(command: &WorkerCommand) -> usize {
         WorkerCommand::RttPoll { .. } => 25,
         WorkerCommand::RttWrite { .. } => 26,
         WorkerCommand::FlashEraseRange { .. } => 27,
+        WorkerCommand::LoadDebugInfo { .. } => 28,
     }
 }
 
@@ -6862,9 +6869,11 @@ fn every_worker_command_has_its_session_policy() {
             },
         ),
         ("FlashEraseRange", policy(true, false, false, Read)),
+        // Plain: lease or one-shot, no flash gate, no core effect
+        ("LoadDebugInfo", policy(false, false, false, None)),
     ];
     let commands = every_worker_command();
-    assert_eq!(commands.len(), 28);
+    assert_eq!(commands.len(), 29);
     for (index, (name, command)) in commands.iter().enumerate() {
         assert_eq!(worker_command_place(command), index, "{name}");
     }

@@ -1458,33 +1458,34 @@ fn worker_error_codes_match_the_contract() {
         WorkerErrorCode::FlashFailed => 7,
         WorkerErrorCode::FlashGateRejected => 8,
         WorkerErrorCode::ImageStagingFailed => 9,
-        WorkerErrorCode::InvalidImageEncoding => 10,
-        WorkerErrorCode::InvalidWorkerState => 11,
-        WorkerErrorCode::NotAttached => 12,
-        WorkerErrorCode::ProbeDisconnected => 13,
-        WorkerErrorCode::ProbeFailed => 14,
-        WorkerErrorCode::ProbeOpenFailed => 15,
-        WorkerErrorCode::ProbeSelectionRequired => 16,
-        WorkerErrorCode::ReadFailed => 17,
-        WorkerErrorCode::RttAmbiguous => 18,
-        WorkerErrorCode::RttChannelMissing => 19,
-        WorkerErrorCode::RttCorrupted => 20,
-        WorkerErrorCode::RttNotAttached => 21,
-        WorkerErrorCode::RttNotFound => 22,
-        WorkerErrorCode::TargetAttachFailed => 23,
-        WorkerErrorCode::TargetLocked => 24,
-        WorkerErrorCode::TargetLost => 25,
-        WorkerErrorCode::TargetNotDetected => 26,
-        WorkerErrorCode::TargetOperationFailed => 27,
-        WorkerErrorCode::TransportMismatch => 28,
-        WorkerErrorCode::TransportSelectFailed => 29,
-        WorkerErrorCode::TransportUnknown => 30,
-        WorkerErrorCode::UnsupportedAccessWidth => 31,
-        WorkerErrorCode::UnsupportedFlashRegion => 32,
-        WorkerErrorCode::UnsupportedOperation => 33,
-        WorkerErrorCode::UnsupportedSpeed => 34,
-        WorkerErrorCode::WatchpointCleanupFailed => 35,
-        WorkerErrorCode::WatchpointUnitsExhausted => 36,
+        WorkerErrorCode::InvalidDebugInfo => 10,
+        WorkerErrorCode::InvalidImageEncoding => 11,
+        WorkerErrorCode::InvalidWorkerState => 12,
+        WorkerErrorCode::NotAttached => 13,
+        WorkerErrorCode::ProbeDisconnected => 14,
+        WorkerErrorCode::ProbeFailed => 15,
+        WorkerErrorCode::ProbeOpenFailed => 16,
+        WorkerErrorCode::ProbeSelectionRequired => 17,
+        WorkerErrorCode::ReadFailed => 18,
+        WorkerErrorCode::RttAmbiguous => 19,
+        WorkerErrorCode::RttChannelMissing => 20,
+        WorkerErrorCode::RttCorrupted => 21,
+        WorkerErrorCode::RttNotAttached => 22,
+        WorkerErrorCode::RttNotFound => 23,
+        WorkerErrorCode::TargetAttachFailed => 24,
+        WorkerErrorCode::TargetLocked => 25,
+        WorkerErrorCode::TargetLost => 26,
+        WorkerErrorCode::TargetNotDetected => 27,
+        WorkerErrorCode::TargetOperationFailed => 28,
+        WorkerErrorCode::TransportMismatch => 29,
+        WorkerErrorCode::TransportSelectFailed => 30,
+        WorkerErrorCode::TransportUnknown => 31,
+        WorkerErrorCode::UnsupportedAccessWidth => 32,
+        WorkerErrorCode::UnsupportedFlashRegion => 33,
+        WorkerErrorCode::UnsupportedOperation => 34,
+        WorkerErrorCode::UnsupportedSpeed => 35,
+        WorkerErrorCode::WatchpointCleanupFailed => 36,
+        WorkerErrorCode::WatchpointUnitsExhausted => 37,
     };
     for (index, code) in WorkerErrorCode::ALL.iter().enumerate() {
         assert_eq!(position(*code), index, "{code:?}");
@@ -1573,12 +1574,13 @@ fn typed_error_replies_round_trip_and_reject_what_the_contract_does_not_list() {
 // Version must be exactly three numbers
 #[test]
 fn api_compatibility_follows_the_caret_rule() {
-    assert_eq!(RPC_API_VERSION, "0.2.0");
+    assert_eq!(RPC_API_VERSION, "0.3.0");
     for (version, compatible) in [
-        ("0.2.0", true),
-        ("0.2.7", true),
+        ("0.3.0", true),
+        ("0.3.7", true),
         ("1.0.0", false),
-        ("0.3.0", false),
+        ("0.4.0", false),
+        ("0.2.0", false),
         ("0.1.0", false),
         ("0.0.9", false),
         ("", false),
@@ -2161,6 +2163,7 @@ fn the_calls_table_holds_every_typed_method_in_table_order() {
             Method::DebugClearBreakpoint,
             Method::DebugSetWatchpoint,
             Method::DebugClearWatchpoint,
+            Method::DebugLoadDebugInfo,
             Method::FlashProgram,
             Method::FlashErase,
             Method::GdbInfo,
@@ -2185,6 +2188,10 @@ fn the_calls_table_holds_every_typed_method_in_table_order() {
         assert_eq!(params, want_params, "{name} params");
         assert_eq!(result, want_result, "{name} result");
     }
+    let (method, params, result) = call_types::<DebugLoadDebugInfo>();
+    assert_eq!(method.name(), "debug.load_debug_info");
+    assert_eq!(params, std::any::TypeId::of::<DebugLoadDebugInfoParams>());
+    assert_eq!(result, std::any::TypeId::of::<DebugLoadDebugInfoResult>());
     let (method, params, result) = call_types::<GdbInfo>();
     assert_eq!(method.name(), "gdb.info");
     assert_eq!(params, std::any::TypeId::of::<GdbInfoParams>());
@@ -4704,9 +4711,10 @@ fn every_method_has_its_call_bound_formula() {
                 fixed(HubBounds::rtt_scan_budget() + d + attach + memory + recovery + margin)
             }
             // Detach is the release bound
-            Method::SessionDetach | Method::DebugReadMemory | Method::DebugWriteMemory => {
-                fixed(memory + recovery + margin)
-            }
+            Method::SessionDetach
+            | Method::DebugReadMemory
+            | Method::DebugWriteMemory
+            | Method::DebugLoadDebugInfo => fixed(memory + recovery + margin),
             Method::DebugRun
             | Method::DebugStep
             | Method::DebugReadRegister
@@ -5164,7 +5172,7 @@ fn an_rtt_scan_range_is_not_empty_and_at_most_the_scan_cap() {
 // Every command checked from its fixture
 #[test]
 fn only_commands_that_may_restart_the_target_end_the_rtt_handle() {
-    const COMMANDS: usize = 28;
+    const COMMANDS: usize = 29;
     // Place of each command and whether it ends the handle
     let ends = |command: &WorkerCommand| -> (usize, bool) {
         match command {
@@ -5196,6 +5204,7 @@ fn only_commands_that_may_restart_the_target_end_the_rtt_handle() {
             WorkerCommand::RttPoll { .. } => (25, false),
             WorkerCommand::RttWrite { .. } => (26, false),
             WorkerCommand::FlashEraseRange { .. } => (27, true),
+            WorkerCommand::LoadDebugInfo { .. } => (28, false),
         }
     };
     let mut seen = [false; COMMANDS];
@@ -5213,7 +5222,7 @@ fn only_commands_that_may_restart_the_target_end_the_rtt_handle() {
 // Every command checked from its fixture
 #[test]
 fn every_worker_command_is_named_by_its_variant() {
-    const COMMANDS: usize = 28;
+    const COMMANDS: usize = 29;
     // Place and variant name of each command
     let named = |command: &WorkerCommand| -> (usize, &'static str) {
         match command {
@@ -5245,6 +5254,7 @@ fn every_worker_command_is_named_by_its_variant() {
             WorkerCommand::RttPoll { .. } => (25, "RttPoll"),
             WorkerCommand::RttWrite { .. } => (26, "RttWrite"),
             WorkerCommand::FlashEraseRange { .. } => (27, "FlashEraseRange"),
+            WorkerCommand::LoadDebugInfo { .. } => (28, "LoadDebugInfo"),
         }
     };
     let mut seen = [false; COMMANDS];
@@ -6193,9 +6203,9 @@ fn every_command_takes_its_class_value_under_frozen_and_each_driver() {
         | WorkerCommand::WatchpointClear { .. }
         | WorkerCommand::Cancel { .. } => DeadlineClass::Core,
         WorkerCommand::Attach { .. } | WorkerCommand::Detect { .. } => DeadlineClass::Attach,
-        WorkerCommand::ReadMemory { .. } | WorkerCommand::WriteMemory { .. } => {
-            DeadlineClass::Memory
-        }
+        WorkerCommand::ReadMemory { .. }
+        | WorkerCommand::WriteMemory { .. }
+        | WorkerCommand::LoadDebugInfo { .. } => DeadlineClass::Memory,
         WorkerCommand::RttAttach { scan } => match scan {
             RttScan::Ram | RttScan::Range(_) => DeadlineClass::Memory,
             RttScan::Exact { .. } => DeadlineClass::Short,
@@ -6428,7 +6438,7 @@ fn the_call_margin_is_the_longest_non_flash_class_plus_the_slack() {
 }
 
 // Session methods that take the display label, by contract name
-const LABELLED_METHODS: [&str; 19] = [
+const LABELLED_METHODS: [&str; 20] = [
     "session.attach",
     "session.detach",
     "session.acquire_control",
@@ -6445,6 +6455,7 @@ const LABELLED_METHODS: [&str; 19] = [
     "debug.clear_breakpoint",
     "debug.set_watchpoint",
     "debug.clear_watchpoint",
+    "debug.load_debug_info",
     "flash.program",
     "flash.erase",
     "rtt.write",
@@ -7165,4 +7176,92 @@ fn scaling_scaled_bounds_again_changes_nothing() {
         let deadlines = CommandDeadlines::FROZEN.at_clock(speed_khz);
         assert_eq!(deadlines.at_clock(speed_khz), deadlines, "{speed_khz:?}");
     }
+}
+
+// debug.load_debug_info params carry ELF as base64, client optional
+// Missing ELF, non-base64 ELF and extra member refused
+#[test]
+fn debug_info_load_params_read_base64_and_refuse_bad_shapes() {
+    let request = fixture(include_str!(
+        "../../../contracts/fixtures/req_debug_load_debug_info.json"
+    ));
+    refuses_an_extra_member::<DebugLoadDebugInfoParams>(
+        &request["params"],
+        "DebugLoadDebugInfoParams",
+    );
+    let session = "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e";
+    let bare = serde_json::json!({"session_id": session, "elf": "f0VMRgEBAQClpaWl"});
+    let read: DebugLoadDebugInfoParams = serde_json::from_value(bare).unwrap();
+    assert_eq!(read.client_id, None);
+    assert_eq!(read.elf, b"\x7fELF\x01\x01\x01\x00\xa5\xa5\xa5\xa5");
+    assert_eq!(read.session_id.to_string(), session);
+    let written = serde_json::to_value(&read).unwrap();
+    assert_eq!(written["elf"], "f0VMRgEBAQClpaWl", "{written}");
+    let named = serde_json::json!({"session_id": session, "client_id": "cli", "elf": "AA=="});
+    let read: DebugLoadDebugInfoParams = serde_json::from_value(named).unwrap();
+    assert_eq!(read.client_id.as_deref(), Some("cli"));
+    assert_eq!(read.elf, vec![0]);
+    for bad in [
+        serde_json::json!({"session_id": session}),
+        serde_json::json!({"elf": "AA=="}),
+        serde_json::json!({"session_id": session, "elf": "AA!A"}),
+        serde_json::json!({"session_id": session, "elf": [0, 1]}),
+    ] {
+        assert!(
+            serde_json::from_value::<DebugLoadDebugInfoParams>(bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+// Load result, worker command, reply and code keep their wire names
+// Method has its name, is no target operation route
+#[test]
+fn debug_info_load_result_command_reply_and_code_round_trip() {
+    let result = fixture(include_str!(
+        "../../../contracts/fixtures/res_debug_load_debug_info.json"
+    ));
+    let read: DebugLoadDebugInfoResult = serde_json::from_value(result["result"].clone()).unwrap();
+    assert_eq!(read.elf_bytes, 94448);
+    assert_eq!(serde_json::to_value(&read).unwrap(), result["result"]);
+    reads_with_an_extra_member::<DebugLoadDebugInfoResult>(
+        &result["result"],
+        "DebugLoadDebugInfoResult",
+    );
+
+    let text = include_str!("../../../contracts/fixtures/worker_cmd_load_debug_info.json");
+    let typed: CommandEnvelope = serde_json::from_str(text).unwrap();
+    assert_eq!(
+        typed.body,
+        WorkerCommand::LoadDebugInfo {
+            elf_path: "/srv/opi/state/images/.tmpQ7r2Lw".into()
+        }
+    );
+    assert_eq!(typed.version, WORKER_IPC_VERSION);
+    assert_eq!(
+        serde_json::to_value(&typed).unwrap(),
+        serde_json::from_str::<Value>(text).unwrap()
+    );
+
+    let text = include_str!("../../../contracts/fixtures/worker_reply_debug_info_loaded.json");
+    let typed: ReplyEnvelope = serde_json::from_str(text).unwrap();
+    assert_eq!(
+        typed.body,
+        WorkerReply::DebugInfoLoaded { elf_bytes: 94448 }
+    );
+    assert_eq!(
+        serde_json::to_value(&typed).unwrap(),
+        serde_json::from_str::<Value>(text).unwrap()
+    );
+
+    assert_eq!(
+        serde_json::to_value(WorkerErrorCode::InvalidDebugInfo).unwrap(),
+        "invalid_debug_info"
+    );
+    assert_eq!(Method::DebugLoadDebugInfo.name(), "debug.load_debug_info");
+    assert_eq!(
+        Method::from_name("debug.load_debug_info"),
+        Some(Method::DebugLoadDebugInfo)
+    );
+    assert_eq!(Method::DebugLoadDebugInfo.route(), None);
 }

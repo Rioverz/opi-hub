@@ -3,8 +3,8 @@
 use super::*;
 use crate::sessions::{CodeClass, ControlHolder, Disposition, code_class, disposition};
 use opi_protocol::{
-    Ack, ControlHold, DebugListRegistersResult, ErrorCode, ErrorReason, FlashResult,
-    HubStateReason, MemoryBlock, OwnerKind, RegisterValue, RpcErrorData, RttWritten,
+    Ack, ControlHold, DebugListRegistersResult, DebugLoadDebugInfoResult, ErrorCode, ErrorReason,
+    FlashResult, HubStateReason, MemoryBlock, OwnerKind, RegisterValue, RpcErrorData, RttWritten,
     WorkerDetachReason, WorkerErrorCode,
 };
 
@@ -40,7 +40,8 @@ pub(super) fn flash_affected(command: &WorkerCommand) -> (Option<u64>, Option<Fl
         | WorkerCommand::Status
         | WorkerCommand::RttAttach { .. }
         | WorkerCommand::RttPoll { .. }
-        | WorkerCommand::RttWrite { .. } => (None, None),
+        | WorkerCommand::RttWrite { .. }
+        | WorkerCommand::LoadDebugInfo { .. } => (None, None),
     }
 }
 
@@ -124,6 +125,12 @@ pub(super) fn render_reply(
                 warnings,
                 bytes_written: Some(bytes_written),
             }),
+            other => return Err(unexpected(&other)),
+        },
+        Method::DebugLoadDebugInfo => match reply {
+            WorkerReply::DebugInfoLoaded { elf_bytes } => {
+                encoded(&DebugLoadDebugInfoResult { elf_bytes })
+            }
             other => return Err(unexpected(&other)),
         },
         Method::SessionDetach => match reply {

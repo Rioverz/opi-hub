@@ -206,6 +206,10 @@ pub trait SessionWorker: Clone + Debug + Send {
     fn tag_session(&self, _session: SessionId) {}
     /// Mark worker hub-stopped (unscaled stop waits, test workers no-op)
     fn hub_stop(&self) {}
+    /// Keep file mapped by worker of that generation until it ends
+    ///
+    /// Test workers map nothing and drop it
+    fn keep_file(&self, _file: Box<dyn Send>, _generation: u64) {}
 }
 
 impl SessionWorker for WorkerSupervisor {
@@ -249,6 +253,10 @@ impl SessionWorker for WorkerSupervisor {
 
     fn tag_session(&self, session: SessionId) {
         self.tag_session(session);
+    }
+
+    fn keep_file(&self, file: Box<dyn Send>, generation: u64) {
+        self.keep_file(file, generation);
     }
 }
 

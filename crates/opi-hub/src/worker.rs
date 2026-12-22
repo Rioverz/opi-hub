@@ -134,7 +134,8 @@ fn timing_line(
             | WorkerReply::Detected { .. }
             | WorkerReply::WriteFault { .. }
             | WorkerReply::ReadFault { .. }
-            | WorkerReply::RttWritten { .. },
+            | WorkerReply::RttWritten { .. }
+            | WorkerReply::DebugInfoLoaded { .. },
         )
         | Err(
             WorkerError::QueueFull
@@ -471,6 +472,13 @@ enum Request {
     Shutdown {
         response: mpsc::Sender<Result<(), WorkerError>>,
     },
+    // File mapped by worker process of that generation
+    Keep {
+        file: Box<dyn Send>,
+        generation: u64,
+        // Wakes keeper when dropped (after file, also when unread)
+        done: mpsc::Sender<()>,
+    },
 }
 
 // Driver input (worker line, or wake to ask watch about cancel)
@@ -729,6 +737,25 @@ impl WorkerSupervisor {
 
     pub fn generation(&self) -> u64 {
         self.inner.generation.load(Ordering::Acquire)
+    }
+
+    /// Keep file until worker process of that generation ends
+    ///
+    /// Dropped once that process stopped or later file replaces it
+    /// Dropped at once for process already gone
+    /// Returns once driver took it and each dropped file is gone
+    pub(crate) fn keep_file(&self, file: Box<dyn Send>, generation: u64) {
+        let (done, taken) = mpsc::channel();
+        let request = Request::Keep {
+            file,
+            generation,
+            done,
+        };
+        // Closed driver has stopped its worker, file drops here
+        if self.inner.sender.send(request).is_ok() {
+            // Ends too when stopping driver drops request unread
+            let _ = taken.recv();
+        }
     }
 
     pub fn request(&self, command: WorkerCommand) -> Result<WorkerReply, WorkerError> {
@@ -1276,7 +1303,8 @@ impl MemoryKind {
             | WorkerCommand::Status
             | WorkerCommand::RttAttach { .. }
             | WorkerCommand::RttPoll { .. }
-            | WorkerCommand::RttWrite { .. } => Self::Other,
+            | WorkerCommand::RttWrite { .. }
+            | WorkerCommand::LoadDebugInfo { .. } => Self::Other,
         }
     }
 }
@@ -1364,7 +1392,8 @@ fn reply_result(reply: ReplyEnvelope, memory: MemoryKind) -> Result<WorkerReply,
         | WorkerReply::Status { .. }
         | WorkerReply::RttAttached { .. }
         | WorkerReply::RttData { .. }
-        | WorkerReply::RttWritten { .. }) => Ok(body),
+        | WorkerReply::RttWritten { .. }
+        | WorkerReply::DebugInfoLoaded { .. }) => Ok(body),
     }
 }
 

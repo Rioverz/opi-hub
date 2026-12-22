@@ -762,7 +762,8 @@ fn read_effect(kind: Method) -> ReadEffect {
         | Method::GdbInfo
         | Method::RttSubscribe
         | Method::RttUnsubscribe
-        | Method::RttRead => ReadEffect::None,
+        | Method::RttRead
+        | Method::DebugLoadDebugInfo => ReadEffect::None,
     }
 }
 

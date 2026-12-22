@@ -129,6 +129,9 @@ pub(crate) fn every_worker_command() -> Vec<WorkerCommand> {
             address: 0x0800_0000,
             length: 0x800,
         },
+        WorkerCommand::LoadDebugInfo {
+            elf_path: "no-such-file.elf".into(),
+        },
     ]
 }
 
@@ -165,5 +168,6 @@ pub(crate) fn worker_command_place(command: &WorkerCommand) -> usize {
         WorkerCommand::RttPoll { .. } => 25,
         WorkerCommand::RttWrite { .. } => 26,
         WorkerCommand::FlashEraseRange { .. } => 27,
+        WorkerCommand::LoadDebugInfo { .. } => 28,
     }
 }

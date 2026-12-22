@@ -29,20 +29,22 @@ mod worker_flags;
 
 pub use bounds::{
     CONNECT_BOUND, CallBound, GDB_FIRST_PACKET_BOUND, GDB_REFUSAL_ACK_BOUND, GDB_WRITE_STALL_BOUND,
-    HubBounds, SESSION_LOG_EXIT_WAIT, STOP_NOTICE_WAIT, STOP_REPLY_WAIT, TransferClock,
-    WORKER_KILL_BOUND, WORKER_START_BOUND, WRITE_CHUNK_BYTES, call_ceiling, honours_start_within,
+    HubBounds, MAX_REQUEST_MESSAGE_BYTES, SESSION_LOG_EXIT_WAIT, STOP_NOTICE_WAIT, STOP_REPLY_WAIT,
+    TransferClock, WORKER_KILL_BOUND, WORKER_START_BOUND, WRITE_CHUNK_BYTES, call_ceiling,
+    honours_start_within,
 };
 pub use budgets::{BUDGETS_VERSION, FlashBudget, MethodBudget, MethodBudgets};
 pub use call::{
     Call, DebugClearBreakpoint, DebugClearWatchpoint, DebugHalt, DebugListRegisters,
-    DebugReadMemory, DebugReadRegister, DebugReset, DebugResetHalt, DebugRun, DebugSetBreakpoint,
-    DebugSetWatchpoint, DebugStep, DebugWriteMemory, DebugWriteRegister, FlashErase, FlashProgram,
-    FlashProgress, GdbInfo, GetSessionStatus, HubNegotiate, HubStatus, HubStop, HubStopping,
-    Notice, Notification, ProbeList, ProbeTemperature, ProbeVtref, RttRead, RttSubscribe,
-    RttUnsubscribe, RttWrite, SessionAcquireControl, SessionAttach, SessionCapabilities,
-    SessionControlChanged, SessionDetach, SessionFileLine, SessionForceControl, SessionList,
-    SessionOperation, SessionReleaseControl, SessionStateChanged, SessionSubscribe,
-    SessionSubscriptionOverflowed, SessionTargetRecovered, TargetList, TargetResolve, TargetSearch,
+    DebugLoadDebugInfo, DebugReadMemory, DebugReadRegister, DebugReset, DebugResetHalt, DebugRun,
+    DebugSetBreakpoint, DebugSetWatchpoint, DebugStep, DebugWriteMemory, DebugWriteRegister,
+    FlashErase, FlashProgram, FlashProgress, GdbInfo, GetSessionStatus, HubNegotiate, HubStatus,
+    HubStop, HubStopping, Notice, Notification, ProbeList, ProbeTemperature, ProbeVtref, RttRead,
+    RttSubscribe, RttUnsubscribe, RttWrite, SessionAcquireControl, SessionAttach,
+    SessionCapabilities, SessionControlChanged, SessionDetach, SessionFileLine,
+    SessionForceControl, SessionList, SessionOperation, SessionReleaseControl, SessionStateChanged,
+    SessionSubscribe, SessionSubscriptionOverflowed, SessionTargetRecovered, TargetList,
+    TargetResolve, TargetSearch,
 };
 pub use control::{ControlHold, ForceApproval, OwnerKind, Principal};
 pub use deadlines::{
@@ -53,9 +55,10 @@ pub use deadlines::{
 };
 pub use debug::{
     AccessWidth, Ack, DebugAddressParams, DebugHaltParams, DebugListRegistersResult,
-    DebugReadMemoryParams, DebugReadRegisterParams, DebugSetBreakpointParams,
-    DebugSetWatchpointParams, DebugWriteMemoryParams, DebugWriteRegisterParams, MemoryBlock,
-    RegisterValue, UnknownAccessWidth,
+    DebugLoadDebugInfoParams, DebugLoadDebugInfoResult, DebugReadMemoryParams,
+    DebugReadRegisterParams, DebugSetBreakpointParams, DebugSetWatchpointParams,
+    DebugWriteMemoryParams, DebugWriteRegisterParams, MemoryBlock, RegisterValue,
+    UnknownAccessWidth,
 };
 pub use error::{
     CapabilityWord, DebugUnit, DetectionReason, DetectionWord, ErrorAction, ErrorCode, ErrorOrigin,

@@ -7,7 +7,8 @@ use std::time::Duration;
 use opi_protocol::{
     AccessWidth, Ack, BreakpointKind, Call, Capabilities, ControlOwner, DebugAddressParams,
     DebugClearBreakpoint, DebugClearWatchpoint, DebugHalt, DebugHaltParams, DebugListRegisters,
-    DebugListRegistersResult, DebugReadMemory, DebugReadMemoryParams, DebugReadRegister,
+    DebugListRegistersResult, DebugLoadDebugInfo, DebugLoadDebugInfoParams,
+    DebugLoadDebugInfoResult, DebugReadMemory, DebugReadMemoryParams, DebugReadRegister,
     DebugReadRegisterParams, DebugReset, DebugResetHalt, DebugRun, DebugSetBreakpoint,
     DebugSetBreakpointParams, DebugSetWatchpoint, DebugSetWatchpointParams, DebugStep,
     DebugWriteMemory, DebugWriteMemoryParams, DebugWriteRegister, DebugWriteRegisterParams,
@@ -292,6 +293,22 @@ impl<'client> Session<'client> {
     pub async fn clear_watchpoint(&self, address: u64) -> Result<Ack, ClientError> {
         self.mutate::<DebugClearWatchpoint>(self.address_params(address))
             .await
+    }
+
+    /// Load debug info of ELF file for this session
+    ///
+    /// Replaces earlier one (refused ELF keeps it)
+    /// Gone after detach or worker restart, load again then
+    pub async fn load_debug_info(
+        &self,
+        elf: &[u8],
+    ) -> Result<DebugLoadDebugInfoResult, ClientError> {
+        let params = DebugLoadDebugInfoParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            elf: elf.to_vec(),
+        };
+        self.mutate::<DebugLoadDebugInfo>(params).await
     }
 
     /// Program flash image

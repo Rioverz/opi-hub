@@ -708,7 +708,7 @@ fn answers_live(answer: Answer) -> bool {
 // opi-hub on another patch of our API version is live
 #[test]
 fn a_hub_on_a_compatible_api_version_answers_hub_status() {
-    assert!(answers_live(Answer::Status("0.2.9")));
+    assert!(answers_live(Answer::Status("0.3.9")));
 }
 
 // Live hub with only api_version and an unknown member still answers

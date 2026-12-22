@@ -40,6 +40,7 @@ pub enum Method {
     DebugClearBreakpoint,
     DebugSetWatchpoint,
     DebugClearWatchpoint,
+    DebugLoadDebugInfo,
     FlashProgram,
     FlashErase,
     GdbInfo,
@@ -51,7 +52,7 @@ pub enum Method {
 
 impl Method {
     /// Every method in contract order
-    pub const ALL: [Method; 40] = [
+    pub const ALL: [Method; 41] = [
         Self::HubStatus,
         Self::HubNegotiate,
         Self::HubStop,
@@ -85,6 +86,7 @@ impl Method {
         Self::DebugClearBreakpoint,
         Self::DebugSetWatchpoint,
         Self::DebugClearWatchpoint,
+        Self::DebugLoadDebugInfo,
         Self::FlashProgram,
         Self::FlashErase,
         Self::GdbInfo,
@@ -130,6 +132,7 @@ impl Method {
             Self::DebugClearBreakpoint => "debug.clear_breakpoint",
             Self::DebugSetWatchpoint => "debug.set_watchpoint",
             Self::DebugClearWatchpoint => "debug.clear_watchpoint",
+            Self::DebugLoadDebugInfo => "debug.load_debug_info",
             Self::FlashProgram => "flash.program",
             Self::FlashErase => "flash.erase",
             Self::GdbInfo => "gdb.info",

@@ -777,7 +777,7 @@ fn every_method_s_member_names_are_the_contract_s() {
             }
         }
     }
-    assert_eq!((none, some, labelled), (6, 34, 19));
+    assert_eq!((none, some, labelled), (6, 35, 20));
 }
 
 // hub.stop bad params refused -32602, unnegotiated -32014
@@ -1489,10 +1489,11 @@ fn negotiate_accepts_exactly_the_caret_compatible_versions() {
     let status = call(&state, &mut negotiated, "hub.status", None);
     assert_eq!(status["result"]["api_version"], RPC_API_VERSION);
     for (version, accepted) in [
-        ("0.2.0", true),
-        ("0.2.7", true),
+        ("0.3.0", true),
+        ("0.3.7", true),
         ("1.0.0", false),
-        ("0.3.0", false),
+        ("0.4.0", false),
+        ("0.2.0", false),
         ("0.1.0", false),
         ("0.0.9", false),
         ("", false),
@@ -1575,7 +1576,7 @@ fn every_honouring_method_refuses_a_zero_start_deadline() {
         .into_iter()
         .filter(|method| opi_protocol::honours_start_within(*method))
         .collect();
-    assert_eq!(honouring.len(), 18, "{honouring:?}");
+    assert_eq!(honouring.len(), 19, "{honouring:?}");
     for method in honouring {
         let text = json!({
             "jsonrpc": "2.0",

@@ -183,6 +183,7 @@ fn probe_code(code: WorkerErrorCode) -> bool {
         | WorkerErrorCode::FlashFailed
         | WorkerErrorCode::FlashGateRejected
         | WorkerErrorCode::ImageStagingFailed
+        | WorkerErrorCode::InvalidDebugInfo
         | WorkerErrorCode::InvalidImageEncoding
         | WorkerErrorCode::InvalidWorkerState
         | WorkerErrorCode::NotAttached

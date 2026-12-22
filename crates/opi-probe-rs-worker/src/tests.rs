@@ -3067,6 +3067,7 @@ fn only_reads_and_status_keep_the_erase_mark() {
                 | WorkerCommand::ReadRegister { .. }
                 | WorkerCommand::ListRegisters
                 | WorkerCommand::DescribeTarget
+                | WorkerCommand::LoadDebugInfo { .. }
         );
         assert_eq!(
             crate::adapter::keeps_erase_mark(command),
@@ -4774,4 +4775,147 @@ fn a_kept_erase_has_no_warning() {
     assert_eq!(calls, [(0, true)]);
     let warnings = flash_warnings(reply);
     assert!(warnings.is_empty());
+}
+
+// ELF32 header size and section header size (ELF spec)
+const ELF32_HEADER_BYTES: usize = 52;
+const ELF32_SECTION_BYTES: usize = 40;
+// Section name table of minimal ELF (null name, then its own name)
+const SHSTRTAB: &[u8] = b"\0.shstrtab\0";
+
+// Minimal little-endian ARM ELF32: header, null section, .shstrtab
+// No DWARF, pad bytes after string table set file length
+fn minimal_elf(pad: usize) -> Vec<u8> {
+    const SHT_STRTAB: u32 = 3;
+    const EM_ARM: u16 = 40;
+    const ET_EXEC: u16 = 2;
+    let section_offset = (ELF32_HEADER_BYTES + SHSTRTAB.len() + pad).next_multiple_of(4);
+    let mut elf = vec![0x7f, b'E', b'L', b'F', 1, 1, 1];
+    elf.resize(16, 0);
+    elf.extend_from_slice(&ET_EXEC.to_le_bytes());
+    elf.extend_from_slice(&EM_ARM.to_le_bytes());
+    elf.extend_from_slice(&1_u32.to_le_bytes());
+    elf.extend_from_slice(&0_u32.to_le_bytes()); // entry
+    elf.extend_from_slice(&0_u32.to_le_bytes()); // program headers
+    elf.extend_from_slice(&u32::try_from(section_offset).unwrap().to_le_bytes());
+    elf.extend_from_slice(&0x0500_0000_u32.to_le_bytes()); // EABI 5
+    elf.extend_from_slice(&u16::try_from(ELF32_HEADER_BYTES).unwrap().to_le_bytes());
+    elf.extend_from_slice(&32_u16.to_le_bytes());
+    elf.extend_from_slice(&0_u16.to_le_bytes());
+    elf.extend_from_slice(&u16::try_from(ELF32_SECTION_BYTES).unwrap().to_le_bytes());
+    elf.extend_from_slice(&2_u16.to_le_bytes());
+    elf.extend_from_slice(&1_u16.to_le_bytes());
+    assert_eq!(elf.len(), ELF32_HEADER_BYTES);
+    elf.extend_from_slice(SHSTRTAB);
+    elf.resize(section_offset, 0);
+    elf.resize(section_offset + ELF32_SECTION_BYTES, 0);
+    for word in [
+        1,
+        SHT_STRTAB,
+        0,
+        0,
+        u32::try_from(ELF32_HEADER_BYTES).unwrap(),
+        u32::try_from(SHSTRTAB.len()).unwrap(),
+        0,
+        0,
+        1,
+        0,
+    ] {
+        elf.extend_from_slice(&word.to_le_bytes());
+    }
+    elf
+}
+
+// File in temp folder holding bytes, its path text and length
+fn written(tag: &str, bytes: &[u8]) -> (std::path::PathBuf, String, u64) {
+    let path = crate::test_support::temp_path(tag);
+    std::fs::write(&path, bytes).unwrap();
+    let text = path.to_str().unwrap().to_owned();
+    (path, text, u64::try_from(bytes.len()).unwrap())
+}
+
+fn held_bytes(adapter: &ProbeRsAdapter) -> Option<u64> {
+    adapter.debug_info.as_ref().map(|held| held.elf_bytes)
+}
+
+fn load_debug_info(adapter: &mut ProbeRsAdapter, elf_path: &str) -> WorkerReply {
+    adapter.execute(WorkerCommand::LoadDebugInfo {
+        elf_path: elf_path.to_owned(),
+    })
+}
+
+// Good ELF is held, refused ones keep it, later ELF replaces it,
+// missing file is staging failure, and detach drops it
+#[test]
+fn a_debug_info_load_is_held_kept_on_refusal_replaced_and_dropped_on_detach() {
+    let (first, first_path, first_len) = written("debug-info-first", &minimal_elf(64));
+    let (second, second_path, second_len) = written("debug-info-second", &minimal_elf(900));
+    let (junk, junk_path, _) = written("debug-info-junk", b"not an ELF file at all");
+    let missing = crate::test_support::temp_path("debug-info-missing");
+    assert_ne!(first_len, second_len);
+    let mut adapter = ProbeRsAdapter {
+        session: Some(fake_session("STM32F072RB")),
+        ..Default::default()
+    };
+    assert_eq!(
+        load_debug_info(&mut adapter, &first_path),
+        WorkerReply::DebugInfoLoaded {
+            elf_bytes: first_len
+        }
+    );
+    assert_eq!(held_bytes(&adapter), Some(first_len));
+
+    let (code, knowledge, message) = refusal(load_debug_info(&mut adapter, &junk_path));
+    assert_eq!(code, WorkerErrorCode::InvalidDebugInfo, "{message}");
+    assert_eq!(knowledge, TargetStateKnowledge::Known);
+    assert!(!message.is_empty());
+    assert_eq!(held_bytes(&adapter), Some(first_len));
+
+    assert_eq!(
+        load_debug_info(&mut adapter, &second_path),
+        WorkerReply::DebugInfoLoaded {
+            elf_bytes: second_len
+        }
+    );
+    assert_eq!(held_bytes(&adapter), Some(second_len));
+
+    let (code, knowledge, message) =
+        refusal(load_debug_info(&mut adapter, missing.to_str().unwrap()));
+    assert_eq!(code, WorkerErrorCode::ImageStagingFailed, "{message}");
+    assert_eq!(knowledge, TargetStateKnowledge::Known);
+    assert_eq!(held_bytes(&adapter), Some(second_len));
+
+    adapter.execute(WorkerCommand::Detach);
+    assert_eq!(held_bytes(&adapter), None);
+    // Worker never deletes the file it read
+    assert!(first.exists() && second.exists() && junk.exists());
+    for path in [first, second, junk] {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+// Released adapter holds no debug info
+#[test]
+fn a_released_adapter_holds_no_debug_info() {
+    let (elf, elf_path, elf_len) = written("debug-info-release", &minimal_elf(8));
+    let mut adapter = ProbeRsAdapter {
+        session: Some(fake_session("STM32F072RB")),
+        ..Default::default()
+    };
+    load_debug_info(&mut adapter, &elf_path);
+    assert_eq!(held_bytes(&adapter), Some(elf_len));
+    adapter.release();
+    assert_eq!(held_bytes(&adapter), None);
+    let _ = std::fs::remove_file(elf);
+}
+
+// Load with no attached session answers not_attached, holds nothing
+#[test]
+fn a_debug_info_load_with_no_session_is_not_attached() {
+    let (elf, elf_path, _) = written("debug-info-detached", &minimal_elf(8));
+    let mut adapter = ProbeRsAdapter::default();
+    let (code, _, message) = refusal(load_debug_info(&mut adapter, &elf_path));
+    assert_eq!(code, WorkerErrorCode::NotAttached, "{message}");
+    assert_eq!(held_bytes(&adapter), None);
+    let _ = std::fs::remove_file(elf);
 }

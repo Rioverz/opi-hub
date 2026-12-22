@@ -170,6 +170,20 @@
         ],
         "type": "object"
       },
+      "DebugInfoLoaded": {
+        "additionalProperties": false,
+        "properties": {
+          "elf_bytes": {
+            "description": "length of the ELF file read",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "elf_bytes"
+        ],
+        "type": "object"
+      },
       "DetachResult": {
         "description": "Result of session.detach. Once accepted, a detach always releases the session; a failure after that is a released_unknown result with a reason, never an error.",
         "oneOf": [
@@ -1545,7 +1559,7 @@
   "info": {
     "description": "opi-hub public contract. JSON-RPC 2.0 over WebSocket. Server->client notifications are in x-notifications.",
     "title": "opi-hub API",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "methods": [
     {
@@ -3902,6 +3916,100 @@
         {
           "code": -32031,
           "message": "No free hardware breakpoint or watchpoint unit."
+        }
+      ],
+      "name": "debug.load_debug_info",
+      "params": [
+        {
+          "name": "params",
+          "required": true,
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "client_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "elf": {
+                "contentEncoding": "base64",
+                "description": "base64-encoded bytes",
+                "type": "string"
+              },
+              "session_id": {
+                "$ref": "#/components/schemas/SessionId"
+              }
+            },
+            "required": [
+              "session_id",
+              "elf"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DebugInfoLoaded"
+        }
+      },
+      "summary": "Load the debug info of an ELF file for this session. The session keeps it until session.detach or until its worker restarts; after a restart load it again. A later load replaces it. A file the debug engine cannot parse is refused -32012 (data.code invalid_debug_info) and the debug info loaded before stays. The ELF is not compared with the target's flash: load the ELF of the image the target runs. While a client holds the control lease only that client may call it; with no holder it runs as a one-shot. One request message is at most 16 MiB (16777216 bytes); base64 grows bytes by 4/3, so elf holds about 12 MiB."
+    },
+    {
+      "errors": [
+        {
+          "code": -32602,
+          "message": "Invalid method parameters."
+        },
+        {
+          "code": -32012,
+          "message": "The operation is invalid in the current session state."
+        },
+        {
+          "code": -32011,
+          "message": "The control lease is not held by this client."
+        },
+        {
+          "code": -32010,
+          "message": "The probe transport dropped."
+        },
+        {
+          "code": -32017,
+          "message": "Debug-link recovery is in progress."
+        },
+        {
+          "code": -32016,
+          "message": "The call may have affected the target; the outcome is unverified."
+        },
+        {
+          "code": -32022,
+          "message": "The operation was cancelled."
+        },
+        {
+          "code": -32023,
+          "message": "The operation exceeded its deadline."
+        },
+        {
+          "code": -32024,
+          "message": "Too many calls with a start deadline wait for the session's running command."
+        },
+        {
+          "code": -32025,
+          "message": "The supervised worker crashed; session was rebuilt."
+        },
+        {
+          "code": -32029,
+          "message": "The target is locked; it refuses debug access."
+        },
+        {
+          "code": -32030,
+          "message": "The target refused the memory or register access."
+        },
+        {
+          "code": -32031,
+          "message": "No free hardware breakpoint or watchpoint unit."
         },
         {
           "code": -32019,
@@ -3998,7 +4106,7 @@
           "$ref": "#/components/schemas/FlashResult"
         }
       },
-      "summary": "Program an ELF/HEX/raw image through probe-rs. Raw requires an explicit base address. Emits flash.progress; returns the final result. A program that finished (and verified, when asked) resets the core and leaves it running. An ELF image whose header (class, encoding, machine) is not one any of the session's core types runs, or whose Arm build attributes name an architecture the session's core cannot run, is refused -32019 before any erase. A session whose status has no flash_step_ms is refused -32021 (data.code no_flash_step) before the worker is asked. A session target from a user target file that fails a static check is refused -32019 (data.code user_file_check_failed, data.checks every failing check, data.check the first) unless accept_failed_checks names the target and every failing check; the acceptance holds for this request only."
+      "summary": "Program an ELF/HEX/raw image through probe-rs. Raw requires an explicit base address. Emits flash.progress; returns the final result. A program that finished (and verified, when asked) resets the core and leaves it running. An ELF image whose header (class, encoding, machine) is not one any of the session's core types runs, or whose Arm build attributes name an architecture the session's core cannot run, is refused -32019 before any erase. A session whose status has no flash_step_ms is refused -32021 (data.code no_flash_step) before the worker is asked. One request message is at most 16 MiB (16777216 bytes); base64 grows bytes by 4/3, so image holds about 12 MiB. A session target from a user target file that fails a static check is refused -32019 (data.code user_file_check_failed, data.checks every failing check, data.check the first) unless accept_failed_checks names the target and every failing check; the acceptance holds for this request only."
     },
     {
       "errors": [
@@ -5434,6 +5542,24 @@
                 "const": "fix_request"
               },
               "code": {
+                "const": "invalid_debug_info"
+              },
+              "target_state_uncertain": {
+                "const": false
+              }
+            },
+            "required": [
+              "code",
+              "action",
+              "target_state_uncertain"
+            ]
+          },
+          {
+            "properties": {
+              "action": {
+                "const": "fix_request"
+              },
+              "code": {
                 "const": "invalid_image_encoding"
               },
               "target_state_uncertain": {
@@ -6266,6 +6392,25 @@
             }
           ],
           "reason": "image_staging_failed",
+          "uncertainty": "false"
+        },
+        {
+          "action": "fix_request",
+          "members": [
+            {
+              "name": "detail",
+              "required": false
+            },
+            {
+              "name": "address",
+              "required": false
+            },
+            {
+              "name": "completed_bytes",
+              "required": false
+            }
+          ],
+          "reason": "invalid_debug_info",
           "uncertainty": "false"
         },
         {
@@ -7177,6 +7322,21 @@
                 "const": "stop"
               },
               "code": {
+                "const": "invalid_debug_info"
+              }
+            },
+            "required": [
+              "code",
+              "action",
+              "target_state_uncertain"
+            ]
+          },
+          {
+            "properties": {
+              "action": {
+                "const": "stop"
+              },
+              "code": {
                 "const": "invalid_image_encoding"
               }
             },
@@ -7893,6 +8053,17 @@
               "required": false
             }
           ],
+          "reason": "invalid_debug_info",
+          "uncertainty": "by_knowledge"
+        },
+        {
+          "action": "stop",
+          "members": [
+            {
+              "name": "detail",
+              "required": false
+            }
+          ],
           "reason": "invalid_image_encoding",
           "uncertainty": "by_knowledge"
         },
@@ -8457,6 +8628,24 @@
               },
               "code": {
                 "const": "image_staging_failed"
+              },
+              "target_state_uncertain": {
+                "const": true
+              }
+            },
+            "required": [
+              "code",
+              "action",
+              "target_state_uncertain"
+            ]
+          },
+          {
+            "properties": {
+              "action": {
+                "const": "check_target"
+              },
+              "code": {
+                "const": "invalid_debug_info"
               },
               "target_state_uncertain": {
                 "const": true
@@ -9143,6 +9332,33 @@
             }
           ],
           "reason": "image_staging_failed",
+          "uncertainty": "true"
+        },
+        {
+          "action": "check_target",
+          "members": [
+            {
+              "name": "detail",
+              "required": false
+            },
+            {
+              "name": "address",
+              "required": false
+            },
+            {
+              "name": "completed_bytes",
+              "required": false
+            },
+            {
+              "name": "next_step",
+              "required": false
+            },
+            {
+              "name": "last_progress",
+              "required": false
+            }
+          ],
+          "reason": "invalid_debug_info",
           "uncertainty": "true"
         },
         {
@@ -11651,5 +11867,5 @@
       "message": "Internal JSON-RPC error."
     }
   ],
-  "x-worker-ipc-version": 19
+  "x-worker-ipc-version": 20
 }

@@ -3,7 +3,7 @@
   "jsonrpc": "2.0",
   "result": {
     "accepted": true,
-    "api_version": "0.2.0",
+    "api_version": "0.3.0",
     "budgets": {
       "budgets_version": 1,
       "methods": [
@@ -164,6 +164,11 @@
           "restarts_on_progress": false
         },
         {
+          "budget_ms": 146070,
+          "method": "debug.load_debug_info",
+          "restarts_on_progress": false
+        },
+        {
           "budget_ms": 141070,
           "flash": {
             "added_ms": 135070,
@@ -208,7 +213,7 @@
         }
       ]
     },
-    "min_client_api_version": "0.2.0",
+    "min_client_api_version": "0.3.0",
     "start_within": true
   }
 }

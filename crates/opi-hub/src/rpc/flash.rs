@@ -49,7 +49,7 @@ impl ImageDir {
     }
 
     // Folder path (a hub with no state folder makes its own once)
-    fn path(&self) -> Result<PathBuf, WorkerError> {
+    pub(super) fn path(&self) -> Result<PathBuf, WorkerError> {
         let folder = if let Some(folder) = self.folder.get() {
             folder
         } else {
@@ -71,7 +71,7 @@ impl ImageDir {
 pub(super) struct StagedImage {
     // Taken only by drop
     file: Option<TempPath>,
-    path: String,
+    pub(super) path: String,
     bytes: u64,
     runs: Vec<ImageRun>,
 }
@@ -222,6 +222,7 @@ impl FlashJob {
             received,
             cutoff,
             Some(bytes),
+            None,
         )
     }
 }
@@ -243,30 +244,18 @@ pub(super) fn program_job(caller: Caller<'_>, request: RpcRequest) -> Dispatched
         erase_token: None,
         acceptance: Some(acceptance),
     });
-    let Some(session) = session_id(params) else {
-        return invalid_params(id, "session_id required").into();
-    };
-    let state = caller.state.clone();
-    let credential = caller.credential.clone();
-    let method = caller.method;
-    let cutoff = caller.cutoff;
-    let received = std::time::Instant::now();
-    let reply_id = id.clone();
-    Dispatched::Blocking {
-        id,
-        job: Box::new(move || {
-            Blocked::Reply(job.run_with(
-                &state,
-                &credential,
-                method,
-                reply_id,
-                session,
-                received,
-                grant.as_ref(),
-                cutoff,
-            ))
-        }),
-    }
+    super::operation::session_job(caller, id, params, move |call| {
+        job.run_with(
+            &call.state,
+            &call.credential,
+            call.method,
+            call.id,
+            call.session,
+            call.received,
+            grant.as_ref(),
+            call.cutoff,
+        )
+    })
 }
 
 // base_address absent or null for elf and hex, required for raw

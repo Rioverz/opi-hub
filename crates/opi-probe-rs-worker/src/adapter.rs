@@ -26,6 +26,7 @@ use crate::core_state::{
     watchpoint_units, with_core, with_core_read, with_core_reset_halt, with_core_settle,
     with_core_wait,
 };
+use crate::debug_info::{self, LoadedDebugInfo};
 use crate::detach::detach;
 use crate::discovery::{select_one, usb_probe};
 use crate::failure::{
@@ -169,7 +170,8 @@ pub(crate) fn reset_block(command: &WorkerCommand, held: Option<u64>) -> Option<
         | WorkerCommand::Status
         | WorkerCommand::RttAttach { .. }
         | WorkerCommand::RttPoll { .. }
-        | WorkerCommand::RttWrite { .. } => None,
+        | WorkerCommand::RttWrite { .. }
+        | WorkerCommand::LoadDebugInfo { .. } => None,
     }
 }
 
@@ -207,7 +209,8 @@ pub(crate) fn forgets_last_rtt_block(command: &WorkerCommand) -> bool {
         | WorkerCommand::Status
         | WorkerCommand::RttAttach { .. }
         | WorkerCommand::RttPoll { .. }
-        | WorkerCommand::RttWrite { .. } => false,
+        | WorkerCommand::RttWrite { .. }
+        | WorkerCommand::LoadDebugInfo { .. } => false,
     }
 }
 
@@ -220,7 +223,8 @@ pub(crate) fn keeps_erase_mark(command: &WorkerCommand) -> bool {
         | WorkerCommand::ReadMemory { .. }
         | WorkerCommand::ReadRegister { .. }
         | WorkerCommand::ListRegisters
-        | WorkerCommand::DescribeTarget => true,
+        | WorkerCommand::DescribeTarget
+        | WorkerCommand::LoadDebugInfo { .. } => true,
         WorkerCommand::Attach { .. }
         | WorkerCommand::Detach
         | WorkerCommand::FlashProgram { .. }
@@ -263,6 +267,8 @@ pub(crate) struct ProbeRsAdapter {
     pub(crate) reset_latch: ResetLatch,
     // Main ranges a whole-main erase left blank, until a command that may change flash
     pub(crate) erased: Option<Vec<Range<u64>>>,
+    // Debug info of last loaded ELF (dropped with session)
+    pub(crate) debug_info: Option<LoadedDebugInfo>,
     // Bench lag before the named command (lag-hook builds only)
     #[cfg(feature = "lag-hook")]
     pub(crate) lag: Option<(String, std::time::Duration)>,
@@ -324,6 +330,7 @@ impl WorkerAdapter for ProbeRsAdapter {
                     |session| detach(session, watchpoints),
                 );
                 self.session = None;
+                self.debug_info = None;
                 self.watchpoint_units = 0;
                 reply
             }
@@ -364,6 +371,7 @@ impl WorkerAdapter for ProbeRsAdapter {
             detach(session, watchpoints);
         }
         self.session = None;
+        self.debug_info = None;
         self.watchpoint_units = 0;
         self.rtt = None;
         self.erased = None;
@@ -674,6 +682,9 @@ impl ProbeRsAdapter {
             }
             WorkerCommand::RttWrite { channel, data } => {
                 rtt::write(session, &mut self.rtt, channel, &data)
+            }
+            WorkerCommand::LoadDebugInfo { elf_path } => {
+                debug_info::load(&mut self.debug_info, &elf_path)
             }
             WorkerCommand::Hello { .. }
             | WorkerCommand::Attach { .. }

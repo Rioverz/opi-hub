@@ -465,7 +465,8 @@ impl WorkerScript {
             | WorkerCommand::Status
             | WorkerCommand::RttAttach { .. }
             | WorkerCommand::RttPoll { .. }
-            | WorkerCommand::RttWrite { .. } => None,
+            | WorkerCommand::RttWrite { .. }
+            | WorkerCommand::LoadDebugInfo { .. } => None,
         }
     }
 
@@ -516,7 +517,8 @@ impl WorkerScript {
             | WorkerCommand::Status
             | WorkerCommand::RttAttach { .. }
             | WorkerCommand::RttPoll { .. }
-            | WorkerCommand::RttWrite { .. } => false,
+            | WorkerCommand::RttWrite { .. }
+            | WorkerCommand::LoadDebugInfo { .. } => false,
         }
     }
 
@@ -690,6 +692,9 @@ impl SessionWorker for ScriptedWorker {
         if let WorkerCommand::RttWrite { channel, data } = &command {
             return self.script.rtt_write(*channel, data.as_slice().len());
         }
+        if let WorkerCommand::LoadDebugInfo { elf_path } = &command {
+            return debug_info_loaded(elf_path);
+        }
         if let WorkerCommand::Detect { transport } = command {
             return Ok(WorkerReply::Detected {
                 target: self.script.detection()?,
@@ -763,6 +768,20 @@ impl SessionWorker for ScriptedWorker {
     }
 }
 
+// Load answer with file length (no parse, any readable file loads)
+fn debug_info_loaded(elf_path: &str) -> Result<WorkerReply, WorkerError> {
+    match std::fs::metadata(elf_path) {
+        Ok(file) => Ok(WorkerReply::DebugInfoLoaded {
+            elf_bytes: file.len(),
+        }),
+        Err(error) => Err(WorkerError::Typed {
+            code: WorkerErrorCode::ImageStagingFailed,
+            message: format!("debug info file not read: {error}"),
+            target_state_uncertain: TargetStateKnowledge::Known,
+        }),
+    }
+}
+
 // Stop reason as production worker reports it
 fn stop_reason(command: &WorkerCommand) -> Option<StopReason> {
     match command {
@@ -793,7 +812,8 @@ fn stop_reason(command: &WorkerCommand) -> Option<StopReason> {
         | WorkerCommand::Status
         | WorkerCommand::RttAttach { .. }
         | WorkerCommand::RttPoll { .. }
-        | WorkerCommand::RttWrite { .. } => None,
+        | WorkerCommand::RttWrite { .. }
+        | WorkerCommand::LoadDebugInfo { .. } => None,
     }
 }
 

@@ -29,9 +29,9 @@ CONTRACTS = ROOT / "contracts"
 SCHEMAS = CONTRACTS / "schemas"
 FIXTURES = CONTRACTS / "fixtures"
 
-API_VERSION = "0.2.0"          # RPC_API_VERSION, pre-1.0 caret (docs/CONTRACTS.md section 2)
+API_VERSION = "0.3.0"          # RPC_API_VERSION, pre-1.0 caret (docs/CONTRACTS.md section 2)
 JSONRPC_VERSION = "2.0"
-WORKER_IPC_VERSION = 19
+WORKER_IPC_VERSION = 20
 # Largest kHz whose Hz fit 32 bits (MAX_SPEED_KHZ in opi-protocol)
 MAX_SPEED_KHZ = 4294967
 OPENRPC_SPEC = "1.3.2"
@@ -50,6 +50,9 @@ HALT_TIMEOUT = {"type": "integer", "minimum": 0, "maximum": 4750,
                 "description": "probe wait in ms, 1000 when absent; never past opi-hub's 5 s halt envelope"}
 BYTES_B64 = {"type": "string", "contentEncoding": "base64",
              "description": "base64-encoded bytes"}
+# Same value as MAX_REQUEST_MESSAGE_BYTES in opi-protocol
+REQUEST_LIMIT = ("One request message is at most 16 MiB (16777216 bytes); "
+                 "base64 grows bytes by 4/3, so {} holds about 12 MiB.")
 IMAGE_FORMATS = ["elf", "hex", "raw"]
 FLASH_OUTCOMES = ["programmed", "verified", "verify_failed", "erased"]
 BREAKPOINT_KINDS = ["hardware", "software"]
@@ -133,7 +136,7 @@ WORKER_DETACH_REASONS = ["resume_failed", "state_read_failed",
 WORKER_ERROR_CODES = [
     "access_fault", "already_attached", "ambiguous_main_flash",
     "breakpoint_cleanup_failed", "core_not_halted", "core_state_unknown", "flash_erase_failed",
-    "flash_failed", "flash_gate_rejected", "image_staging_failed",
+    "flash_failed", "flash_gate_rejected", "image_staging_failed", "invalid_debug_info",
     "invalid_image_encoding", "invalid_worker_state", "not_attached",
     "probe_disconnected", "probe_failed", "probe_open_failed", "probe_selection_required",
     "read_failed", "rtt_ambiguous", "rtt_channel_missing", "rtt_corrupted", "rtt_not_attached",
@@ -619,6 +622,12 @@ SCHEMAS_DEFS: dict[str, dict] = {
         "properties": {"address": HEX_ADDR, "data": BYTES_B64,
                        "truncated": {"type": "boolean"}},
     },
+    "DebugInfoLoaded": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["elf_bytes"],
+        "properties": {"elf_bytes": {**U64, "description": "length of the ELF file read"}},
+    },
     "RegisterValue": {
         "type": "object",
         "additionalProperties": False,
@@ -831,7 +840,8 @@ NEGOTIATE_BUDGETS_MS = [
     ("debug.write_register", 133140), ("debug.read_memory", 146070),
     ("debug.write_memory", 146070), ("debug.set_breakpoint", 133140),
     ("debug.clear_breakpoint", 133140), ("debug.set_watchpoint", 133140),
-    ("debug.clear_watchpoint", 133140), ("flash.program", 141070),
+    ("debug.clear_watchpoint", 133140), ("debug.load_debug_info", 146070),
+    ("flash.program", 141070),
     ("flash.erase", 141070), ("gdb.info", 21000), ("rtt.subscribe", 227070),
     ("rtt.unsubscribe", 21000), ("rtt.read", 26000), ("rtt.write", 135070),
 ]
@@ -1575,6 +1585,19 @@ METHODS: list[tuple] = [
      "Clear a watchpoint this session set on one aligned 4-byte word.",
      _sess({"address": HEX_ADDR}, ["address"]), sref("Ack"), CAPABILITY_ERRS),
 
+    # Debug info (held by the session worker, no target access)
+    ("debug.load_debug_info",
+     "Load the debug info of an ELF file for this session. The session keeps "
+     "it until session.detach or until its worker restarts; after a restart "
+     "load it again. A later load replaces it. A file the debug engine cannot "
+     "parse is refused -32012 (data.code invalid_debug_info) and the debug info "
+     "loaded before stays. The ELF is not compared with the target's flash: "
+     "load the ELF of the image the target runs. While a client holds the "
+     "control lease only that client may call it; with no holder it runs as a "
+     "one-shot. " + REQUEST_LIMIT.format("elf"),
+     _sess({"elf": BYTES_B64}, ["elf"]),
+     sref("DebugInfoLoaded"), MUTATE_ERRS),
+
     # Flash (mutating, FlashResult carries operation_id)
     ("flash.program", "Program an ELF/HEX/raw image through probe-rs. Raw "
      "requires an explicit base address. Emits flash.progress; returns the "
@@ -1583,7 +1606,8 @@ METHODS: list[tuple] = [
      "(class, encoding, machine) is not one any of the session's core types "
      "runs, or whose Arm build attributes name an architecture the session's "
      "core cannot run, is refused -32019 before any erase. A session whose status has no flash_step_ms is refused "
-     "-32021 (data.code no_flash_step) before the worker is asked. " + USER_FILE_GATE,
+     "-32021 (data.code no_flash_step) before the worker is asked. "
+     + REQUEST_LIMIT.format("image") + " " + USER_FILE_GATE,
      _sess({"format": {"type": "string", "enum": IMAGE_FORMATS},
             "image": BYTES_B64,
             "base_address": {"oneOf": [HEX_ADDR, {"type": "null"}]},
@@ -1813,6 +1837,9 @@ WORKER_COMMANDS = [
     # GDB vFlashErase range in boot flash (since IPC version 14)
     _cmd("flash_erase_range", {"address": U64, "length": U64},
          ["address", "length"]),
+    # ELF is a file the hub wrote (absolute path, never deleted by worker)
+    # Worker keeps its parsed debug info (since IPC version 20)
+    _cmd("load_debug_info", {"elf_path": {"type": "string"}}, ["elf_path"]),
     _cmd("cancel", {"target_request_id": U64}, ["target_request_id"]),
     _cmd("shutdown"),
     # probe-rs auto attach for target.resolve, session dropped (no session)
@@ -1982,6 +2009,8 @@ WORKER_REPLIES = [
          ["channel", "data", "lost"]),
     # rtt_write reply (fewer bytes when target buffer full)
     _rep("rtt_written", {"channel": U32, "bytes_written": U32}, ["channel", "bytes_written"]),
+    # load_debug_info reply (length of the file read, since IPC version 20)
+    _rep("debug_info_loaded", {"elf_bytes": U64}, ["elf_bytes"]),
 ]
 
 
@@ -2253,7 +2282,7 @@ def _rpc_fixtures() -> dict[str, dict]:
     fx["req_hub_status"] = {"jsonrpc": "2.0", "id": 1, "method": "hub.status"}
     fx["res_hub_status"] = {
         "jsonrpc": "2.0", "id": 1,
-        "result": {"api_version": "0.2.0", "hub_version": "0.1.0",
+        "result": {"api_version": "0.3.0", "hub_version": "0.1.0",
                    "pid": 4242, "uptime_ms": 1500,
                    "endpoint": "wss://127.0.0.1:8391",
                    "discovery_path": "C:\\Users\\dev\\AppData\\Local\\OPI\\Hub\\endpoint.json",
@@ -2320,23 +2349,23 @@ def _rpc_fixtures() -> dict[str, dict]:
 
     fx["req_hub_negotiate"] = {
         "jsonrpc": "2.0", "id": 1, "method": "hub.negotiate",
-        "params": {"client_api_version": "0.2.0"}}
+        "params": {"client_api_version": "0.3.0"}}
     fx["res_hub_negotiate"] = {
         "jsonrpc": "2.0", "id": 1,
-        "result": {"accepted": True, "api_version": "0.2.0",
-                   "min_client_api_version": "0.2.0"}}
+        "result": {"accepted": True, "api_version": "0.3.0",
+                   "min_client_api_version": "0.3.0"}}
     # Incompatible negotiation records accepted false, does not raise
     # Version outside opi-hub caret range
     fx["res_hub_negotiate_budgets"] = {
         "jsonrpc": "2.0", "id": 1,
-        "result": {"accepted": True, "api_version": "0.2.0",
-                   "min_client_api_version": "0.2.0",
+        "result": {"accepted": True, "api_version": "0.3.0",
+                   "min_client_api_version": "0.3.0",
                    "budgets": negotiate_budgets(),
                    "start_within": True}}
     fx["res_hub_negotiate_incompatible"] = {
         "jsonrpc": "2.0", "id": 1,
-        "result": {"accepted": False, "api_version": "0.2.0",
-                   "min_client_api_version": "0.2.0"}}
+        "result": {"accepted": False, "api_version": "0.3.0",
+                   "min_client_api_version": "0.3.0"}}
     # Versioned call refused before dispatch without compatible negotiation
     # See x-precondition-errors
     fx["err_protocol_mismatch"] = {
@@ -2729,6 +2758,14 @@ def _rpc_fixtures() -> dict[str, dict]:
         "result": {"address": 536870912, "data": "3q2+7w==",
                    "truncated": False}}
 
+    fx["req_debug_load_debug_info"] = {
+        "jsonrpc": "2.0", "id": 5, "method": "debug.load_debug_info",
+        "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",
+                   "elf": "f0VMRg=="}}
+    fx["res_debug_load_debug_info"] = {
+        "jsonrpc": "2.0", "id": 5,
+        "result": {"elf_bytes": 94448}}
+
     fx["req_flash_program"] = {
         "jsonrpc": "2.0", "id": 6, "method": "flash.program",
         "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",
@@ -2906,6 +2943,7 @@ _WORKER_CMD_BODIES: dict[str, dict] = {
     "rtt_poll": {"channel": 0, "max_bytes": 1024},
     "rtt_write": {"channel": 0, "data": "cGluZwo="},
     "flash_erase_range": {"address": 134217728, "length": 2048},
+    "load_debug_info": {"elf_path": "/srv/opi/state/images/.tmpQ7r2Lw"},
 }
 _WORKER_REPLY_BODIES: dict[str, dict] = {
     "ready": {"engine": "probe-rs", "engine_version": "0.32.0"},
@@ -2962,6 +3000,7 @@ _WORKER_REPLY_BODIES: dict[str, dict] = {
                      "control_block": 536871936},
     "rtt_data": {"channel": 0, "data": "dGljayAwCg==", "lost": 0},
     "rtt_written": {"channel": 0, "bytes_written": 5},
+    "debug_info_loaded": {"elf_bytes": 94448},
 }
 
 
@@ -2990,6 +3029,7 @@ _REPLY_ANSWERS: dict[str, str] = {
     "rtt_attached": "rtt_attach",
     "rtt_data": "rtt_poll",
     "rtt_written": "rtt_write",
+    "debug_info_loaded": "load_debug_info",
 }
 
 # Golden set worker generation (model test derives stale and future)

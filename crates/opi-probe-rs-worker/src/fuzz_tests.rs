@@ -178,8 +178,9 @@ fn only_attach_detect_and_the_fake_gaps_are_not_admitted() {
         .filter(|command| !admitted(command))
         .collect();
     let places: Vec<usize> = listed.iter().map(worker_command_place).collect();
-    // Attach, WriteMemory and Detect, in the list order
-    assert_eq!(places, [1, 9, 22]);
+    // Attach, WriteMemory, Detect and LoadDebugInfo (reads a host file),
+    // in the list order
+    assert_eq!(places, [1, 9, 22, 28]);
     let widths = [
         write(Some(AccessWidth::Bits8)),
         write(Some(AccessWidth::Bits16)),

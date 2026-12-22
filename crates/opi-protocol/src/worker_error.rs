@@ -17,6 +17,7 @@ pub enum WorkerErrorCode {
     FlashFailed,
     FlashGateRejected,
     ImageStagingFailed,
+    InvalidDebugInfo,
     InvalidImageEncoding,
     InvalidWorkerState,
     NotAttached,
@@ -51,7 +52,7 @@ pub enum WorkerErrorCode {
 
 impl WorkerErrorCode {
     /// Every code in wire-name order (schema list and tests iterate it)
-    pub const ALL: [WorkerErrorCode; 37] = [
+    pub const ALL: [WorkerErrorCode; 38] = [
         Self::AccessFault,
         Self::AlreadyAttached,
         Self::AmbiguousMainFlash,
@@ -62,6 +63,7 @@ impl WorkerErrorCode {
         Self::FlashFailed,
         Self::FlashGateRejected,
         Self::ImageStagingFailed,
+        Self::InvalidDebugInfo,
         Self::InvalidImageEncoding,
         Self::InvalidWorkerState,
         Self::NotAttached,
@@ -104,6 +106,7 @@ impl WorkerErrorCode {
             Self::FlashFailed => "flash_failed",
             Self::FlashGateRejected => "flash_gate_rejected",
             Self::ImageStagingFailed => "image_staging_failed",
+            Self::InvalidDebugInfo => "invalid_debug_info",
             Self::InvalidImageEncoding => "invalid_image_encoding",
             Self::InvalidWorkerState => "invalid_worker_state",
             Self::NotAttached => "not_attached",

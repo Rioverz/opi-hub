@@ -11,6 +11,7 @@ use opi_worker_runtime::run;
 mod adapter;
 mod attached;
 mod core_state;
+mod debug_info;
 mod detach;
 mod discovery;
 mod failure;
@@ -125,6 +126,7 @@ pub fn run_main() -> Result<(), Box<dyn std::error::Error>> {
         warns,
         reset_latch: ResetLatch::default(),
         erased: None,
+        debug_info: None,
         #[cfg(feature = "lag-hook")]
         lag: lag_from_env()?,
     })
