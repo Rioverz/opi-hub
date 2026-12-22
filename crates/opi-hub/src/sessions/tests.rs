@@ -7418,20 +7418,11 @@ fn flash_session_attached_by(
 }
 
 // Lost flash rebuilds session (unknown if flash reset core before loss)
-// Hot reattach reads unknown halt, under reset reads attach reset
+// The rebuild attaches hot, so an under-reset session reads unknown too
 #[test]
-fn a_lost_flash_on_a_hot_attach_reads_an_unknown_halt_and_under_reset_reset() {
-    let under_reset = WorkerCommand::Attach {
-        target: Some("STM32F072RB".into()),
-        transport: Some(opi_protocol::TargetTransport::Swd),
-        under_reset: true,
-        speed_khz: None,
-        semihosting: false,
-    };
-    for (attach, stop_reason) in [
-        (attach_command(), StopReason::Unknown),
-        (under_reset, StopReason::Reset),
-    ] {
+fn a_lost_flash_reads_an_unknown_halt_whatever_the_first_attach_asked() {
+    for attach in [attach_command(), under_reset_attach()] {
+        let stop_reason = StopReason::Unknown;
         let mut hub = test_hub(vec![probe("a", Some("A"))]);
         let owner = ConnectionCredential::issue();
         let session = flash_session_attached_by(&mut hub, &owner, attach.clone());
@@ -14093,17 +14084,11 @@ fn the_tries_never_replay_a_write_a_breakpoint_or_a_flash() {
     }
 }
 
-// Under reset, a recovery on the third try reports Reset and an epoch
-// above the reset, with one recovery event for the whole loss
+// Under reset, a recovery on the third try: every try attaches hot, the
+// halt is the status reply's, the epoch moves, one recovery event
 #[test]
-fn a_recovery_under_reset_after_three_tries_reports_the_reset_once() {
-    let under_reset = WorkerCommand::Attach {
-        target: Some("STM32F072RB".into()),
-        transport: Some(opi_protocol::TargetTransport::Swd),
-        under_reset: true,
-        speed_khz: None,
-        semihosting: false,
-    };
+fn a_recovery_under_reset_after_three_tries_attaches_hot_on_every_try() {
+    let under_reset = under_reset_attach();
     let owner = ConnectionCredential::issue();
     let mut hub = test_hub(vec![probe("a", Some("A"))]);
     hub.set_reattach_tries(3);
@@ -14120,16 +14105,21 @@ fn a_recovery_under_reset_after_three_tries_reports_the_reset_once() {
     hub.workers
         .script()
         .fail_next_attaches(2, WorkerErrorCode::ProbeFailed);
+    let from = sent_count(&hub);
     let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
     let tries = poll_until_settled(&mut hub, session);
     assert_eq!(tries.len(), 2);
     assert_eq!(state_of(&hub, session), SessionState::Connected);
+    let sent = sent_since(&hub, from);
+    assert_eq!(attaches_in(&sent), 3, "{sent:?}");
+    assert_eq!(under_reset_asked(&sent), [false; 3], "{sent:?}");
     assert_eq!(
         execution_of_session(&hub, session),
         CoreExecution::Halted {
-            stop_reason: StopReason::Reset
+            stop_reason: StopReason::UserHalt
         }
     );
+    assert_eq!(facts_under_reset(&hub, session), Some(true));
     assert!(epochs(&hub, session).1 > epoch);
     let events = hub.poll(&mut subscription).unwrap();
     assert_eq!(
@@ -14139,6 +14129,117 @@ fn a_recovery_under_reset_after_three_tries_reports_the_reset_once() {
             .count(),
         1
     );
+}
+
+// Attach to the scripted STM32F072RB over SWD under reset
+fn under_reset_attach() -> WorkerCommand {
+    WorkerCommand::Attach {
+        target: Some("STM32F072RB".into()),
+        transport: Some(opi_protocol::TargetTransport::Swd),
+        under_reset: true,
+        speed_khz: None,
+        semihosting: false,
+    }
+}
+
+// The under_reset each sent attach asked, in order
+fn under_reset_asked(commands: &[WorkerCommand]) -> Vec<bool> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            WorkerCommand::Attach { under_reset, .. } => Some(*under_reset),
+            _ => None,
+        })
+        .collect()
+}
+
+// The under_reset the session reports in its facts
+fn facts_under_reset(hub: &SessionHub<ScriptedWorker>, session: SessionId) -> Option<bool> {
+    hub.snapshots()
+        .into_iter()
+        .find(|snapshot| snapshot.session_id == session)
+        .unwrap()
+        .facts
+        .map(|facts| facts.under_reset)
+}
+
+// First attach under reset sends the reset; a worker crash, a link loss and
+// a lost flash each rebuild with a hot attach, and the session stays
+// Connected and keeps reporting under_reset
+#[test]
+fn a_rebuild_attaches_without_reset_after_a_crash_a_link_loss_or_a_lost_flash() {
+    let owner = ConnectionCredential::issue();
+    for loss in [HubLoss::WorkerCrashed, HubLoss::TargetLost] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session =
+            test_driver::attach_target(&mut hub, "a", &owner, under_reset_attach()).unwrap();
+        assert_eq!(
+            under_reset_asked(&hub.workers.script().commands()),
+            [true],
+            "{loss:?}"
+        );
+        let (starts, from) = (hub.workers.starts(), sent_count(&hub));
+        let _ = test_driver::handle_loss(&mut hub, session, loss);
+        poll_until_settled(&mut hub, session);
+        assert_eq!(hub.workers.starts(), starts + 1, "{loss:?}");
+        assert_eq!(state_of(&hub, session), SessionState::Connected, "{loss:?}");
+        let sent = sent_since(&hub, from);
+        assert_eq!(under_reset_asked(&sent), [false], "{loss:?}: {sent:?}");
+        assert_eq!(facts_under_reset(&hub, session), Some(true), "{loss:?}");
+    }
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = flash_session_attached_by(&mut hub, &owner, under_reset_attach());
+    hub.workers.script().set_lose_commands(true);
+    let (starts, from) = (hub.workers.starts(), sent_count(&hub));
+    let lost = test_driver::execute_command(
+        &mut hub,
+        session,
+        &owner,
+        Method::FlashProgram,
+        program_command(),
+    );
+    assert!(lost.is_err(), "{lost:?}");
+    assert_eq!(hub.workers.starts(), starts + 1);
+    assert_eq!(state_of(&hub, session), SessionState::Connected);
+    let sent = sent_since(&hub, from);
+    assert_eq!(under_reset_asked(&sent), [false], "{sent:?}");
+    assert_eq!(facts_under_reset(&hub, session), Some(true));
+}
+
+// After a rebuild of an under-reset session with no lost flash, the core
+// state is the status reply's, not the first attach's reset halt
+#[test]
+fn a_rebuilt_under_reset_session_takes_its_core_state_from_the_status_reply() {
+    let owner = ConnectionCredential::issue();
+    let breakpoint = CoreExecution::Halted {
+        stop_reason: StopReason::Breakpoint,
+    };
+    for (run_state, stop_reason, expected) in [
+        (WorkerRunState::Running, None, CoreExecution::Running),
+        (
+            WorkerRunState::Halted,
+            Some(StopReason::Breakpoint),
+            breakpoint,
+        ),
+    ] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session =
+            test_driver::attach_target(&mut hub, "a", &owner, under_reset_attach()).unwrap();
+        hub.workers.script().set_status(Ok(WorkerReply::Status {
+            run_state,
+            stop_reason,
+            reset_seen: false,
+            semihosting: None,
+        }));
+        let _ = test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed);
+        poll_until_settled(&mut hub, session);
+        assert_eq!(state_of(&hub, session), SessionState::Connected);
+        assert_eq!(
+            execution_of_session(&hub, session),
+            expected,
+            "{run_state:?}"
+        );
+    }
 }
 
 // Each later try's start is on the hub log with its own number of the

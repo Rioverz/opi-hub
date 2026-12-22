@@ -6130,7 +6130,7 @@ async fn a_command_during_a_hub_poll_waits_and_succeeds() {
 }
 
 // Worker lost on poll rebuilt as after command loss, no client call
-// Replacement repeats attach under reset, nothing queued to cancel
+// Replacement attaches without reset and runs on, nothing queued to cancel
 #[tokio::test]
 async fn a_worker_lost_during_a_hub_poll_is_rebuilt_like_a_command_loss() {
     let log = command_log("poll-loss");
@@ -6171,9 +6171,12 @@ async fn a_worker_lost_during_a_hub_poll_is_rebuilt_like_a_command_loss() {
     .await
     .expect("a lost worker found by a poll was not rebuilt");
     assert_eq!(recovered["reason"], "worker_crashed");
-    assert_eq!(rebuilt["status"]["run_state"], "halted");
-    assert_eq!(rebuilt["status"]["stop_reason"], "reset");
-    assert_eq!(attach_lines(&log).len(), 2);
+    assert_eq!(rebuilt["status"]["run_state"], "running");
+    assert_eq!(rebuilt["status"]["stop_reason"], serde_json::Value::Null);
+    assert_eq!(
+        attach_lines(&log),
+        ["attach - auto true", "attach STM32F072RB auto false"]
+    );
     task.shutdown().await;
     let _ = std::fs::remove_file(log);
 }
@@ -6696,7 +6699,7 @@ async fn subscribers_receive_every_session_event_in_order() {
     assert!(loss[2].1["to"].is_null());
     assert_eq!(loss[3].1["reason"], "target_lost");
     assert_eq!(loss[4].1["status"]["run_state"], "recovering");
-    assert_eq!(loss[5].1["status"]["run_state"], "halted");
+    assert_eq!(loss[5].1["status"]["run_state"], "running");
     assert_eq!(
         loss[5].1["status"]["target_epoch"].as_u64().unwrap(),
         loss[3].1["target_epoch"].as_u64().unwrap() + 1
@@ -7426,7 +7429,7 @@ async fn a_lost_worker_fails_a_register_listing() {
     assert_eq!(data["target_state_uncertain"], true);
     // Rebuilt, re-attached and usable again
     assert_eq!(attach_lines(&log).len(), 2);
-    assert_eq!(run_state(&mut owner).await, "halted");
+    assert_eq!(run_state(&mut owner).await, "running");
     let acquired = rpc(
         &mut owner,
         "session.acquire_control",
@@ -7674,7 +7677,7 @@ async fn worker_faults_surface_their_frozen_codes_and_rebuild_the_session() {
         }
         // Every fault rebuilt and re-attached session
         assert_eq!(attach_lines(&log).len(), 2, "{scenario}");
-        assert_eq!(run_state(&mut owner).await, "halted", "{scenario}");
+        assert_eq!(run_state(&mut owner).await, "running", "{scenario}");
         let acquired = rpc(
             &mut owner,
             "session.acquire_control",
@@ -7732,7 +7735,7 @@ async fn a_known_read_loss_rebuilds_as_target_lost_and_an_uncertain_one_as_outco
         let recovered = recovered.unwrap_or_else(|| panic!("{scenario}: no target_recovered"));
         assert_eq!(recovered["reason"], reason, "{scenario}: {recovered}");
         assert_eq!(attach_lines(&log).len(), 2, "{scenario}");
-        assert_eq!(run_state(&mut owner).await, "halted", "{scenario}");
+        assert_eq!(run_state(&mut owner).await, "running", "{scenario}");
         if scenario == "known-loss-on-read" {
             let again = read_memory(&mut owner, &session).await;
             assert!(again.result.is_some(), "{scenario}: {again:?}");
@@ -7781,7 +7784,7 @@ async fn a_session_whose_worker_keeps_crashing_is_detached_past_the_restart_budg
         );
         let status = status_of(&mut owner, &session).await;
         if crash <= PRODUCTION_RESTART_BUDGET {
-            assert_eq!(status["run_state"], "halted", "crash {crash}: {status}");
+            assert_eq!(status["run_state"], "running", "crash {crash}: {status}");
             epoch = status["target_epoch"].as_u64().unwrap();
         } else {
             assert_eq!(status["run_state"], "detached", "{status}");
@@ -7813,7 +7816,7 @@ async fn a_session_whose_worker_keeps_crashing_is_detached_past_the_restart_budg
         .clone();
     let lost = read_memory(&mut owner, &fresh).await;
     assert_eq!(lost.error.unwrap().code, -32025);
-    assert_eq!(status_of(&mut owner, &fresh).await["run_state"], "halted");
+    assert_eq!(status_of(&mut owner, &fresh).await["run_state"], "running");
     task.shutdown().await;
     let _ = std::fs::remove_file(log);
 }
@@ -7835,7 +7838,7 @@ async fn losses_other_than_a_crash_are_rebuilt_past_the_restart_budget() {
             assert_eq!(lost.error.unwrap().code, code, "{scenario} loss {loss}");
             let status = status_of(&mut owner, &session).await;
             assert_eq!(
-                status["run_state"], "halted",
+                status["run_state"], "running",
                 "{scenario} loss {loss}: {status}"
             );
         }
@@ -7924,6 +7927,7 @@ async fn a_program_whose_readback_differs_answers_verify_failed_and_keeps_the_se
 // Flash failing uncertain, crashing or timing out answers uncertain
 // Rebuilt, sent to worker once, uncertain detail has probe-rs address
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn a_flash_that_fails_or_dies_is_reported_uncertain_rebuilt_and_never_retried() {
     let program =
         serde_json::json!({"format": "raw", "image": "AA==", "base_address": 0x0800_0000_u32});
@@ -8001,7 +8005,11 @@ async fn a_flash_that_fails_or_dies_is_reported_uncertain_rebuilt_and_never_retr
         }
         assert_eq!(attach_lines(&log).len(), 2, "{scenario} {method}");
         assert_eq!(logged_commands(&log, &tag), 1, "{scenario} {method}");
-        assert_eq!(run_state(&mut owner).await, "halted", "{scenario} {method}");
+        assert_eq!(
+            run_state(&mut owner).await,
+            "running",
+            "{scenario} {method}"
+        );
         let mark = status_of(&mut owner, &session).await["flash_uncertain_since_ms"].clone();
         assert!(mark.is_u64(), "{scenario} {method}: {mark}");
         let acquired = rpc(
@@ -8220,7 +8228,7 @@ async fn an_uncertain_flash_marks_the_session_and_a_second_one_moves_the_mark() 
             .unwrap_or_else(|| panic!("round {round}: no mark: {status}"));
         assert!(mark >= started, "round {round}: {mark} < {started}");
         let latest = latest_state_status(&mut watcher, &mut owner, &mut seen).await;
-        assert_eq!(latest["run_state"], "halted", "round {round}: {latest}");
+        assert_eq!(latest["run_state"], "running", "round {round}: {latest}");
         assert_eq!(
             latest["flash_uncertain_since_ms"], mark,
             "round {round}: {latest}"
@@ -8393,7 +8401,7 @@ async fn an_observer_sees_a_lost_flash_cancelled_then_the_recovery() {
     assert!(events[2].1["to"].is_null());
     assert_eq!(events[3].1["reason"], "outcome_uncertain");
     assert_eq!(events[4].1["status"]["run_state"], "recovering");
-    assert_eq!(events[5].1["status"]["run_state"], "halted");
+    assert_eq!(events[5].1["status"]["run_state"], "running");
     assert_eq!(
         events[5].1["status"]["target_epoch"].as_u64().unwrap(),
         events[3].1["target_epoch"].as_u64().unwrap() + 1
@@ -9834,7 +9842,7 @@ async fn a_flash_without_forward_progress_times_out_rebuilt_and_never_retried() 
         assert_eq!(data["target_state_uncertain"], true, "{scenario}");
         assert_eq!(attach_lines(&log).len(), 2, "{scenario}");
         assert_eq!(logged_commands(&log, "flash_program"), 1, "{scenario}");
-        assert_eq!(run_state(&mut owner).await, "halted", "{scenario}");
+        assert_eq!(run_state(&mut owner).await, "running", "{scenario}");
         let acquired = rpc(
             &mut owner,
             "session.acquire_control",
@@ -9870,10 +9878,10 @@ async fn a_target_loss_rebuilds_the_worker_and_repeats_the_attach() {
     let repeated = attach_lines(&log);
     assert_eq!(
         repeated,
-        ["attach - auto true", "attach STM32F072RB auto true"],
+        ["attach - auto true", "attach STM32F072RB auto false"],
         "{repeated:?}"
     );
-    assert_eq!(run_state(&mut owner).await, "halted");
+    assert_eq!(run_state(&mut owner).await, "running");
     // Loss freed key (halt runs on one-shot key, no controller after)
     let one_shot = rpc(
         &mut owner,

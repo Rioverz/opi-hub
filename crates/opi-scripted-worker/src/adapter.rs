@@ -570,11 +570,12 @@ impl WorkerAdapter for ScriptedAdapter {
             {
                 std::process::exit(ABRUPT_EXIT)
             }
-            // Lost on running status (after attach under reset)
+            // First worker lost on running status, replacement answers
             Scenario::CrashOnRunningStatus
                 if matches!(command, WorkerCommand::Status)
                     && self.attached
-                    && self.halted.is_none() =>
+                    && self.halted.is_none()
+                    && !self.replacement =>
             {
                 std::process::exit(ABRUPT_EXIT)
             }

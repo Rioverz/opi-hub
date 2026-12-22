@@ -49,7 +49,7 @@ When the hub loses a session's probe link, it starts a new worker and repeats th
 - A try is tried again when the new worker does not start, or when its attach or status read fails as a lost link (`target_lost`, `probe_failed`, `probe_disconnected`) or its attach finds no target (`target_not_detected`, `target_attach_failed`). Any other failure ends the session at once.
 - The next try starts 1 second after a failed one. All the tries together take at most (tries − 1) × 86 seconds more than the first.
 - A try repeats only the attach and one status read. No write, flash, breakpoint or RTT command is sent again.
-- A session attached under reset may reset the target on each try. The reset is reported once the session connects again.
+- Every try attaches without reset, also for a session attached under reset, so no try resets the target. A target that attaches only under reset is left detached: attach it again under reset.
 - The call that met the loss is answered after the first try. Until the last try ends, other calls on the session get `session_recovering`.
 
 ## Version
