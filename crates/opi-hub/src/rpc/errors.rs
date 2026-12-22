@@ -185,7 +185,7 @@ pub(super) fn session_error(error: &SessionError, method: Method) -> HubError {
         SessionError::WatchpointRefused(WatchpointRefusal::WatchpointNotSet) => {
             HubError::new(ErrorReason::StateRefusal(HubStateReason::WatchpointNotSet))
         }
-        SessionError::RttBlockMismatch => HubError::new(ErrorReason::InvalidParams),
+        SessionError::RttBlockMismatch(_) => HubError::new(ErrorReason::InvalidParams),
         SessionError::RttChannelMissing => state_error(StateRefusal::RttChannelMissing),
         SessionError::RttNotSubscribed => state_error(StateRefusal::RttNotSubscribed),
     }

@@ -476,7 +476,7 @@ pub(crate) fn begin_waiting_until<W: SessionWorker>(
                     | SessionError::WatchpointRefused(_)
                     | SessionError::CapabilityRefused(_)
                     | SessionError::NoFlashStep(_)
-                    | SessionError::RttBlockMismatch
+                    | SessionError::RttBlockMismatch(_)
                     | SessionError::RttChannelMissing
                     | SessionError::RttNotSubscribed
                     | SessionError::HubStopping
