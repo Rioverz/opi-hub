@@ -77,6 +77,7 @@ impl ReattachFailure {
 /// Probe for replacement worker, attach to repeat (if any), flash lost
 /// Serial verdict for port of the rebuilt door
 /// Old worker to stop before the replacement opens the probe
+/// Loss cause, this try number (from 1) and the tries the session has
 #[derive(Debug, Clone)]
 pub struct RebuildPlan<W> {
     pub probe: ProbeRecord,
@@ -84,6 +85,48 @@ pub struct RebuildPlan<W> {
     pub after_flash: bool,
     pub old: W,
     pub(crate) serial: ProbeSerial,
+    pub(crate) cause: HubLoss,
+    pub(crate) attempt: u32,
+    pub(crate) attempts: u32,
+}
+
+/// Most re-attach tries a hub config may ask for
+pub const MAX_REATTACH_TRIES: u32 = 5;
+
+/// Wait between a failed re-attach try and the next one
+///
+/// Same as the RTT re-attach wait, outlasts a loose wire of about 1 s
+pub(crate) const REATTACH_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Re-attach try owed to a recovering session and when it is due
+#[derive(Debug)]
+pub(crate) struct ReattachRetry<W> {
+    pub(super) plan: RebuildPlan<W>,
+    pub(super) due: std::time::Instant,
+}
+
+/// Failed attach or status a later try may clear
+///
+/// Link loss, or no target found while the link is down
+/// Timeout, crash, IPC or a wrong reply is final (no code)
+pub(crate) fn tried_again(
+    reattach: Option<&Result<WorkerReply, WorkerError>>,
+    reported: Option<&Result<WorkerReply, WorkerError>>,
+) -> bool {
+    let retried = |error: &WorkerError, attach: bool| {
+        matches!(error, WorkerError::Typed { code, .. }
+        if code_class(*code) == CodeClass::Loss
+            || (attach
+                && matches!(
+                    code,
+                    WorkerErrorCode::TargetNotDetected | WorkerErrorCode::TargetAttachFailed
+                )))
+    };
+    match (reattach, reported) {
+        (Some(Err(error)), _) => retried(error, true),
+        (Some(Ok(_)), Some(Err(error))) => retried(error, false),
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -368,7 +411,7 @@ impl<W: SessionWorker> SessionHub<W> {
         if self.runtime(session)?.generation != generation {
             return Err(SessionError::StaleGeneration);
         }
-        // Rebuild already running owns the outcome (no second one)
+        // Rebuild running or a try owed owns the outcome (no second one)
         if matches!(self.runtime(session)?.phase, SessionPhase::Recovering) {
             return Ok(None);
         }
@@ -441,9 +484,56 @@ impl<W: SessionWorker> SessionHub<W> {
                     after_flash,
                     old: runtime.worker.clone(),
                     serial: runtime.probe_serial.clone(),
+                    cause,
+                    attempt: 1,
+                    attempts: self.reattach_tries,
                 }))
             }
         }
+    }
+
+    /// Owe the session the next try after a failed one
+    ///
+    /// Caller stopped the failed replacement (opi-hub lock free)
+    ///   return: false when the session must end now (no try left,
+    ///   committed stop, or a probe marked for a replug)
+    pub(crate) fn retry_later(
+        &mut self,
+        session: SessionId,
+        plan: RebuildPlan<W>,
+    ) -> Result<bool, SessionError> {
+        let probe = &self.runtime(session)?.probe.selector;
+        let replug = self.probe_marks.needs_replug(probe).is_some();
+        if plan.attempt >= plan.attempts || replug || self.stop_mark() == StopMark::Committed {
+            return Ok(false);
+        }
+        let plan = RebuildPlan {
+            attempt: plan.attempt + 1,
+            ..plan
+        };
+        self.runtime_mut(session)?.reattach_retry = Some(ReattachRetry {
+            plan,
+            due: std::time::Instant::now() + REATTACH_RETRY_INTERVAL,
+        });
+        Ok(true)
+    }
+
+    /// Take the owed try once due (none while the hub stops)
+    pub(crate) fn take_due_retry(
+        &mut self,
+        session: SessionId,
+    ) -> Result<Option<RebuildPlan<W>>, SessionError> {
+        if self.stop_mark() != StopMark::Open {
+            return Ok(None);
+        }
+        let retry = &mut self.runtime_mut(session)?.reattach_retry;
+        if retry
+            .as_ref()
+            .is_some_and(|retry| std::time::Instant::now() >= retry.due)
+        {
+            return Ok(retry.take().map(|retry| retry.plan));
+        }
+        Ok(None)
     }
 
     /// Install replacement worker and connect or detach the session

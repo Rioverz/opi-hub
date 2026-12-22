@@ -345,6 +345,7 @@ fn every_recover_word_is_the_rebuild_line_word() {
         RebuildOutcome::Failed,
         RebuildOutcome::StartFailed,
         RebuildOutcome::Closed,
+        RebuildOutcome::Retrying,
     ] {
         let timing_line = rebuild_line(
             0,

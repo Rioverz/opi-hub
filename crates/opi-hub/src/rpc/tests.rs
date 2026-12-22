@@ -1089,6 +1089,7 @@ fn rebuild_lines_carry_every_part_and_the_outcome() {
         (RebuildOutcome::Failed, "failed"),
         (RebuildOutcome::StartFailed, "start-failed"),
         (RebuildOutcome::Closed, "closed"),
+        (RebuildOutcome::Retrying, "try-failed"),
     ] {
         let text = line(outcome);
         assert!(text.ends_with(&format!(" outcome={word}")), "{text}");

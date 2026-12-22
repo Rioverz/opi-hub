@@ -11,11 +11,17 @@ use crate::scenario::Scenario;
 
 // Earlier attach logged (restarted worker knows it is replacement)
 pub(crate) fn attached_before(path: Option<&Path>) -> bool {
+    attaches_before(path) > 0
+}
+
+// Attaches in the command log by every worker (none without a log)
+pub(crate) fn attaches_before(path: Option<&Path>) -> usize {
     path.and_then(|path| std::fs::read_to_string(path).ok())
-        .is_some_and(|logged| {
+        .map_or(0, |logged| {
             logged
                 .lines()
-                .any(|line| untimed(line).starts_with("attach "))
+                .filter(|line| untimed(line).starts_with("attach "))
+                .count()
         })
 }
 

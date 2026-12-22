@@ -1,0 +1,1 @@
+The hub can now try the re-attach after a lost probe link more than once: set `recovery.reattach_tries` (1 to 5) in `hub-config.json`, so a loose wire that comes back within seconds keeps the session.

@@ -272,6 +272,7 @@ impl ScriptedAdapter {
             | Scenario::RttHeaderChanged
             | Scenario::CrashOnRead
             | Scenario::CrashOnReadReattachBlock
+            | Scenario::CrashOnReadReattachFailsTwice
             | Scenario::CrashOnReadRegister
             | Scenario::CrashOnReadRestartFails
             | Scenario::CrashOnRunningStatus
@@ -599,7 +600,9 @@ impl WorkerAdapter for ScriptedAdapter {
             }
             // First worker lost on read, replacement blocks reattach
             // Session stays recovering until replacement is stopped
-            Scenario::CrashOnReadReattachBlock | Scenario::CrashOnReadRestartFails
+            Scenario::CrashOnReadReattachBlock
+            | Scenario::CrashOnReadRestartFails
+            | Scenario::CrashOnReadReattachFailsTwice
                 if matches!(command, WorkerCommand::ReadMemory { .. }) && !self.replacement =>
             {
                 std::process::exit(ABRUPT_EXIT)
@@ -686,6 +689,7 @@ impl WorkerAdapter for ScriptedAdapter {
             | Scenario::RttHeaderChanged
             | Scenario::CrashOnRead
             | Scenario::CrashOnReadReattachBlock
+            | Scenario::CrashOnReadReattachFailsTwice
             | Scenario::CrashOnReadRegister
             | Scenario::CrashOnReadRestartFails
             | Scenario::CrashOnRunningStatus

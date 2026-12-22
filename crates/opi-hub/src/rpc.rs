@@ -413,6 +413,13 @@ impl RpcState {
         self
     }
 
+    /// Re-attach tries after a link loss (hub config, 1 to 5)
+    #[must_use]
+    pub fn with_reattach_tries(self, tries: u32) -> Self {
+        self.lock().hub.set_reattach_tries(tries);
+        self
+    }
+
     /// Accept `force_control` with approval unattended when `on`
     ///
     /// Default: refused, the operator opts in at opi-hub start

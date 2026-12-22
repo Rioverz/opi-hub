@@ -23,6 +23,7 @@ use crate::consts::{
 };
 use crate::description::CORE_REGISTERS;
 use crate::detection::scripted_detection;
+use crate::fixture::attaches_before;
 use crate::log::{log, log_failed, untimed};
 use crate::scenario::Scenario;
 use crate::startup::wait_for;
@@ -512,6 +513,7 @@ impl ScriptedAdapter {
             | Scenario::RttHeaderChanged
             | Scenario::CrashOnRead
             | Scenario::CrashOnReadReattachBlock
+            | Scenario::CrashOnReadReattachFailsTwice
             | Scenario::CrashOnReadRegister
             | Scenario::CrashOnReadRestartFails
             | Scenario::CrashOnRunningStatus
@@ -1021,6 +1023,12 @@ impl ScriptedAdapter {
     ) -> WorkerReply {
         if self.scenario == Scenario::AttachLocked {
             return scripted_error(WorkerErrorCode::TargetLocked);
+        }
+        // Second and third logged attach fail as a lost probe link
+        if self.scenario == Scenario::CrashOnReadReattachFailsTwice
+            && matches!(attaches_before(self.command_log.as_deref()), 2 | 3)
+        {
+            return scripted_error(WorkerErrorCode::ProbeFailed);
         }
         let (target, transport) = match target {
             Some(name) if self.scenario == Scenario::JtagOnly => (name, TargetTransport::Jtag),

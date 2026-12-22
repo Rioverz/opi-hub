@@ -37,6 +37,21 @@ With no port or address, the hub takes the first free port of 8391 to 8399. An e
 
 On Linux and Windows the hub refuses a data folder that belongs to another account and refuses a planted link. A folder open to other accounts is made owner-only. On Windows it also refuses a folder whose parent other accounts may change, so pick one under your user profile.
 
+## Re-attach after a link loss
+
+When the hub loses a session's probe link, it starts a new worker and repeats the session's attach once. A loose wire that comes back a second later still ends the session. To try more than once, set `recovery.reattach_tries` in `hub-config.json` in the data folder:
+
+```json
+{"recovery": {"reattach_tries": 3}}
+```
+
+- The value is an integer from 1 to 5. Without it the hub tries once, as before. Any other value refuses the start.
+- A try is tried again when the new worker does not start, or when its attach or status read fails as a lost link (`target_lost`, `probe_failed`, `probe_disconnected`) or its attach finds no target (`target_not_detected`, `target_attach_failed`). Any other failure ends the session at once.
+- The next try starts 1 second after a failed one. All the tries together take at most (tries − 1) × 86 seconds more than the first.
+- A try repeats only the attach and one status read. No write, flash, breakpoint or RTT command is sent again.
+- A session attached under reset may reset the target on each try. The reset is reported once the session connects again.
+- The call that met the loss is answered after the first try. Until the last try ends, other calls on the session get `session_recovering`.
+
 ## Version
 
 `opi-hub --version` prints four lines and exits without starting anything:

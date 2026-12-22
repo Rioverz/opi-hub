@@ -623,3 +623,80 @@ fn the_budget_line_names_the_value_and_where_it_came_from() {
         )
     );
 }
+
+fn tries_file(tries: &str) -> String {
+    format!(r#"{{"recovery": {{"reattach_tries": {tries}}}}}"#)
+}
+
+// Absent file, absent section or absent key: one try, today's rebuild
+#[test]
+fn an_absent_reattach_tries_key_gives_one_try() {
+    for (label, text) in [
+        ("tries-no-file", None),
+        ("tries-empty", Some("{}")),
+        ("tries-section", Some(r#"{"recovery": {}}"#)),
+        ("tries-logging", Some(r#"{"logging": {}}"#)),
+    ] {
+        let folder = config_folder(label, text);
+        assert_eq!(hub_config::reattach_tries(&folder), Ok(1), "{text:?}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}
+
+// Every value from 1 to the maximum is taken, beside the logging key
+#[test]
+fn the_reattach_tries_key_takes_one_to_the_maximum_beside_logging() {
+    assert_eq!(opi_hub::MAX_REATTACH_TRIES, 5);
+    for tries in 1..=opi_hub::MAX_REATTACH_TRIES {
+        let folder = config_folder("tries-set", Some(&tries_file(&tries.to_string())));
+        assert_eq!(hub_config::reattach_tries(&folder), Ok(tries));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+    let both = r#"{"logging": {"session_files": {"max_total_bytes": 8388608}},
+        "recovery": {"reattach_tries": 3}}"#;
+    let folder = config_folder("tries-both", Some(both));
+    assert_eq!(hub_config::reattach_tries(&folder), Ok(3));
+    assert_eq!(hub_config::read(&folder).unwrap().session_budget, 8_388_608);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+// A bad value or key refuses start naming the file and the key
+#[test]
+fn a_bad_reattach_tries_value_or_key_refuses_naming_the_file_and_key() {
+    let range = "recovery.reattach_tries must be an integer from 1 to 5";
+    for (label, text, says) in [
+        ("tries-zero", tries_file("0"), range),
+        ("tries-over", tries_file("6"), range),
+        ("tries-negative", tries_file("-1"), range),
+        ("tries-fraction", tries_file("2.5"), range),
+        ("tries-bool", tries_file("true"), range),
+        ("tries-text", tries_file(r#""3""#), range),
+        (
+            "tries-misspelt",
+            r#"{"recovery": {"reattach_try": 3}}"#.to_owned(),
+            "unknown key recovery.reattach_try",
+        ),
+        (
+            "tries-not-object",
+            r#"{"recovery": 3}"#.to_owned(),
+            "recovery must be a JSON object",
+        ),
+        (
+            "tries-top",
+            r#"{"recover": {}}"#.to_owned(),
+            "unknown key recover",
+        ),
+    ] {
+        let folder = config_folder(label, Some(&text));
+        let path = folder.join("hub-config.json");
+        let expected = format!("{}: {says}", path.display());
+        assert_eq!(
+            hub_config::reattach_tries(&folder),
+            Err(expected.clone()),
+            "{text}"
+        );
+        // Both readers see the same file, so the start refuses either way
+        assert_eq!(hub_config::read(&folder), Err(expected), "{text}");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

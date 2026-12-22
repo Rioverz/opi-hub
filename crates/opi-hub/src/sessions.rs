@@ -88,6 +88,7 @@ pub(crate) use opi_protocol::EraseToken;
 pub(crate) use policy::command_policy;
 use policy::*;
 pub(crate) use policy::{changes_target, execution_effect};
+pub use recovery::MAX_REATTACH_TRIES;
 use recovery::*;
 pub(crate) use recovery::{
     CodeClass, Disposition, HubLoss, ReattachFailure, RebuildPlan, SessionLoss, code_class,
@@ -249,6 +250,8 @@ pub struct SessionHub<W: SessionWorker> {
     ///
     /// None (test hub) rebuilds every crash
     crash_rebuilds: Option<u32>,
+    /// Re-attach tries per loss (1: the one try, no retry)
+    reattach_tries: u32,
     /// Optional extra destination of each recorded event
     event_sink: Option<Box<dyn EventSink>>,
     /// Status poll interval of a halted core (None polls no halted core)
@@ -330,6 +333,7 @@ impl<W: SessionWorker> SessionHub<W> {
             next_event_seq: 1,
             next_operation_id: 1,
             crash_rebuilds: None,
+            reattach_tries: 1,
             event_sink: None,
             halted_poll: None,
             stop_mark: StopMark::Open,
@@ -391,6 +395,11 @@ impl<W: SessionWorker> SessionHub<W> {
     pub(crate) fn with_crash_rebuilds(mut self, budget: u32) -> Self {
         self.crash_rebuilds = Some(budget);
         self
+    }
+
+    /// Set re-attach tries per loss (1 to `MAX_REATTACH_TRIES`)
+    pub(crate) fn set_reattach_tries(&mut self, tries: u32) {
+        self.reattach_tries = tries;
     }
 
     /// Send every later event and each session end to a sink
@@ -495,6 +504,7 @@ impl<W: SessionWorker> SessionHub<W> {
                 halted_polled_at: None,
                 probe_serial: ProbeSerial::Missing,
                 rtt: RttSession::default(),
+                reattach_retry: None,
             },
         );
         if hold {

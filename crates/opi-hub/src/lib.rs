@@ -52,7 +52,7 @@ pub use rpc::{
     HALTED_STATUS_POLL_INTERVAL, HUB_VERSION, HubServer, HubServerTask, INTERNAL_FAILURE_EXIT_CODE,
     OriginPolicy, RpcState, STATUS_POLL_INTERVAL,
 };
-pub use sessions::{DiscoverySource, MAX_CLIENT_LABEL_BYTES};
+pub use sessions::{DiscoverySource, MAX_CLIENT_LABEL_BYTES, MAX_REATTACH_TRIES};
 #[cfg(any(test, feature = "test-support"))]
 pub use sessions::{
     RTT_DRAIN_BYTES_PER_TICK, ScriptedDiscoverySource, ScriptedWorker, ScriptedWorkerFactory,

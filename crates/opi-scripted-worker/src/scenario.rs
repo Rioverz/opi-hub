@@ -15,6 +15,8 @@ pub(super) enum Scenario {
     CrashOnFlashRestartFails,
     CrashOnRead,
     CrashOnReadReattachBlock,
+    // First worker lost on read, the next two reattaches fail
+    CrashOnReadReattachFailsTwice,
     CrashOnReadRegister,
     CrashOnReadRestartFails,
     CrashOnRunningStatus,
@@ -131,7 +133,7 @@ pub(super) enum Scenario {
 }
 
 impl Scenario {
-    pub(super) const ALL: [Scenario; 113] = [
+    pub(super) const ALL: [Scenario; 114] = [
         Self::AttachBlockOnce,
         Self::BlockOnDetach,
         Self::Crash,
@@ -245,6 +247,7 @@ impl Scenario {
         Self::StallInVerify,
         Self::TimeoutOnLaterStatus,
         Self::SlowExit,
+        Self::CrashOnReadReattachFailsTwice,
     ];
 
     // Command-line name (kebab-case, only place names are written)
@@ -268,6 +271,7 @@ impl Scenario {
             Self::CrashOnFlashRestartFails => "crash-on-flash-restart-fails",
             Self::CrashOnRead => "crash-on-read",
             Self::CrashOnReadReattachBlock => "crash-on-read-reattach-block",
+            Self::CrashOnReadReattachFailsTwice => "crash-on-read-reattach-fails-twice",
             Self::CrashOnReadRegister => "crash-on-read-register",
             Self::CrashOnReadRestartFails => "crash-on-read-restart-fails",
             Self::CrashOnRunningStatus => "crash-on-running-status",
