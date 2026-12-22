@@ -24,6 +24,7 @@ use crate::fixture::{
 use crate::log::{heartbeat_for, heartbeat_forever, log, log_command, log_failed};
 use crate::replies::{FLASH_BYTES, Flood, flash_stages, logged, scripted_error, unanswered};
 use crate::scenario::Scenario;
+use crate::semihosting::ScriptedConsole;
 
 // Chunk of the stall scenarios (as the probe-rs worker)
 const STALL_CHUNK_BYTES: usize = 1024;
@@ -73,6 +74,8 @@ pub(crate) struct ScriptedAdapter {
     pub(crate) ran: bool,
     // Halt reason (None while core runs)
     pub(crate) halted: Option<StopReason>,
+    // Semihosting console replay of this attach
+    pub(crate) console: ScriptedConsole,
     // Self halt reason (running core halts, seen by next status)
     pub(crate) self_halt: Option<StopReason>,
     // Lockup unless halted (seen by next status)
@@ -267,6 +270,8 @@ impl ScriptedAdapter {
             | Scenario::CrashOnFlash
             | Scenario::CrashOnFlashRestartFails
             | Scenario::RttPollLostOnce
+            | Scenario::SemihostingConsole
+            | Scenario::SemihostingRdimon
             | Scenario::ExternalResetHalted
             | Scenario::ExternalResetRunning
             | Scenario::RttHeaderChanged
@@ -387,6 +392,7 @@ impl WorkerAdapter for ScriptedAdapter {
             self.rtt = None;
         }
         let breakpoint_set = matches!(command, WorkerCommand::BreakpointSet { .. });
+        self.console.note(self.scenario, &command);
         let reply = match self.scenario_reply(&command) {
             Some(reply) => reply,
             None => self.plain_reply(command),
@@ -684,6 +690,8 @@ impl WorkerAdapter for ScriptedAdapter {
             | Scenario::CrashOnFlash
             | Scenario::CrashOnFlashRestartFails
             | Scenario::RttPollLostOnce
+            | Scenario::SemihostingConsole
+            | Scenario::SemihostingRdimon
             | Scenario::ExternalResetHalted
             | Scenario::ExternalResetRunning
             | Scenario::RttHeaderChanged
@@ -867,6 +875,7 @@ pub(crate) fn adapter(scenario: Scenario, args: &[String]) -> ScriptedAdapter {
         debug_info_loaded: false,
         ran: false,
         halted: None,
+        console: ScriptedConsole::default(),
         self_halt: None,
         lock_up: args.iter().any(|arg| arg == "--lock-up"),
         other_core: args.iter().any(|arg| arg == "--other-core"),

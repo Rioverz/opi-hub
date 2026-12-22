@@ -88,6 +88,10 @@ pub(super) enum Scenario {
     RttFloodStallOnce,
     RttHeaderChanged,
     RttPollLostOnce,
+    /// Semihosting replay: console calls, then exit
+    SemihostingConsole,
+    /// Semihosting replay: newlib rdimon start, writes, exit
+    SemihostingRdimon,
     /// Main flash plus a second flash region outside boot flash
     SecondFlashRegion,
     SlowCore,
@@ -133,7 +137,7 @@ pub(super) enum Scenario {
 }
 
 impl Scenario {
-    pub(super) const ALL: [Scenario; 114] = [
+    pub(super) const ALL: [Scenario; 116] = [
         Self::AttachBlockOnce,
         Self::BlockOnDetach,
         Self::Crash,
@@ -248,6 +252,8 @@ impl Scenario {
         Self::TimeoutOnLaterStatus,
         Self::SlowExit,
         Self::CrashOnReadReattachFailsTwice,
+        Self::SemihostingConsole,
+        Self::SemihostingRdimon,
     ];
 
     // Command-line name (kebab-case, only place names are written)
@@ -331,6 +337,8 @@ impl Scenario {
             Self::RttFloodStallOnce => "rtt-flood-stall-once",
             Self::RttHeaderChanged => "rtt-header-changed",
             Self::RttPollLostOnce => "rtt-poll-lost-once",
+            Self::SemihostingConsole => "semihosting-console",
+            Self::SemihostingRdimon => "semihosting-rdimon",
             Self::SecondFlashRegion => "second-flash-region",
             Self::SlowCore => "slow-core",
             Self::SlowExit => "slow-exit",

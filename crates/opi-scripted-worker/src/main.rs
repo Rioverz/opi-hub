@@ -14,6 +14,7 @@ mod log;
 mod pin;
 mod replies;
 mod scenario;
+mod semihosting;
 mod startup;
 
 use adapter::adapter;
