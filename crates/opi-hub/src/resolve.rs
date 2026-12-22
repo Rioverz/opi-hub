@@ -180,6 +180,8 @@ pub(crate) fn wire_transport(transport: Transport) -> TargetTransport {
     match transport {
         Transport::Swd => TargetTransport::Swd,
         Transport::Jtag => TargetTransport::Jtag,
+        Transport::Cjtag => TargetTransport::Cjtag,
+        Transport::CjtagShort => TargetTransport::CjtagShort,
     }
 }
 
@@ -187,6 +189,8 @@ pub(crate) fn catalog_transport(transport: TargetTransport) -> Transport {
     match transport {
         TargetTransport::Swd => Transport::Swd,
         TargetTransport::Jtag => Transport::Jtag,
+        TargetTransport::Cjtag => Transport::Cjtag,
+        TargetTransport::CjtagShort => Transport::CjtagShort,
     }
 }
 

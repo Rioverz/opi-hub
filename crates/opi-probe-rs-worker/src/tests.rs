@@ -4018,23 +4018,94 @@ fn a_failed_note_before_a_register_read_answers_an_error() {
     refusal(with_failed_note(true, read).1);
 }
 
-// cJTAG is refused on every route and never taken as JTAG
+// cJTAG is reported as the form used on every route, never as JTAG
 #[test]
-fn a_cjtag_protocol_is_refused_and_never_taken_as_jtag() {
+fn a_cjtag_protocol_is_reported_as_its_form_and_never_taken_as_jtag() {
     use crate::adapter::{SessionRoute, used_transport};
     use probe_rs::probe::{CjtagActivation, WireProtocol};
 
-    let cjtag = Some(WireProtocol::CJtag(CjtagActivation::Long));
-    for (route, before) in [
-        (SessionRoute::Arm(cjtag), None),
-        (SessionRoute::Arm(None), cjtag),
-        (SessionRoute::Jtag(cjtag), None),
+    for (activation, form) in [
+        (CjtagActivation::Long, TargetTransport::Cjtag),
+        (CjtagActivation::Short, TargetTransport::CjtagShort),
     ] {
-        assert_eq!(
-            used_transport(route, before, None).map_err(|(code, _)| code),
-            Err(WorkerErrorCode::UnsupportedOperation),
-            "{route:?}"
-        );
+        let cjtag = Some(WireProtocol::CJtag(activation));
+        for (route, before) in [
+            (SessionRoute::Arm(cjtag), None),
+            (SessionRoute::Arm(None), cjtag),
+            (SessionRoute::Jtag(cjtag), None),
+        ] {
+            assert_eq!(
+                used_transport(route, before, None).map_err(|(code, _)| code),
+                Ok(form),
+                "{route:?}"
+            );
+        }
+    }
+}
+
+// Each asked transport selects its own wire protocol; cjtag uses the long
+// activation, cjtag_short the short one
+#[test]
+fn an_asked_transport_selects_its_wire_protocol_and_cjtag_its_activation() {
+    use crate::adapter::wire_protocol;
+    use probe_rs::probe::{CjtagActivation, WireProtocol};
+
+    for (asked, protocol) in [
+        (TargetTransport::Swd, WireProtocol::Swd),
+        (TargetTransport::Jtag, WireProtocol::Jtag),
+        (
+            TargetTransport::Cjtag,
+            WireProtocol::CJtag(CjtagActivation::Long),
+        ),
+        (
+            TargetTransport::CjtagShort,
+            WireProtocol::CJtag(CjtagActivation::Short),
+        ),
+    ] {
+        assert_eq!(wire_protocol(asked), protocol, "{asked:?}");
+    }
+}
+
+// Asked jtag or either cJTAG form takes a cJTAG route and reports the form
+// used; asked swd does not, and an asked cJTAG form takes no JTAG or SWD route
+#[test]
+fn an_asked_jtag_or_cjtag_takes_a_cjtag_route_and_swd_does_not() {
+    use crate::adapter::{SessionRoute, used_transport};
+    use probe_rs::probe::{CjtagActivation, WireProtocol};
+
+    let used = |route, asked| used_transport(route, None, Some(asked)).map_err(|(code, _)| code);
+    for (activation, form) in [
+        (CjtagActivation::Long, TargetTransport::Cjtag),
+        (CjtagActivation::Short, TargetTransport::CjtagShort),
+    ] {
+        let cjtag = Some(WireProtocol::CJtag(activation));
+        for route in [SessionRoute::Jtag(cjtag), SessionRoute::Arm(cjtag)] {
+            for asked in [
+                TargetTransport::Jtag,
+                TargetTransport::Cjtag,
+                TargetTransport::CjtagShort,
+            ] {
+                assert_eq!(used(route, asked), Ok(form), "{route:?} {asked:?}");
+            }
+            assert_eq!(
+                used(route, TargetTransport::Swd),
+                Err(WorkerErrorCode::TransportMismatch),
+                "{route:?}"
+            );
+        }
+    }
+    for asked in [TargetTransport::Cjtag, TargetTransport::CjtagShort] {
+        for route in [
+            SessionRoute::Jtag(None),
+            SessionRoute::Arm(Some(WireProtocol::Jtag)),
+            SessionRoute::Arm(Some(WireProtocol::Swd)),
+        ] {
+            assert_eq!(
+                used(route, asked),
+                Err(WorkerErrorCode::TransportMismatch),
+                "{route:?} {asked:?}"
+            );
+        }
     }
 }
 

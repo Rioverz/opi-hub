@@ -63,6 +63,21 @@ pub(crate) fn scripted_error(code: WorkerErrorCode) -> WorkerReply {
     }
 }
 
+// Asked cJTAG form refused as probe-rs refuses it on a CMSIS-DAP probe
+// (the scripted probe is CMSIS-DAP, which cannot drive cJTAG)
+fn cjtag_refused(asked: Option<TargetTransport>) -> Option<WorkerReply> {
+    let form = match asked? {
+        TargetTransport::Cjtag => "cJTAG",
+        TargetTransport::CjtagShort => "cJTAG (Short OAC)",
+        TargetTransport::Swd | TargetTransport::Jtag => return None,
+    };
+    Some(WorkerReply::Error {
+        code: WorkerErrorCode::TransportSelectFailed,
+        message: format!("The probe does not support the {form} protocol."),
+        target_state_uncertain: TargetStateKnowledge::Known,
+    })
+}
+
 // First bytes of every ELF file
 const ELF_MAGIC: &[u8] = b"\x7fELF";
 
@@ -708,7 +723,7 @@ impl ScriptedAdapter {
                 ..
             } => self.attach(target, transport, under_reset, speed_khz),
             WorkerCommand::Detach => self.detach(),
-            WorkerCommand::Detect { transport } => self.detect(transport),
+            WorkerCommand::Detect { transport } => self.detect_asked(transport),
             // Erase gate and region checked first (as production)
             WorkerCommand::FlashErase {
                 authorize_destructive: false,
@@ -1057,6 +1072,11 @@ impl ScriptedAdapter {
         true
     }
 
+    // Detected reply, or the cJTAG refusal before any detection
+    fn detect_asked(&self, transport: Option<TargetTransport>) -> WorkerReply {
+        cjtag_refused(transport).unwrap_or_else(|| self.detect(transport))
+    }
+
     // Attached reply with the fixture facts
     // Named on asked transport or SWD (jtag-only JTAG), else detection
     fn attach(
@@ -1066,6 +1086,9 @@ impl ScriptedAdapter {
         under_reset: bool,
         speed_khz: Option<u32>,
     ) -> WorkerReply {
+        if let Some(refused) = cjtag_refused(transport) {
+            return refused;
+        }
         if self.scenario == Scenario::AttachLocked {
             return scripted_error(WorkerErrorCode::TargetLocked);
         }

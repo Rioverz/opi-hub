@@ -13,7 +13,7 @@ use opi_worker_runtime::{OpenTime, Running, WorkerAdapter, stderr_line};
 use probe_rs::architecture::arm::{ArmDebugInterface, ArmError};
 use probe_rs::config::TargetSelector;
 use probe_rs::probe::list::Lister;
-use probe_rs::probe::{Probe, WireProtocol};
+use probe_rs::probe::{CjtagActivation, Probe, WireProtocol};
 use probe_rs::rtt::{Rtt, RttTarget};
 use probe_rs::{CoreStatus, Permissions, Session};
 
@@ -886,24 +886,22 @@ pub(crate) fn attach_permissions() -> Permissions {
     Permissions::default()
 }
 
-fn wire_protocol(transport: TargetTransport) -> WireProtocol {
+pub(crate) fn wire_protocol(transport: TargetTransport) -> WireProtocol {
     match transport {
         TargetTransport::Swd => WireProtocol::Swd,
         TargetTransport::Jtag => WireProtocol::Jtag,
+        TargetTransport::Cjtag => WireProtocol::CJtag(CjtagActivation::Long),
+        TargetTransport::CjtagShort => WireProtocol::CJtag(CjtagActivation::Short),
     }
 }
 
-// Transport for wire protocol or refusal of cJTAG
-fn wire_transport(
-    protocol: WireProtocol,
-) -> Result<TargetTransport, (WorkerErrorCode, &'static str)> {
+// Transport for wire protocol
+fn wire_transport(protocol: WireProtocol) -> TargetTransport {
     match protocol {
-        WireProtocol::Swd => Ok(TargetTransport::Swd),
-        WireProtocol::Jtag => Ok(TargetTransport::Jtag),
-        WireProtocol::CJtag(_) => Err((
-            WorkerErrorCode::UnsupportedOperation,
-            "the probe used cJTAG, which OPI does not drive",
-        )),
+        WireProtocol::Swd => TargetTransport::Swd,
+        WireProtocol::Jtag => TargetTransport::Jtag,
+        WireProtocol::CJtag(CjtagActivation::Long) => TargetTransport::Cjtag,
+        WireProtocol::CJtag(CjtagActivation::Short) => TargetTransport::CjtagShort,
     }
 }
 
@@ -937,17 +935,15 @@ fn session_route(session: &mut Session) -> SessionRoute {
 // Protocol attach used, checked against one asked for
 //   before: probe's protocol before attach (ST-LINK: no DAP probe)
 //   JTAG route is JTAG unless probe-rs chose cJTAG in attach
+//   asked jtag may come up as cJTAG from probe-rs scan mode
 pub(crate) fn used_transport(
     route: SessionRoute,
     before: Option<WireProtocol>,
     asked: Option<TargetTransport>,
 ) -> Result<TargetTransport, (WorkerErrorCode, &'static str)> {
     let used = match route {
-        // Refuse cJTAG probe-rs chose from target scan mode
-        SessionRoute::Jtag(after) => Some(after.map_or(Ok(TargetTransport::Jtag), |protocol| {
-            wire_transport(protocol).map(|_| TargetTransport::Jtag)
-        })?),
-        SessionRoute::Arm(after) => after.or(before).map(wire_transport).transpose()?,
+        SessionRoute::Jtag(after) => Some(after.map_or(TargetTransport::Jtag, wire_transport)),
+        SessionRoute::Arm(after) => after.or(before).map(wire_transport),
         SessionRoute::Unknown => None,
     };
     let Some(used) = used else {
@@ -956,7 +952,7 @@ pub(crate) fn used_transport(
             "the probe did not report its protocol",
         ));
     };
-    if asked.is_some_and(|requested| requested != used) {
+    if asked.is_some_and(|requested| !requested.accepts_used(used)) {
         return Err((
             WorkerErrorCode::TransportMismatch,
             "the probe used another protocol",

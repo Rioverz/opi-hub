@@ -6156,6 +6156,83 @@ fn a_speed_refused_at_the_attach_command_fails_detection_with_unsupported_speed(
     assert_no_claim_or_session(&state, "p");
 }
 
+// Asked cJTAG form on a CMSIS-DAP probe: transport_select_failed with
+// probe-rs's text, no claim or session left
+#[test]
+fn an_asked_cjtag_form_on_a_cmsis_dap_probe_is_refused_transport_select_failed() {
+    for (transport, text) in [
+        ("cjtag", "The probe does not support the cJTAG protocol."),
+        (
+            "cjtag_short",
+            "The probe does not support the cJTAG (Short OAC) protocol.",
+        ),
+    ] {
+        let (state, workers) = scripted_state();
+        let params =
+            json!({"client_id": "c", "probe": "p", "target": F072, "transport": transport});
+        let refused = rpc_as(
+            &state,
+            &ConnectionCredential::issue(),
+            "session.attach",
+            params,
+        );
+        assert_refused(&refused, -32015, "transport_select_failed");
+        assert!(refused.to_string().contains(text), "{refused}");
+        assert_eq!(attach_targets(&workers), [Some(F072.to_owned())]);
+        assert_no_claim_or_session(&state, "p");
+    }
+}
+
+// cJTAG probe: status names the cJTAG form used; jtag and the other cJTAG
+// form join a cJTAG session, swd is refused transport_mismatch
+#[test]
+fn a_cjtag_session_reports_its_form_and_takes_jtag_or_cjtag_joiners_only() {
+    for (asked, used) in [
+        ("cjtag", "cjtag"),
+        ("cjtag_short", "cjtag_short"),
+        ("jtag", "cjtag"),
+    ] {
+        let (state, workers) = scripted_state();
+        workers
+            .script()
+            .set_attach(crate::sessions::ScriptedAttach::CjtagProbe);
+        let params = json!({"client_id": "c", "probe": "p", "target": F072, "transport": asked});
+        let attached = rpc_as(
+            &state,
+            &ConnectionCredential::issue(),
+            "session.attach",
+            params,
+        );
+        let status = &attached["result"]["status"];
+        assert_eq!(status["target"]["transport"], used, "{attached}");
+        let session = status["session_id"].clone();
+        for joiner in ["jtag", "cjtag", "cjtag_short"] {
+            let join =
+                json!({"client_id": joiner, "probe": "p", "hold": false, "transport": joiner});
+            let joined = rpc_as(
+                &state,
+                &ConnectionCredential::issue(),
+                "session.attach",
+                join,
+            );
+            assert_eq!(
+                joined["result"]["status"]["session_id"], session,
+                "{asked} {joiner}: {joined}"
+            );
+        }
+        let before = held_by(&state, &session);
+        let join = json!({"client_id": "s", "probe": "p", "hold": false, "transport": "swd"});
+        let refused = rpc_as(
+            &state,
+            &ConnectionCredential::issue(),
+            "session.attach",
+            join,
+        );
+        assert_refused(&refused, -32015, "transport_mismatch");
+        assert_eq!(held_by(&state, &session), before);
+    }
+}
+
 // Join naming a speed is refused as an under-reset join is
 #[test]
 fn a_join_naming_a_speed_is_refused_as_probe_in_session() {

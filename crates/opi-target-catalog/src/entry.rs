@@ -48,6 +48,8 @@ pub enum CatalogSource {
 pub enum Transport {
     Swd,
     Jtag,
+    Cjtag,
+    CjtagShort,
 }
 
 /// Offline catalog target (before any probe is attached)
