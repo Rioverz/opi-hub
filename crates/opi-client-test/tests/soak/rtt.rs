@@ -99,6 +99,9 @@ pub(super) enum WorkerLoss {
 // Rate word read back after a write (image boot may zero it)
 const RATE_SETTLE: Duration = Duration::from_millis(500);
 const RATE_TRIES: u32 = 10;
+// Mock image walk wait after a boot (the bench writes the rate there)
+// RATE_SETTLE plus the bench attach, for a bench-like reset gap
+const IMAGE_BOOT_SETTLE: Duration = Duration::from_millis(700);
 // Image format the walk sends with a reflash
 const REFLASH_FORMAT: &str = "elf";
 // S6 mock worker scenario (floods RTT like the image)
@@ -185,6 +188,8 @@ pub(super) struct RttHooks {
     rate: Option<(u64, u32)>,
     // Image boot zeroed the rate word and it is not written back yet
     rate_due: bool,
+    // Wait after a boot of a mock image walk (it sets no rate)
+    boot_settle: Option<Duration>,
     // Image the reflash event programs (the one the chunk flashed)
     reflash: Option<PathBuf>,
     // Boot mark address, magic and boot bound in ms
@@ -221,6 +226,7 @@ impl RttHooks {
                 .transpose()?,
             // Chunk flash boots the image with rate 0
             rate_due: true,
+            boot_settle: None,
             reflash: soak_var("OPI_SOAK_REFLASH").map(PathBuf::from),
             boot_mark: soak_var("OPI_SOAK_BOOT_MARK")
                 .map(|text| {
@@ -559,18 +565,20 @@ impl Soak {
     }
 
     /// One rate write per walk step while the core runs, until it holds
+    /// With no rate, a mock image walk waits once per boot instead
     pub(super) async fn keep_rate(&mut self) {
-        let Some((address, lines)) = self
-            .rtt
-            .as_ref()
-            .filter(|hooks| hooks.rate_due)
-            .and_then(|hooks| hooks.rate)
-        else {
+        let Some(hooks) = self.rtt.as_mut().filter(|hooks| hooks.rate_due) else {
             return;
         };
         // Written before the boot, the boot would zero it again
-        if self.running && self.session.is_some() {
+        if !self.running || self.session.is_none() {
+            return;
+        }
+        if let Some((address, lines)) = hooks.rate {
             self.write_rate(address, lines).await;
+        } else if let Some(settle) = hooks.boot_settle {
+            hooks.rate_due = false;
+            tokio::time::sleep(settle).await;
         }
     }
 
@@ -647,6 +655,16 @@ fn soak_var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
+// Whether a mock walk scenario floods like the image
+fn image_walk(scenario: Option<&str>) -> bool {
+    scenario.is_some_and(|scenario| IMAGE_WALKS.contains(&scenario))
+}
+
+// Wait after a boot (None on the bench and off the image walks)
+fn boot_settle(bench: bool, scenario: Option<&str>) -> Option<Duration> {
+    (!bench && image_walk(scenario)).then_some(IMAGE_BOOT_SETTLE)
+}
+
 // S6 worker program (forwarder before the worker)
 fn s6_program(
     forward: &[String],
@@ -668,8 +686,7 @@ fn s6_program(
         scripted_worker(),
         dir.join(format!("{WORKER_NAME}{suffix}")),
     )?;
-    let image = scenario.is_some_and(|scenario| IMAGE_WALKS.contains(&scenario));
-    let flag = if image {
+    let flag = if image_walk(scenario) {
         format!("{IMAGE_FLAG}\n")
     } else {
         String::new()
@@ -901,6 +918,7 @@ async fn rtt_soak_slow_probe() {
     let runner = hooks.is_some();
     let mut hooks = hooks.unwrap_or_default();
     hooks.fault_log = forward_path(&forward, "--fault-log");
+    hooks.boot_settle = boot_settle(bench, scenario.as_deref());
     soak.rtt = Some(hooks);
     soak.run().await;
     stop.store(true, Ordering::Relaxed);
