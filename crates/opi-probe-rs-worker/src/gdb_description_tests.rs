@@ -325,8 +325,9 @@ const FULL_RAM_32: &str = r#"<memory type="ram" start="0x0" length="0xffffffff"/
 const FULL_RAM_64: &str = r#"<memory type="ram" start="0x0" length="0xffffffffffffffff"/>
 </memory-map>"#;
 // STM32F072RB map, option-byte line is the NVM region probe-rs makes
-// for a flash algorithm outside the map
-const F072RB_MAP: &str = r#"<memory type="ram" start="0x20000000" length="0x4000"/>\n<memory type="flash" start="0x8000000" length="0x20000"><property name="blocksize">0x800</property></memory>\n<memory type="flash" start="0x1ffff800" length="0x10"><property name="blocksize">0x10</property></memory>\n</memory-map>"#;
+// for a flash algorithm outside the map; then one ram line per address
+// range no line covers, up to 0xffffffff
+const F072RB_MAP: &str = r#"<memory type="ram" start="0x20000000" length="0x4000"/>\n<memory type="flash" start="0x8000000" length="0x20000"><property name="blocksize">0x800</property></memory>\n<memory type="flash" start="0x1ffff800" length="0x10"><property name="blocksize">0x10</property></memory>\n<memory type="ram" start="0x0" length="0x8000000"/>\n<memory type="ram" start="0x8020000" length="0x17fdf800"/>\n<memory type="ram" start="0x1ffff810" length="0x7f0"/>\n<memory type="ram" start="0x20004000" length="0xdfffbfff"/>\n</memory-map>"#;
 const F072RB_OPTION_BYTES: u64 = 0x1fff_f800;
 
 fn builtin(name: &str) -> Target {
