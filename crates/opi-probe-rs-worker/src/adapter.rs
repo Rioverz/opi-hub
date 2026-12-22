@@ -505,7 +505,7 @@ impl ProbeRsAdapter {
                     speed_khz,
                 )
             }
-            Err(failure) => failed_attach(target, &failure),
+            Err(failure) => failed_attach(target, speed_khz, &failure),
         }
     }
 
@@ -557,7 +557,7 @@ impl ProbeRsAdapter {
                     Err((code, text)) => error_text(code, text, Known),
                 }
             }
-            Err(failure) => failed_attach(None, &failure),
+            Err(failure) => failed_attach(None, None, &failure),
         }
     }
 
