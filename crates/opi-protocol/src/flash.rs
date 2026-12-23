@@ -34,6 +34,9 @@ pub struct FlashProgramParams {
     pub base_address: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify: Option<bool>,
+    /// Keep the bytes of each erased sector the image does not write
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_unwritten: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept_failed_checks: Option<UserFileAcceptance>,
 }

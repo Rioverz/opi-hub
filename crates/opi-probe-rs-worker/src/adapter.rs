@@ -669,6 +669,7 @@ impl ProbeRsAdapter {
                 runs,
                 reset,
                 skip_erase,
+                restore_unwritten,
             } => {
                 let image = ProgramImage {
                     path: Path::new(&image_path),
@@ -683,6 +684,7 @@ impl ProbeRsAdapter {
                     verify,
                     reset,
                     skip_erase,
+                    restore_unwritten,
                     erased,
                     self.rtt_last,
                 )

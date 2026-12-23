@@ -2408,6 +2408,7 @@ fn program_params(session_id: SessionId, byte: u8) -> FlashProgramParams {
         upload: None,
         base_address: Some(FLASH),
         verify: None,
+        restore_unwritten: None,
         accept_failed_checks: None,
     }
 }
@@ -3253,6 +3254,45 @@ async fn dropped_upload_guards_are_discarded_before_the_clients_next_request() {
     drop(open);
     let upload = bounded(client.upload(&b"x"[..])).await.unwrap();
     assert_eq!(sent_of(&frames, "upload.discard"), MAX_OPEN_UPLOADS);
+    bounded(upload.discard()).await.unwrap();
+    client.close().await;
+}
+
+// program_upload_with_options names the upload and sends
+// restore_unwritten and the acceptance with it
+#[tokio::test]
+async fn program_upload_with_options_sends_restore_unwritten_and_the_acceptance_with_the_upload() {
+    let (_hub, client, frames) = on_hub("success", "agent-a").await;
+    let (session, _) =
+        bounded(client.attach(SCRIPTED_PROBE, Some("STM32F072RB"), None, true, None))
+            .await
+            .unwrap();
+    let upload = bounded(client.upload(&[0x5a_u8, 0xa5, 0x5a, 0xa5][..]))
+        .await
+        .unwrap();
+    let acceptance = UserFileAcceptance {
+        target: "STM32F072RB".into(),
+        checks: vec![UserFileCheck::RegionsOverlap],
+    };
+    let accepted = serde_json::to_value(&acceptance).unwrap();
+    let options = opi_client::ProgramOptions {
+        restore_unwritten: Some(true),
+        accept_failed_checks: Some(acceptance),
+        ..Default::default()
+    };
+    // The answer does not matter here, only what was sent
+    let _ = bounded(session.program_upload_with_options(
+        ImageFormat::Raw,
+        &upload,
+        Some(FLASH),
+        options,
+    ))
+    .await;
+    let params = sent_request(&frames.lock().unwrap(), "flash.program")["params"].clone();
+    assert!(params.get("image").is_none(), "{params}");
+    assert_eq!(params["upload"], serde_json::to_value(upload.id()).unwrap());
+    assert_eq!(params["restore_unwritten"], Value::Bool(true));
+    assert_eq!(params["accept_failed_checks"], accepted);
     bounded(upload.discard()).await.unwrap();
     client.close().await;
 }

@@ -15,8 +15,9 @@ use crate::core_state::{
 };
 use crate::failure::{CoreCall, chain_message, classify_call, error, error_text};
 use crate::flash::{
-    OutsideMain, ProgramImage, chunk_warnings, erase_kept, erase_range_of, erase_ranges,
-    image_loader, outside_main, program_reply, skips_erase,
+    OutsideMain, ProgramImage, RESTORE_NEEDS_SECTOR_ERASE, chunk_warnings, erase_kept,
+    erase_range_of, erase_ranges, erases_sectors, image_loader, outside_main, program_reply,
+    skips_erase,
 };
 use crate::gdb_description::{build_target_description, gdb_memory_map};
 use crate::probe_time::probed;
@@ -34,6 +35,7 @@ pub(crate) fn flash_program(
     verify: bool,
     reset: ResetAfterProgram,
     skip_erase: bool,
+    restore_unwritten: bool,
     erased: Option<&[Range<u64>]>,
     last: Option<u64>,
 ) -> WorkerReply {
@@ -76,11 +78,21 @@ pub(crate) fn flash_program(
     let lines = chunk_warnings(&chunks, &target.memory_map);
     // Chunks are the bytes the commit writes
     let skip_erase = skips_erase(skip_erase, verify, &chunks, erased);
+    // probe-rs erases a whole-chip flash before it reads what to keep
+    if restore_unwritten && !skip_erase && !erases_sectors(target) {
+        return error_text(
+            WorkerErrorCode::UnsupportedOperation,
+            RESTORE_NEEDS_SECTOR_ERASE.to_owned(),
+            Known,
+        );
+    }
     // Safe point (nothing written before commit, no stop once started)
     if let Some(stopped) = running.safe_point() {
         return stopped;
     }
-    let options = reporting_options(verify, skip_erase, |report| send(running, report));
+    let options = reporting_options(verify, skip_erase, restore_unwritten, |report| {
+        send(running, report);
+    });
     let written = loader.data().map(|(_, bytes)| bytes.len() as u64).sum();
     // Reset after finished program (run as cargo flash, halt for GDB)
     // Failure or verify mismatch leaves core as is (wrong bytes never run)

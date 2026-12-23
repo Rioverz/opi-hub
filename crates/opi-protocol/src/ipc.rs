@@ -213,6 +213,11 @@ pub enum WorkerCommand {
         /// GDB load whose sectors it already erased (no erase, no kept bytes)
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         skip_erase: bool,
+        /// Keep the unwritten bytes of each erased sector
+        ///
+        /// probe-rs `keep_unwritten_bytes`
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        restore_unwritten: bool,
     },
     FlashErase {
         region: FlashRegion,

@@ -102,6 +102,7 @@ pub(crate) fn every_worker_command() -> Vec<WorkerCommand> {
             runs: Vec::new(),
             reset: ResetAfterProgram::Run,
             skip_erase: false,
+            restore_unwritten: false,
         },
         WorkerCommand::FlashErase {
             region: FlashRegion::Main,

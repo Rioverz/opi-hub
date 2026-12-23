@@ -4623,6 +4623,7 @@ fn flash_params_and_debug_and_flash_results_encode_the_contracts_properties() {
             upload: Some(UploadId(7)),
             base_address: Some(0x0800_0000),
             verify: Some(true),
+            restore_unwritten: Some(true),
             accept_failed_checks: Some(acceptance.clone()),
         },
         "flash.program",
@@ -5606,6 +5607,35 @@ fn an_rtt_control_block_is_one_shape_and_names_its_scan() {
         schema["properties"]["control_block"]["oneOf"][1]["description"],
         format!("end above start and at most {MAX_RTT_SCAN_BYTES} bytes past it")
     );
+}
+
+// flash.program declares restore_unwritten, boolean, off by default (probe-rs's default)
+// The params type writes it only when given and reads it back
+#[test]
+fn flash_program_declares_restore_unwritten_off_by_default() {
+    let member = &method_params_schema("flash.program")["properties"]["restore_unwritten"];
+    assert_eq!(member["type"], "boolean", "{member}");
+    assert_eq!(member["default"], false, "{member}");
+    let mut params = FlashProgramParams {
+        session_id: FIXTURE_SESSION,
+        client_id: None,
+        format: ImageFormat::Raw,
+        image: Some(vec![0xde, 0xad]),
+        upload: None,
+        base_address: Some(0x0800_0000),
+        verify: None,
+        restore_unwritten: None,
+        accept_failed_checks: None,
+    };
+    let absent = serde_json::to_value(&params).unwrap();
+    assert_eq!(absent.get("restore_unwritten"), None, "{absent}");
+    let read: FlashProgramParams = serde_json::from_value(absent).unwrap();
+    assert_eq!(read.restore_unwritten, None);
+    params.restore_unwritten = Some(true);
+    let given = serde_json::to_value(&params).unwrap();
+    assert_eq!(given["restore_unwritten"], true, "{given}");
+    let read: FlashProgramParams = serde_json::from_value(given).unwrap();
+    assert_eq!(read.restore_unwritten, Some(true));
 }
 
 // Contract caps of rtt.read are the protocol constants

@@ -349,6 +349,15 @@ Each is a contract fact of 1.0.
 - **What a program erases:** a program erases every flash sector the image touches, whole, and then writes the image.
   Bytes in those sectors that the image does not cover read as erased afterwards, so settings, a bootloader or other
   data that share a sector with the image are erased with it.
+- **Keeping the other bytes of a sector:** `flash.program` takes the optional boolean `restore_unwritten` (default
+  false), probe-rs's `--restore-unwritten`. With it true the bytes of each erased sector that the image does not
+  cover are read first and written back; a sector whose old bytes cannot be read then fails the program. The kept
+  bytes live only in host memory between the erase and the write: a program that fails after its erase starts loses
+  them, and a retry does not bring them back. They are read with the core running, so firmware that writes flash
+  meanwhile can lose that write; halt the core first. A target whose flash erases only the whole chip refuses
+  `restore_unwritten: true` -32012 (`data.code` `unsupported_operation`) before anything is erased (a check that
+  goes when probe-rs refuses it itself). A value that is not a boolean or null is refused -32602 (null reads as
+  false). An additive change: an older hub refuses the param as unknown.
 - **A program whose run reset failed:** the success it answered becomes -32028 `FlashResetFailed`, a breaking outcome
   change allowed under 0.1.0, where every client moves with the hub pin (opi-cli and opi-mcp follow).
 - **A full worker queue at attach:** its -32015 answer takes `worker_busy`, the word `target.resolve` gives, and the

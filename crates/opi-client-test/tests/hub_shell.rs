@@ -2197,6 +2197,7 @@ fn program_image(image: &Path, verify: bool) -> WorkerCommand {
         runs: Vec::new(),
         reset: opi_protocol::ResetAfterProgram::Run,
         skip_erase: false,
+        restore_unwritten: false,
     }
 }
 
@@ -7872,6 +7873,79 @@ async fn losses_other_than_a_crash_are_rebuilt_past_the_restart_budget() {
         task.shutdown().await;
         let _ = std::fs::remove_file(log);
     }
+}
+
+// Only restore_unwritten true reaches the worker (absent, null and false keep nothing)
+// A non-boolean is refused before the worker, never read as absent
+#[tokio::test]
+async fn restore_unwritten_reaches_the_worker_only_when_true_and_a_non_boolean_is_refused() {
+    let log = command_log("restore-unwritten");
+    let task = resolve_server("success", &log, ATTACH_TIMEOUT).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    let program =
+        serde_json::json!({"format": "raw", "image": "AA==", "base_address": 0x0800_0000_u32});
+    let before = logged(&log);
+    for value in [
+        serde_json::json!("true"),
+        serde_json::json!(1),
+        serde_json::json!(0),
+        serde_json::json!({}),
+        serde_json::json!([true]),
+    ] {
+        let mut params = program.clone();
+        params["restore_unwritten"] = value.clone();
+        let error = rpc(
+            &mut owner,
+            "flash.program",
+            session_params("flash.program", &session, &params),
+        )
+        .await
+        .error
+        .unwrap_or_else(|| panic!("restore_unwritten={value} was taken"));
+        assert_eq!(error.code, -32602, "{value}: {error:?}");
+        assert_eq!(
+            error.message, "restore_unwritten must be a boolean",
+            "{value}"
+        );
+    }
+    assert_eq!(
+        logged(&log),
+        before,
+        "a refused flash.program reached the worker"
+    );
+    for (value, kept) in [
+        (Some(serde_json::json!(true)), true),
+        (Some(serde_json::json!(false)), false),
+        (Some(serde_json::Value::Null), false),
+        (None, false),
+    ] {
+        let mut params = program.clone();
+        if let Some(value) = &value {
+            params["restore_unwritten"] = value.clone();
+        }
+        let start = logged(&log).len();
+        let reply = rpc(
+            &mut owner,
+            "flash.program",
+            session_params("flash.program", &session, &params),
+        )
+        .await;
+        assert!(reply.result.is_some(), "{value:?}: {:?}", reply.error);
+        let lines = logged(&log)[start..].to_vec();
+        assert_eq!(
+            lines.iter().filter(|line| *line == "flash_program").count(),
+            1,
+            "{value:?}: {lines:?}"
+        );
+        assert_eq!(
+            lines.contains(&"restore_unwritten".to_owned()),
+            kept,
+            "{value:?}: {lines:?}"
+        );
+    }
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
 }
 
 // Readback mismatch is verify_failed result with region, not loss

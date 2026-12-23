@@ -1533,6 +1533,43 @@ async fn the_sixteen_target_calls_send_the_name_only_on_the_mutating_ones() {
     assert_eq!(params(19)["erase_token"]["target"], "STM32F072RB");
 }
 
+// program_with_options sends restore_unwritten only when given, program never
+#[tokio::test]
+async fn restore_unwritten_is_sent_only_when_given() {
+    let (client, requests) = hub(Hub::rest).await;
+    let session = attached(&client).await;
+    for restore_unwritten in [Some(true), Some(false), None] {
+        let options = crate::ProgramOptions {
+            restore_unwritten,
+            ..Default::default()
+        };
+        session
+            .program_with_options(ImageFormat::Raw, image(), Some(0x0800_0000), options)
+            .await
+            .unwrap();
+    }
+    session
+        .program(ImageFormat::Raw, image(), Some(0x0800_0000), None)
+        .await
+        .unwrap();
+    client.close().await;
+
+    let mut sent = Vec::new();
+    let mut requests = requests;
+    while let Some(request) = requests.recv().await {
+        sent.push(request);
+    }
+    let restores: Vec<Option<&Value>> = sent
+        .iter()
+        .filter(|request| request["method"] == "flash.program")
+        .map(|request| request["params"].get("restore_unwritten"))
+        .collect();
+    assert_eq!(
+        restores,
+        [Some(&json!(true)), Some(&json!(false)), None, None]
+    );
+}
+
 // Memory calls send access width only when given
 #[tokio::test]
 async fn the_memory_calls_send_the_access_width_only_when_given() {

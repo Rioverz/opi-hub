@@ -793,6 +793,7 @@ impl RpcState {
             verify: true,
             reset: opi_protocol::ResetAfterProgram::Halt,
             skip_erase,
+            restore_unwritten: false,
         };
         let method = Method::FlashProgram;
         let received = std::time::Instant::now();

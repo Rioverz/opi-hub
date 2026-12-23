@@ -42,6 +42,7 @@ fn sent_command(method: Method) -> Option<WorkerCommand> {
             runs: Vec::new(),
             reset: opi_protocol::ResetAfterProgram::Run,
             skip_erase: false,
+            restore_unwritten: false,
         },
         Method::FlashErase => WorkerCommand::FlashErase {
             region: opi_protocol::FlashRegion::Main,

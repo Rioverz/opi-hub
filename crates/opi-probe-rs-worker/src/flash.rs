@@ -248,13 +248,30 @@ fn inside(chunks: &[Range<u64>], ranges: &[Range<u64>]) -> bool {
 }
 
 // Program options, verify when asked
-// Touched sectors are erased whole, their other bytes are not kept
-pub(crate) fn program_options(verify: bool, skip_erase: bool) -> DownloadOptions<'static> {
+// Touched sectors are erased whole, other bytes kept on restore
+pub(crate) fn program_options(
+    verify: bool,
+    skip_erase: bool,
+    restore_unwritten: bool,
+) -> DownloadOptions<'static> {
     let mut options = DownloadOptions::default();
     options.verify = verify;
     // A GDB load that erased its sectors first erases and keeps nothing
     options.skip_erase = skip_erase;
+    options.keep_unwritten_bytes = restore_unwritten && !skip_erase;
     options
+}
+
+/// Refusal of `restore_unwritten` on a whole-chip-erase flash
+pub(crate) const RESTORE_NEEDS_SECTOR_ERASE: &str = "restore_unwritten is not supported on this target: its flash erases only the whole chip, so the bytes to keep would be erased before they are read; nothing was erased";
+
+// Whether the target's flash erases one sector at a time
+// Temporary, until probe-rs refuses restore on a whole-chip erase
+pub(crate) fn erases_sectors(target: &Target) -> bool {
+    target
+        .debug_sequence
+        .debug_flash_sequence()
+        .is_none_or(|sequence| sequence.supports_sector_erase())
 }
 
 // Reply to loader commit, verify mismatch is a result (target answered)

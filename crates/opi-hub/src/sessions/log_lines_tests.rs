@@ -94,6 +94,7 @@ fn program_command() -> WorkerCommand {
         runs: Vec::new(),
         reset: opi_protocol::ResetAfterProgram::Run,
         skip_erase: false,
+        restore_unwritten: false,
     }
 }
 
