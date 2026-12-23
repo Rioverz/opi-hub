@@ -1,0 +1,11 @@
+# STM32H743 (Cortex-M7). Facts from RM0433; the runner checks the chip id before it flashes.
+target = "STM32H743VI"
+transport = "swd"
+# DBGMCU_IDCODE (RM0433 debug chapter); its low 12 bits are DEV_ID
+idcode_address = 0x5C00_1000
+dev_id = 0x450
+# Bank 1 sector 0: the smoke image and the flash-path case write only here
+flash_start = 0x0800_0000
+first_page_bytes = 0x2_0000
+# Last 1 KiB of DTCM, clear of the smoke image's 16 KiB
+scratch = 0x2001_FC00

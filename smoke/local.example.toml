@@ -1,0 +1,11 @@
+# Copy to smoke/local.toml (git-ignored) and name the probe of each board on this PC.
+# Use the probe's serial as the hub reports it in probe.list, or its whole selector.
+# A probe serial never goes into the repo; the runner masks it in what it prints.
+
+[h743]
+serial = "<serial>"
+# transport = "jtag"   # overrides the board file when this PC wires the board another way
+# speed_khz = 1000     # probe clock; the hub default when left out
+
+[l432]
+selector = "<selector>"

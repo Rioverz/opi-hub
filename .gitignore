@@ -39,3 +39,7 @@ Desktop.ini
 
 # Python test caches
 .pytest_cache/
+
+# Hub smoke test: the probe pick and the output of this PC
+/smoke/local.toml
+/smoke-out/
