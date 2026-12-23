@@ -3,7 +3,7 @@
   "base_is_ancestor_of_fork": true,
   "behind": 0,
   "branch": "opi/main",
-  "captured_at_utc": "2026-12-23T16:05:06Z",
+  "captured_at_utc": "2026-12-23T17:43:23Z",
   "command_results": [
     {
       "command": "git rev-parse --is-inside-work-tree",
@@ -32,8 +32,8 @@
     {
       "command": "git rev-parse HEAD",
       "exit_code": 0,
-      "result": "155ba566e730f1d1099a5564ddb325874eaab24e",
-      "stdout_sha256": "d9e1e6d7cb88d43adf9b873e9a0b0ccbccab3a60a6efda9673f763ff519397ea"
+      "result": "1e921e74e87b5f9bb97d0457522c7efca43bb40e",
+      "stdout_sha256": "c0e613d083b9ebfb080fcca58d7ed215a0179e1f27fae07802e678a9a565ce43"
     },
     {
       "command": "git --no-optional-locks status --porcelain",
@@ -44,8 +44,8 @@
     {
       "command": "git rev-parse --verify origin/opi/main^{commit}",
       "exit_code": 0,
-      "result": "155ba566e730f1d1099a5564ddb325874eaab24e",
-      "stdout_sha256": "d9e1e6d7cb88d43adf9b873e9a0b0ccbccab3a60a6efda9673f763ff519397ea"
+      "result": "1e921e74e87b5f9bb97d0457522c7efca43bb40e",
+      "stdout_sha256": "c0e613d083b9ebfb080fcca58d7ed215a0179e1f27fae07802e678a9a565ce43"
     },
     {
       "command": "git rev-list --left-right --count origin/opi/main...HEAD",
@@ -68,8 +68,8 @@
     {
       "command": "git rev-list --reverse 92325c7a4ec8a9141ba00a03438b055608628135..HEAD",
       "exit_code": 0,
-      "result": "b932eb366114c3edff3b0b6d7f8e65992307c2c9\nae1771398a919de6c372982de0dce3e3cf29d9a7\ne63cc9fcf8eb26fb75187f52c9e06d752a473b20\n0f866616635f58ddaa7711d325682615a1307eb4\n5e9e16a13431a631fa206700a4d33c18e0e28efe\n1f407d3b3a106731fbd2bfa727617ec302840b42\n6ce87ce6d98dabc1c00b94a5958b8b2d9550189f\n9f973bf57c387f901cfab77e003095cbc921e0dc\nb6b463a28fb28a3063de195f754519290d40fb0e\n297c4080517f68ed5175121433e490173cc7c4a0\nd81340cae7715cda5882df80be048476e32b9d90\n953f4aaa053ddb7b64635b69c06fd2edd7b1780c\n75e306640f31c1766eb1019f88ec9084b93d8d71\nf8bce8ab690febc692b333eb9d65147ac0979740\n09591851021721df0e8b3a394c4045bd232a1c15\n91ff057874ce364cf742551487cb19ba462fcfb1\n336f8f08d6acaa529461346e4356e95ceaccc51c\n71b04b3cd3197fabd60ca6feb3883825d836f6b9\nd6c005021919302f5d0d7ef99377af1e4e1f334f\n468815e79fb0cc1f974b8c8eb82a358526bb81a5\n6f3946df35a6927daaa132f5f693b28ef11ce152\n68df3e128909fcc956a507c47154675a72ca6e77\nfd59b3568fcc95c6dd3700a7a0add4d025f391d9\n82c61739a3fda4c2ace235ad1eea47218852ae9d\n482d0d72a8c1bab6e9292e20dd1cbed3add635c5\n155ba566e730f1d1099a5564ddb325874eaab24e",
-      "stdout_sha256": "5713f3838cdd971b99e88c25ddf9a8f1fe0c82702c79785ecb4ce6997763d679"
+      "result": "b932eb366114c3edff3b0b6d7f8e65992307c2c9\nae1771398a919de6c372982de0dce3e3cf29d9a7\ne63cc9fcf8eb26fb75187f52c9e06d752a473b20\n0f866616635f58ddaa7711d325682615a1307eb4\n5e9e16a13431a631fa206700a4d33c18e0e28efe\n1f407d3b3a106731fbd2bfa727617ec302840b42\n6ce87ce6d98dabc1c00b94a5958b8b2d9550189f\n9f973bf57c387f901cfab77e003095cbc921e0dc\nb6b463a28fb28a3063de195f754519290d40fb0e\n297c4080517f68ed5175121433e490173cc7c4a0\nd81340cae7715cda5882df80be048476e32b9d90\n953f4aaa053ddb7b64635b69c06fd2edd7b1780c\n75e306640f31c1766eb1019f88ec9084b93d8d71\nf8bce8ab690febc692b333eb9d65147ac0979740\n09591851021721df0e8b3a394c4045bd232a1c15\n91ff057874ce364cf742551487cb19ba462fcfb1\n336f8f08d6acaa529461346e4356e95ceaccc51c\n71b04b3cd3197fabd60ca6feb3883825d836f6b9\nd6c005021919302f5d0d7ef99377af1e4e1f334f\n468815e79fb0cc1f974b8c8eb82a358526bb81a5\n6f3946df35a6927daaa132f5f693b28ef11ce152\n68df3e128909fcc956a507c47154675a72ca6e77\nfd59b3568fcc95c6dd3700a7a0add4d025f391d9\n82c61739a3fda4c2ace235ad1eea47218852ae9d\n482d0d72a8c1bab6e9292e20dd1cbed3add635c5\n155ba566e730f1d1099a5564ddb325874eaab24e\n1e921e74e87b5f9bb97d0457522c7efca43bb40e",
+      "stdout_sha256": "5b8445a9408e97f7f431a3b719bbf5152521201a3ca1c8b02080676ea50cc5cf"
     },
     {
       "command": "git tag --points-at b932eb366114c3edff3b0b6d7f8e65992307c2c9",
@@ -228,6 +228,12 @@
       "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
+      "command": "git tag --points-at 1e921e74e87b5f9bb97d0457522c7efca43bb40e",
+      "exit_code": 0,
+      "result": "",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
       "command": "git tag --list",
       "exit_code": 0,
       "result": "0.16.0\n0.17.0\nUnreleased\nnightly\nnightly-cf75db70af0ba87eab96c6218cd2f231f9008900\nnightly-db2f3b6749bf74bb3c1dfe6527464c65c87c0a2d\nprobe-rs-mi-v0.1.0\nprobe-rs-target-v0.19.0\nprobe-rs-v0.19.0\nrtthost-v0.19.0\nsmoke_tester-v0.19.0\ntarget-gen-v0.19.0\nv0.10.0\nv0.10.1\nv0.11.0\nv0.12.0\nv0.13.0\nv0.14.0\nv0.15.0\nv0.18.0\nv0.19.0\nv0.2.0\nv0.20.0\nv0.21.0\nv0.21.1\nv0.22.0\nv0.23.0\nv0.24.0\nv0.25.0\nv0.26.0\nv0.27.0\nv0.28.0\nv0.29.0\nv0.29.1\nv0.3.0\nv0.30.0\nv0.31.0\nv0.32.0\nv0.4.0\nv0.5.0\nv0.5.1\nv0.5.2\nv0.6.0\nv0.6.1\nv0.6.2\nv0.7.0\nv0.7.1\nv0.8.0\nv0.9.0\nxtask-v0.19.0",
@@ -236,8 +242,8 @@
     {
       "command": "git ls-remote --heads origin refs/heads/opi/main",
       "exit_code": 0,
-      "result": "155ba566e730f1d1099a5564ddb325874eaab24e\trefs/heads/opi/main",
-      "stdout_sha256": "8a058539604931cef8c9e45ceb2fee94fa63870849fc33f882c265705e305bde"
+      "result": "1e921e74e87b5f9bb97d0457522c7efca43bb40e\trefs/heads/opi/main",
+      "stdout_sha256": "238494dbd64531c9049bb57c32ac4ad3104dac978e014145758cfbb062db5461"
     },
     {
       "command": "git ls-remote --tags origin",
@@ -272,15 +278,16 @@
     "fd59b3568fcc95c6dd3700a7a0add4d025f391d9",
     "82c61739a3fda4c2ace235ad1eea47218852ae9d",
     "482d0d72a8c1bab6e9292e20dd1cbed3add635c5",
-    "155ba566e730f1d1099a5564ddb325874eaab24e"
+    "155ba566e730f1d1099a5564ddb325874eaab24e",
+    "1e921e74e87b5f9bb97d0457522c7efca43bb40e"
   ],
-  "digest": "66e0bd8025d42cba3f71f11190a65e6a91053ec5f321e6fe601f1320d8192b1b",
-  "fork_revision": "155ba566e730f1d1099a5564ddb325874eaab24e",
+  "digest": "fcec92716718d6bbf463945c1f46f990f26040cf103bd62c9006c66a0b05f808",
+  "fork_revision": "1e921e74e87b5f9bb97d0457522c7efca43bb40e",
   "local_matches_remote": true,
   "opi_created_tags": [],
   "origin_url": "https://github.com/Rioverz/opi-engine",
   "remote_branch_ref": "refs/heads/opi/main",
-  "remote_branch_revision": "155ba566e730f1d1099a5564ddb325874eaab24e",
+  "remote_branch_revision": "1e921e74e87b5f9bb97d0457522c7efca43bb40e",
   "remote_opi_tags": [],
   "remote_tags_on_opi_commits": [],
   "remote_tracking_ref": "origin/opi/main",
