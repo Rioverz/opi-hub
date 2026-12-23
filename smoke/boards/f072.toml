@@ -1,0 +1,11 @@
+# STM32F072RB (Cortex-M0). Facts from RM0091; the runner checks the chip id before it flashes.
+target = "STM32F072RB"
+transport = "swd"
+# DBGMCU_IDCODE (RM0091 debug chapter); its low 12 bits are DEV_ID
+idcode_address = 0x4001_5800
+dev_id = 0x448
+# Page 0: the smoke image and the flash-path case write only here
+flash_start = 0x0800_0000
+first_page_bytes = 0x800
+# The 16 KiB SRAM is all the smoke image's: this 1 KiB in the middle lies above its variables and below its stack
+scratch = 0x2000_2000

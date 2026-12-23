@@ -12,6 +12,7 @@ import struct
 import time
 
 NO_CONTROLLER = -32011
+CAPABILITY_UNAVAILABLE = -32021
 PIECE = 1024            # upload.append bytes per call; a page takes at least two
 LEASE_END_S = 5         # the hub ends a closed connection's lease when it sees the close, not at once
 KEPT_TAIL = 32          # bytes the small image writes at the end of the page: one H7 flash word, four L4 double words
@@ -211,11 +212,21 @@ def bkpt_at(bench, conn, sid: str) -> int | None:
     return half & 0xFF if half & 0xFF00 == BKPT else None
 
 
+def watchpoint_refused(bench, conn, sid: str, address: int) -> None:
+    """A core without watchpoints: the hub refuses one as unavailable, and any other answer is a fail"""
+    reply = bench.ask_raw(conn, "debug.set_watchpoint", session_id=sid, address=address, access="write")
+    error = reply.get("error") or {}
+    reason = (error.get("data") or {}).get("code")
+    bench.check("a data watchpoint is refused as unavailable", (error.get("code"), reason),
+                (CAPABILITY_UNAVAILABLE, "watchpoints"))
+
+
 def stop_reasons(bench) -> None:
     """A firmware BKPT, a hardware breakpoint, a data watchpoint, a halt, a step, a reset-halt and a semihosting exit:
     each halts with its stop reason, and a run from the firmware BKPT goes on past it; a cleared breakpoint no longer
     stops. Catches the worker's mapping, a missed event, and a doubled one sent at once (after the reset-halt, also one
-    from the hub's next poll). Not covered: the fault stop reason."""
+    from the hub's next poll). A board whose file says watchpoints = false must refuse the watchpoint as unavailable
+    instead. Not covered: the fault stop reason."""
     target, watched = bench.symbols["stop_target"], bench.symbols["stop_watched"]
     a = bench.hub.connect()
     try:
@@ -228,10 +239,13 @@ def stop_reasons(bench) -> None:
         bench.check("a hardware breakpoint halts once as breakpoint", stop(bench, a, sid), ["breakpoint"])
         bench.check("the core stands at the breakpoint", pc(bench, a, sid), target)
         bench.ask(a, "debug.clear_breakpoint", session_id=sid, address=target)
-        bench.ask(a, "debug.set_watchpoint", session_id=sid, address=watched, access="write")
-        bench.check("a data watchpoint halts once as watchpoint", stop(bench, a, sid), ["watchpoint"])
-        bench.check("the watched word was written", bench.words(a, sid, watched, 1), [1])
-        bench.ask(a, "debug.clear_watchpoint", session_id=sid, address=watched)
+        if bench.board.get("watchpoints", True):
+            bench.ask(a, "debug.set_watchpoint", session_id=sid, address=watched, access="write")
+            bench.check("a data watchpoint halts once as watchpoint", stop(bench, a, sid), ["watchpoint"])
+            bench.check("the watched word was written", bench.words(a, sid, watched, 1), [1])
+            bench.ask(a, "debug.clear_watchpoint", session_id=sid, address=watched)
+        else:
+            watchpoint_refused(bench, a, sid, watched)
         bench.ask(a, "debug.run", session_id=sid)
         bench.check("the cleared breakpoint does not stop the core",
                     halts(bench.until(a, lambda seen: False, seconds=QUIET_S), sid), [])

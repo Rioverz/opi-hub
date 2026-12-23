@@ -23,6 +23,8 @@ OPI's built-in chip list is the one its debug engine ships. OPI also reaches the
 
 **Tested on:** boards with Arm Cortex-M0, M0+, M4, M7 and M33 cores; the [results page](https://github.com/Rioverz/opi#supported-hardware) lists each board, probe and wire protocol. OPI should work with any Arm Cortex-M chip that [probe-rs supports](https://probe.rs/targets/) as of version 0.32, the one OPI ships. The list is what we ran, not a limit.
 
+Hardware watchpoints work on Armv6-M and Armv7-M cores (Cortex-M0, M0+, M3, M4, M7), not yet on Armv8-M cores (Cortex-M23, M33, M55, M85), where the hub refuses `debug.set_watchpoint` with -32021 `watchpoints`.
+
 Known limits:
 
 - **Attach.** Every chip in the built-in chip list attaches the same way, whatever its architecture; OPI keeps no list of supported chips of its own. With no `--target`, the debug engine's own detection picks the chip. When it names no single chip, the attach fails `not_detected` and you name the chip with `--target`. OPI reads nothing from the chip before the attach.

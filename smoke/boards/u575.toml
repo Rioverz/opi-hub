@@ -1,0 +1,14 @@
+# STM32U575ZI (Cortex-M33), TrustZone off (TZEN = 0, the factory setting). Facts from RM0456; the runner checks the
+# chip id before it flashes.
+target = "STM32U575ZI"
+transport = "swd"
+# DBGMCU_IDCODE (RM0456 debug chapter); its low 12 bits are DEV_ID
+idcode_address = 0xE004_4000
+dev_id = 0x482
+# Bank 1 page 0: the smoke image and the flash-path case write only here
+flash_start = 0x0800_0000
+first_page_bytes = 0x2000
+# Last 1 KiB of the 192 KiB SRAM1, clear of the smoke image's 16 KiB
+scratch = 0x2002_FC00
+# Armv8-M: the debug engine has no watchpoints on this core, so the hub refuses one (-32021)
+watchpoints = false
