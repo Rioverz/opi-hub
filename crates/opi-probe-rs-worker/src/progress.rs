@@ -127,9 +127,10 @@ fn stage_of(operation: ProgressOperation) -> Option<FlashStage> {
 pub(crate) fn reporting_options<'a>(
     verify: bool,
     skip_erase: bool,
+    restore_unwritten: bool,
     report: impl FnMut(Report) + 'a,
 ) -> DownloadOptions<'a> {
-    let mut options = program_options(verify, skip_erase);
+    let mut options = program_options(verify, skip_erase, restore_unwritten);
     options.progress = callback(report);
     options
 }

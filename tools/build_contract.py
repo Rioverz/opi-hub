@@ -1685,6 +1685,17 @@ METHODS: list[tuple] = [
      "whole, and then writes the image. Bytes in those sectors that the image "
      "does not cover read as erased afterwards, so settings, a bootloader or "
      "other data that share a sector with the image are erased with it. "
+     "With restore_unwritten true (probe-rs's --restore-unwritten) those bytes "
+     "are read first and written back after the erase; a sector whose old "
+     "bytes cannot be read then fails the program. The kept bytes live only "
+     "in host memory between the erase and the write: a program that fails "
+     "after its erase starts loses them, and a retry does not bring them "
+     "back. They are read with the core running, so firmware that writes "
+     "flash meanwhile can lose that write; halt the core first. A target "
+     "whose flash erases only the whole chip refuses restore_unwritten true "
+     "-32012 (data.code unsupported_operation) before anything is "
+     "erased. A restore_unwritten that is not a boolean or null is refused "
+     "-32602 (null reads as false). "
      "A program that finished (and verified, when asked) "
      "resets the core and leaves it running. An ELF image whose header "
      "(class, encoding, machine) is not one any of the session's core types "
@@ -1699,6 +1710,7 @@ METHODS: list[tuple] = [
             "upload": UPLOAD_ID,
             "base_address": {"oneOf": [HEX_ADDR, {"type": "null"}]},
             "verify": {"type": "boolean", "default": True},
+            "restore_unwritten": {"type": "boolean", "default": False},
             "accept_failed_checks": USER_FILE_ACCEPTANCE},
            ["format"]),
      sref("FlashResult"),
@@ -2012,7 +2024,8 @@ WORKER_COMMANDS = [
                            "verify": {"type": "boolean"},
                            "runs": {"type": "array", "items": IMAGE_RUN},
                            "reset": {"type": "string", "enum": ["run", "halt"]},
-                           "skip_erase": {"type": "boolean"}},
+                           "skip_erase": {"type": "boolean"},
+                           "restore_unwritten": {"type": "boolean"}},
          ["format", "image_path", "verify", "reset"]),
     _cmd("flash_erase", {"region": {"type": "string",
                                     "enum": ["main", "option", "otp",
@@ -3321,6 +3334,11 @@ def _worker_fixtures() -> dict[str, dict]:
         "version": WORKER_IPC_VERSION, "generation": gen, "request_id": rid + 4,
         "body": {"command": "flash_program", **_WORKER_CMD_BODIES["flash_program"],
                  "skip_erase": True}}
+    # Program that keeps the unwritten bytes of its sectors
+    fx["worker_cmd_flash_program_restore_unwritten"] = {
+        "version": WORKER_IPC_VERSION, "generation": gen, "request_id": rid + 5,
+        "body": {"command": "flash_program", **_WORKER_CMD_BODIES["flash_program"],
+                 "restore_unwritten": True}}
     return fx
 
 

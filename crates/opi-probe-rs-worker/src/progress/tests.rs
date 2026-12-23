@@ -163,7 +163,9 @@ fn a_programs_options_carry_its_progress() {
     let sent = RefCell::new(Vec::new());
     for verify in [false, true] {
         sent.borrow_mut().clear();
-        let mut options = reporting_options(verify, false, |report| sent.borrow_mut().push(report));
+        let mut options = reporting_options(verify, false, false, |report| {
+            sent.borrow_mut().push(report);
+        });
         assert!(!options.keep_unwritten_bytes, "verify {verify}");
         assert_eq!(options.verify, verify);
         options

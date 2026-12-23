@@ -5580,6 +5580,7 @@ fn two_driver_flashes() -> (RpcState, DriverFlashes) {
         runs: Vec::new(),
         reset: opi_protocol::ResetAfterProgram::Run,
         skip_erase: false,
+        restore_unwritten: false,
     };
     let mut pending = Vec::new();
     for probe in ["scripted-probe-0", "scripted-probe-1"] {
@@ -7112,6 +7113,7 @@ fn session_wire_matches_the_recorded_bytes() {
             runs: Vec::new(),
             reset: opi_protocol::ResetAfterProgram::Run,
             skip_erase: false,
+            restore_unwritten: false,
         },
         1,
     )

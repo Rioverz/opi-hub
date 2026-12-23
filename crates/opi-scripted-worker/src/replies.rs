@@ -1412,6 +1412,23 @@ pub(crate) const FLASH_BYTES: u64 = 1;
 /// Erase erases, any other command none
 pub(crate) fn flash_stages(command: &WorkerCommand) -> Vec<FlashStage> {
     match command {
+        // Kept bytes are read before the erase (probe-rs fill)
+        WorkerCommand::FlashProgram {
+            verify: true,
+            skip_erase: false,
+            restore_unwritten: true,
+            ..
+        } => vec![
+            FlashStage::Fill,
+            FlashStage::Erase,
+            FlashStage::Program,
+            FlashStage::Verify,
+        ],
+        WorkerCommand::FlashProgram {
+            skip_erase: false,
+            restore_unwritten: true,
+            ..
+        } => vec![FlashStage::Fill, FlashStage::Erase, FlashStage::Program],
         WorkerCommand::FlashProgram {
             verify: true,
             skip_erase: false,

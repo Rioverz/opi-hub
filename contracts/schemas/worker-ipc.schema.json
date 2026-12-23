@@ -401,6 +401,9 @@
               ],
               "type": "string"
             },
+            "restore_unwritten": {
+              "type": "boolean"
+            },
             "runs": {
               "items": {
                 "additionalProperties": false,

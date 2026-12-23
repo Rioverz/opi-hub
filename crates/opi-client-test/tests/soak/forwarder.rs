@@ -1453,6 +1453,7 @@ fn flash_progress_lines_past_the_first_are_never_frozen() {
         runs: Vec::new(),
         reset: opi_protocol::ResetAfterProgram::Run,
         skip_erase: false,
+        restore_unwritten: false,
     });
     commands.extend(core_commands(FREEZE_SEARCH).into_iter().skip(1));
     let logged = freeze_run(&dir, &log, commands);

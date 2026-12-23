@@ -47,6 +47,7 @@ fn flash(format: ImageFormat, base_address: Option<u64>, image_path: &str) -> Wo
         runs: Vec::new(),
         reset: ResetAfterProgram::Run,
         skip_erase: false,
+        restore_unwritten: false,
     }
 }
 

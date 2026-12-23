@@ -731,6 +731,7 @@ fn program_command() -> WorkerCommand {
         runs: Vec::new(),
         reset: opi_protocol::ResetAfterProgram::Run,
         skip_erase: false,
+        restore_unwritten: false,
     }
 }
 
@@ -11883,6 +11884,7 @@ fn program_with_block(
             verify,
             runs,
             skip_erase,
+            restore_unwritten,
             ..
         } => WorkerCommand::FlashProgram {
             image_path,
@@ -11892,6 +11894,7 @@ fn program_with_block(
             runs,
             reset,
             skip_erase,
+            restore_unwritten,
         },
         other => other,
     };

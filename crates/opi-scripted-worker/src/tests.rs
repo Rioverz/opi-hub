@@ -511,6 +511,7 @@ fn program_image(verify: bool) -> WorkerCommand {
         runs: Vec::new(),
         reset: ResetAfterProgram::Run,
         skip_erase: false,
+        restore_unwritten: false,
     }
 }
 
@@ -523,6 +524,45 @@ fn gdb_load(image_path: &str, runs: Vec<ImageRun>) -> WorkerCommand {
         runs,
         reset: ResetAfterProgram::Halt,
         skip_erase: false,
+        restore_unwritten: false,
+    }
+}
+
+// restore_unwritten with the erase run starts with fill (probe-rs reads the kept bytes first)
+// Off, or a skipped erase, no fill and the stages of today
+#[test]
+fn a_program_that_restores_unwritten_bytes_fills_first() {
+    use crate::replies::flash_stages;
+    use opi_protocol::FlashStage;
+    let asked = |verify: bool, skip: bool, restore: bool| {
+        let mut command = program_image(verify);
+        if let WorkerCommand::FlashProgram {
+            skip_erase,
+            restore_unwritten,
+            ..
+        } = &mut command
+        {
+            *skip_erase = skip;
+            *restore_unwritten = restore;
+        }
+        flash_stages(&command)
+    };
+    for verify in [false, true] {
+        let plain = asked(verify, false, false);
+        assert!(
+            !plain.contains(&FlashStage::Fill),
+            "verify {verify}: {plain:?}"
+        );
+        assert_eq!(plain[0], FlashStage::Erase, "verify {verify}");
+        let mut filled = vec![FlashStage::Fill];
+        filled.extend(plain);
+        assert_eq!(asked(verify, false, true), filled, "verify {verify}");
+        let skipped = asked(verify, true, true);
+        assert!(
+            !skipped.contains(&FlashStage::Fill),
+            "verify {verify}: {skipped:?}"
+        );
+        assert_eq!(skipped, asked(verify, true, false), "verify {verify}");
     }
 }
 
@@ -544,6 +584,7 @@ fn a_program_reports_the_bytes_of_its_file_or_runs() {
         runs: Vec::new(),
         reset: ResetAfterProgram::Run,
         skip_erase: false,
+        restore_unwritten: false,
     };
     let runs = vec![
         ImageRun {

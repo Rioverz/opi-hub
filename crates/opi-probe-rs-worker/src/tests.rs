@@ -688,12 +688,12 @@ fn a_range_erase_outside_boot_or_empty_or_overflowing_is_refused() {
 #[test]
 fn skip_erase_options_erase_nothing_and_keep_no_bytes() {
     for verify in [false, true] {
-        let options = program_options(verify, true);
+        let options = program_options(verify, true, false);
         assert!(options.skip_erase, "verify {verify}");
         assert!(!options.keep_unwritten_bytes, "verify {verify}");
         assert_eq!(options.verify, verify);
         assert!(
-            !program_options(verify, false).skip_erase,
+            !program_options(verify, false, false).skip_erase,
             "verify {verify}"
         );
     }
@@ -1300,6 +1300,7 @@ fn flash(
         runs: Vec::new(),
         reset: ResetAfterProgram::Run,
         skip_erase: false,
+        restore_unwritten: false,
     });
     let _ = std::fs::remove_file(&path);
     reply
@@ -1921,15 +1922,80 @@ fn an_image_built_for_this_core_or_an_older_m_profile_goes_to_the_programmer() {
     }
 }
 
-// Program erases whole sectors and keeps no byte of them
+// Program erases whole sectors and keeps no byte of them unless
+// restore_unwritten
 #[test]
-fn every_program_erases_its_sectors_whole_and_keeps_no_bytes() {
+fn every_program_erases_its_sectors_whole_and_keeps_no_bytes_unless_restore_unwritten() {
     for verify in [false, true] {
-        let options = program_options(verify, false);
+        let options = program_options(verify, false, false);
         assert!(!options.keep_unwritten_bytes, "verify {verify}");
         assert!(!options.skip_erase, "verify {verify}");
         assert_eq!(options.verify, verify);
     }
+}
+
+// restore_unwritten keeps the unwritten bytes when the erase runs
+// A skipped erase keeps none, whatever was asked
+#[test]
+fn restore_unwritten_keeps_the_bytes_only_when_the_erase_runs() {
+    for verify in [false, true] {
+        let options = program_options(verify, false, true);
+        assert!(options.keep_unwritten_bytes, "verify {verify}");
+        assert!(!options.skip_erase, "verify {verify}");
+        assert_eq!(options.verify, verify);
+        let skipped = program_options(verify, true, true);
+        assert!(!skipped.keep_unwritten_bytes, "verify {verify}");
+        assert!(skipped.skip_erase, "verify {verify}");
+    }
+}
+
+// restore_unwritten on a flash that erases only the whole chip
+// (CC2340R5) is refused before the commit, so nothing is erased.
+// Without it, or with the erase skipped, the program goes past the
+// refusal into the chip's own flash sequence, which the fake probe
+// cannot answer: it panics at that first register access.
+// On a sector-erase flash the program reaches the programmer
+// (fake core: flash_failed)
+#[test]
+fn restore_unwritten_is_refused_before_any_erase_where_the_flash_erases_only_the_whole_chip() {
+    const WHOLE_CHIP: &str = "CC2340R5";
+    const FAKE_PROBE_EXHAUSTED: &str = "No more operations expected";
+    let path = image_file(&[0x5A; 16]);
+    let program = |chip: &str, base: u64, skip_erase: bool, restore_unwritten: bool| {
+        let mut adapter = ProbeRsAdapter {
+            session: Some(fake_session(chip)),
+            ..Default::default()
+        };
+        refusal(adapter.execute(WorkerCommand::FlashProgram {
+            image_path: path.to_str().unwrap().into(),
+            format: ImageFormat::Raw,
+            base_address: Some(base),
+            verify: false,
+            runs: Vec::new(),
+            reset: ResetAfterProgram::Run,
+            skip_erase,
+            restore_unwritten,
+        }))
+    };
+    assert_eq!(
+        program(WHOLE_CHIP, 0, false, true),
+        (
+            WorkerErrorCode::UnsupportedOperation,
+            TargetStateKnowledge::Known,
+            crate::flash::RESTORE_NEEDS_SECTOR_ERASE.to_owned(),
+        )
+    );
+    for (skip_erase, restore) in [(false, false), (true, true)] {
+        let row = format!("{WHOLE_CHIP} skip_erase {skip_erase} restore {restore}");
+        let reached = std::panic::catch_unwind(|| program(WHOLE_CHIP, 0, skip_erase, restore));
+        let panic = reached.expect_err(&row);
+        let text = panic.downcast_ref::<String>().map_or("", String::as_str);
+        assert!(text.contains(FAKE_PROBE_EXHAUSTED), "{row}: {text}");
+    }
+    let (code, knowledge, message) = program("STM32F072RB", 0x0800_0000, false, true);
+    assert_eq!(code, WorkerErrorCode::FlashFailed, "{message}");
+    assert_eq!(knowledge, TargetStateKnowledge::Uncertain, "{message}");
+    let _ = std::fs::remove_file(&path);
 }
 
 // Image in main flash passes check and reaches programmer
@@ -3629,6 +3695,7 @@ fn every_commanded_reset_clears_a_latched_reset_even_when_refused() {
             runs: Vec::new(),
             reset: ResetAfterProgram::Run,
             skip_erase: false,
+            restore_unwritten: false,
         },
         WorkerCommand::FlashErase {
             region: FlashRegion::Main,

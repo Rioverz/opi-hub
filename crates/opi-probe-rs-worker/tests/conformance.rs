@@ -175,6 +175,7 @@ fn rows() -> Vec<Row> {
                 runs: Vec::new(),
                 reset: opi_protocol::ResetAfterProgram::Run,
                 skip_erase: false,
+                restore_unwritten: false,
             },
         ),
         row("authorised erase", erase(FlashRegion::Main, true)),

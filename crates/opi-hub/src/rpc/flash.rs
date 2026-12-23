@@ -25,6 +25,7 @@ pub(super) struct FlashJob {
     pub(super) verify: bool,
     pub(super) reset: ResetAfterProgram,
     pub(super) skip_erase: bool,
+    pub(super) restore_unwritten: bool,
 }
 
 /// Image folder of an opi-hub (state folder, or a temporary one it owns)
@@ -206,6 +207,7 @@ impl FlashJob {
             verify,
             reset,
             skip_erase,
+            restore_unwritten,
         } = self;
         let command = |image_path, runs| WorkerCommand::FlashProgram {
             image_path,
@@ -215,6 +217,7 @@ impl FlashJob {
             runs,
             reset,
             skip_erase,
+            restore_unwritten,
         };
         let unstaged = command(String::new(), Vec::new());
         if let Err(error) =
@@ -290,6 +293,17 @@ fn program(
             "base_address must be a non-negative integer or null",
         )));
     }
+    // Absent or null keeps nothing (a non-boolean never reads as absent)
+    let restore_unwritten = match params.and_then(|params| params.get("restore_unwritten")) {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(restore)) => *restore,
+        Some(_) => {
+            return Err(Box::new(invalid_params(
+                id.clone(),
+                "restore_unwritten must be a boolean",
+            )));
+        }
+    };
     // The upload, if named, stays for a resend with acceptance
     let source = super::upload::image_source(caller, id, params, "image")?;
     let format = required_enum::<ImageFormat>(id, params, "format", "\"elf\", \"hex\" or \"raw\"")?;
@@ -310,6 +324,7 @@ fn program(
             .unwrap_or(true),
         reset: ResetAfterProgram::Run,
         skip_erase: false,
+        restore_unwritten,
     })
 }
 

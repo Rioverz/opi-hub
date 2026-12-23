@@ -135,8 +135,17 @@ pub(crate) fn log_command(path: Option<&Path>, command: &WorkerCommand) -> io::R
             runs,
             reset,
             skip_erase,
+            restore_unwritten,
             ..
-        } => log_flash(path, command, image_path, runs, *reset, *skip_erase)?,
+        } => log_flash(
+            path,
+            command,
+            image_path,
+            runs,
+            *reset,
+            *skip_erase,
+            *restore_unwritten,
+        )?,
         WorkerCommand::FlashEraseRange { address, length } => {
             log(path, &format!("erase_range {address} {length}"))?;
         }
@@ -178,6 +187,7 @@ fn log_flash(
     runs: &[ImageRun],
     reset: ResetAfterProgram,
     skip_erase: bool,
+    restore_unwritten: bool,
 ) -> io::Result<()> {
     log(
         path,
@@ -191,6 +201,10 @@ fn log_flash(
     // Only a load over erased ranges logs it (other program lines unchanged)
     if skip_erase {
         log(path, "skip_erase")?;
+    }
+    // Only a program that asks for it logs it
+    if restore_unwritten {
+        log(path, "restore_unwritten")?;
     }
     // Unreadable file logs runs without bytes (the reply refuses it)
     let image = if runs.is_empty() {

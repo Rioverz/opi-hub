@@ -70,6 +70,27 @@ enum Image {
     Upload(UploadId),
 }
 
+/// Options of `Session::program_with_options` and its upload form
+///
+/// None leaves the hub default
+#[derive(Debug, Clone, Default)]
+pub struct ProgramOptions {
+    pub verify: Option<bool>,
+    /// Keep the bytes of each erased sector that the image does not write
+    ///
+    /// They are read with the core running, so halt it first if the
+    /// firmware writes flash
+    ///
+    /// They live only in host memory between the erase and the write,
+    /// so a program that fails after its erase starts loses them, and
+    /// a retry does not bring them back
+    ///
+    /// A target whose flash erases only the whole chip refuses it with
+    /// -32012 `unsupported_operation`, before anything is erased
+    pub restore_unwritten: Option<bool>,
+    pub accept_failed_checks: Option<UserFileAcceptance>,
+}
+
 /// Session on one Client
 ///
 /// Several may share a Client (drop sends nothing)
@@ -366,8 +387,15 @@ impl<'client> Session<'client> {
         base_address: Option<u64>,
         verify: Option<bool>,
     ) -> Result<FlashResult, ClientError> {
-        self.program_with(format, Image::Bytes(image), base_address, verify, None)
-            .await
+        self.program_with(
+            format,
+            Image::Bytes(image),
+            base_address,
+            verify,
+            None,
+            None,
+        )
+        .await
     }
 
     /// As `program`, the image from an upload of this client
@@ -381,7 +409,7 @@ impl<'client> Session<'client> {
         verify: Option<bool>,
     ) -> Result<FlashResult, ClientError> {
         let image = Image::Upload(upload.id());
-        self.program_with(format, image, base_address, verify, None)
+        self.program_with(format, image, base_address, verify, None, None)
             .await
     }
 
@@ -395,7 +423,7 @@ impl<'client> Session<'client> {
         acceptance: UserFileAcceptance,
     ) -> Result<FlashResult, ClientError> {
         let image = Image::Upload(upload.id());
-        self.program_with(format, image, base_address, verify, Some(acceptance))
+        self.program_with(format, image, base_address, verify, None, Some(acceptance))
             .await
     }
 
@@ -409,8 +437,60 @@ impl<'client> Session<'client> {
         acceptance: UserFileAcceptance,
     ) -> Result<FlashResult, ClientError> {
         let image = Image::Bytes(image);
-        self.program_with(format, image, base_address, verify, Some(acceptance))
+        self.program_with(format, image, base_address, verify, None, Some(acceptance))
             .await
+    }
+
+    /// As `program`, with the options of flash.program
+    ///
+    /// None in an option leaves it out of the call (opi-hub default)
+    pub async fn program_with_options(
+        &self,
+        format: ImageFormat,
+        image: Vec<u8>,
+        base_address: Option<u64>,
+        options: ProgramOptions,
+    ) -> Result<FlashResult, ClientError> {
+        self.program_options(format, Image::Bytes(image), base_address, options)
+            .await
+    }
+
+    /// As `program_upload`, with the options of flash.program
+    ///
+    /// The upload stays open, as in `program_upload`
+    pub async fn program_upload_with_options(
+        &self,
+        format: ImageFormat,
+        upload: &Upload<'_>,
+        base_address: Option<u64>,
+        options: ProgramOptions,
+    ) -> Result<FlashResult, ClientError> {
+        let image = Image::Upload(upload.id());
+        self.program_options(format, image, base_address, options)
+            .await
+    }
+
+    async fn program_options(
+        &self,
+        format: ImageFormat,
+        image: Image,
+        base_address: Option<u64>,
+        options: ProgramOptions,
+    ) -> Result<FlashResult, ClientError> {
+        let ProgramOptions {
+            verify,
+            restore_unwritten,
+            accept_failed_checks,
+        } = options;
+        self.program_with(
+            format,
+            image,
+            base_address,
+            verify,
+            restore_unwritten,
+            accept_failed_checks,
+        )
+        .await
     }
 
     async fn program_with(
@@ -419,6 +499,7 @@ impl<'client> Session<'client> {
         image: Image,
         base_address: Option<u64>,
         verify: Option<bool>,
+        restore_unwritten: Option<bool>,
         accept_failed_checks: Option<UserFileAcceptance>,
     ) -> Result<FlashResult, ClientError> {
         let (image, upload) = match image {
@@ -433,6 +514,7 @@ impl<'client> Session<'client> {
             upload,
             base_address,
             verify,
+            restore_unwritten,
             accept_failed_checks,
         };
         self.client.ensure_subscribed().await?;

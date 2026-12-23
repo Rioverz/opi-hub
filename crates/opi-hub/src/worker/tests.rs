@@ -862,6 +862,7 @@ fn frozen_deadlines_are_the_decided_values() {
         runs: Vec::new(),
         reset: opi_protocol::ResetAfterProgram::Run,
         skip_erase: false,
+        restore_unwritten: false,
     };
     let erase = WorkerCommand::FlashErase {
         region: opi_protocol::FlashRegion::Main,
