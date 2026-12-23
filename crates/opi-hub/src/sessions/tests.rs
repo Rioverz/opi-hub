@@ -10658,10 +10658,10 @@ fn a_drain_that_fills_its_budget_runs_the_next_at_once_and_a_short_one_ends_the_
     }
 }
 
-// No back-to-back drain without a subscriber or after a halted
-// status, however much the target holds
+// No back-to-back drain without a subscriber, however much the
+// target holds
 #[test]
-fn no_drain_follows_a_tick_without_a_subscriber_or_after_a_halted_status() {
+fn no_drain_follows_a_tick_without_a_subscriber() {
     let waiting = 4 * RTT_DRAIN_BYTES_PER_TICK;
     let mut hub = test_hub(vec![probe("a", Some("A"))]);
     let owner = ConnectionCredential::issue();
@@ -10671,18 +10671,365 @@ fn no_drain_follows_a_tick_without_a_subscriber_or_after_a_halted_status() {
     let from = sent_count(&hub);
     assert_eq!(next_drain(&mut hub, session), NextDrain::Ended);
     assert!(sent_since(&hub, from).is_empty());
-    let mut hub = test_hub(vec![probe("a", Some("A"))]);
-    let session = draining_session(&mut hub, &owner, waiting);
-    hub.workers.script().set_status(Ok(WorkerReply::Status {
-        run_state: WorkerRunState::Halted,
-        stop_reason: Some(StopReason::Breakpoint),
-        reset_seen: false,
-        semihosting: None,
-    }));
-    tick(&mut hub, session);
-    let from = sent_count(&hub);
-    assert_eq!(next_drain(&mut hub, session), NextDrain::Ended);
-    assert!(sent_since(&hub, from).is_empty());
+}
+
+// Backlog a target wrote before its halt: four full drains and a short
+// one, each byte numbered so a gap or a reorder shows
+const HELD_AT_HALT: usize = 4 * RTT_DRAIN_BYTES_PER_TICK + 100;
+
+fn held_at_halt() -> Vec<u8> {
+    (0..=250u8).cycle().take(HELD_AT_HALT).collect()
+}
+
+// The ways a core is first seen halted
+#[derive(Debug, Clone, Copy)]
+enum HaltPath {
+    Command,
+    Breakpoint,
+    WaitedCommand,
+    Status,
+}
+
+const HALT_PATHS: [HaltPath; 4] = [
+    HaltPath::Command,
+    HaltPath::Breakpoint,
+    HaltPath::WaitedCommand,
+    HaltPath::Status,
+];
+
+// Halts the core by the path, its own drain included, no halted tick
+fn halt_by(
+    path: HaltPath,
+    hub: Scripted,
+    session: SessionId,
+    owner: &ConnectionCredential,
+) -> Scripted {
+    match path {
+        HaltPath::Command => {
+            let mut hub = hub;
+            test_driver::execute_command(
+                &mut hub,
+                session,
+                owner,
+                Method::DebugHalt,
+                WorkerCommand::Halt { timeout_ms: 100 },
+            )
+            .unwrap();
+            hub
+        }
+        HaltPath::Breakpoint | HaltPath::Status => {
+            let mut hub = hub;
+            hub.workers.script().set_status(Ok(WorkerReply::Status {
+                run_state: WorkerRunState::Halted,
+                stop_reason: Some(StopReason::Breakpoint),
+                reset_seen: false,
+                semihosting: None,
+            }));
+            if matches!(path, HaltPath::Status) {
+                test_driver::refresh_status(&mut hub, session, owner).unwrap();
+            } else {
+                tick(&mut hub, session);
+            }
+            hub
+        }
+        HaltPath::WaitedCommand => waited_halt(hub, session, owner),
+    }
+}
+
+// Back-to-back drains the poll thread asks for until the run ends
+fn drain_run(hub: &mut Scripted, session: SessionId, path: HaltPath) {
+    for _ in 0..=HELD_AT_HALT / RTT_DRAIN_BYTES_PER_TICK + 1 {
+        if next_drain(hub, session) == NextDrain::Ended {
+            return;
+        }
+    }
+    panic!("{path:?}: the drain run never ended");
+}
+
+fn rtt_polls(sent: &[WorkerCommand]) -> Vec<(u32, usize)> {
+    sent.iter()
+        .filter(|command| matches!(command, WorkerCommand::RttPoll { .. }))
+        .map(polled)
+        .collect()
+}
+
+// Halt with a backlog past one drain: the halt's drain and the run
+// after it bring all of it, in order and in full polls, to the owner
+// and an observer while the core stays halted
+#[test]
+fn every_halt_path_brings_the_whole_rtt_backlog_to_every_subscriber() {
+    for path in HALT_PATHS {
+        let owner = ConnectionCredential::issue();
+        let observer = ConnectionCredential::issue();
+        let (mut hub, session) = waiting_rtt_session(&owner);
+        subscribe_ram(&mut hub, session, &observer, 0);
+        target_writes(&hub, 0, &held_at_halt());
+        let from = sent_count(&hub);
+        let mut hub = halt_by(path, hub, session, &owner);
+        drain_run(&mut hub, session, path);
+        let sent = sent_since(&hub, from);
+        assert_eq!(
+            rtt_polls(&sent),
+            vec![(0, RTT_DRAIN_BYTES_PER_TICK); HELD_AT_HALT.div_ceil(RTT_DRAIN_BYTES_PER_TICK)],
+            "{path:?}: {sent:?}"
+        );
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, WorkerCommand::Run | WorkerCommand::Step)),
+            "{path:?}: {sent:?}"
+        );
+        assert!(hub.halted(session).unwrap(), "{path:?}");
+        for who in [&owner, &observer] {
+            let (bytes, lost, _) = read_rtt(&mut hub, session, who, 0, 0);
+            assert_eq!((bytes.len(), lost), (HELD_AT_HALT, 0), "{path:?}");
+            assert!(bytes == held_at_halt(), "{path:?}: bytes out of order");
+        }
+    }
+}
+
+// Halted core with nothing written: a tick's full drain ends the run;
+// a halt command's catch-up (one channel) is followed by one empty
+// full drain; a waited halt or a status runs one empty full drain.
+// Then a later halted tick sends status only, and a step runs no drain
+#[test]
+fn a_halt_with_an_empty_rtt_buffer_ends_its_drain_run_at_once() {
+    for path in HALT_PATHS {
+        let owner = ConnectionCredential::issue();
+        let (hub, session) = waiting_rtt_session(&owner);
+        let from = sent_count(&hub);
+        let mut hub = halt_by(path, hub, session, &owner);
+        let (run_drains, polls) = match path {
+            HaltPath::Breakpoint => (0, 1),
+            HaltPath::Command => (1, 2),
+            HaltPath::WaitedCommand | HaltPath::Status => (1, 1),
+        };
+        for _ in 0..run_drains {
+            assert_eq!(next_drain(&mut hub, session), NextDrain::Ran, "{path:?}");
+        }
+        assert_eq!(next_drain(&mut hub, session), NextDrain::Ended, "{path:?}");
+        let sent = sent_since(&hub, from);
+        assert_eq!(
+            rtt_polls(&sent),
+            vec![(0, RTT_DRAIN_BYTES_PER_TICK); polls],
+            "{path:?}: {sent:?}"
+        );
+        assert_eq!(
+            halted_tick(&mut hub, session),
+            [WorkerCommand::Status],
+            "{path:?}"
+        );
+        // A step starts and ends halted: no change to halted, no run
+        test_driver::execute_command(
+            &mut hub,
+            session,
+            &owner,
+            Method::DebugStep,
+            WorkerCommand::Step,
+        )
+        .unwrap();
+        assert_eq!(next_drain(&mut hub, session), NextDrain::Ended, "{path:?}");
+    }
+}
+
+// Halt with a short backlog on channel 0 and a long one on channel 1:
+// both channels reach the subscriber whole while the core stays halted
+#[test]
+fn every_halt_path_brings_every_subscribed_channel_whole() {
+    const SHORT: usize = 100;
+    for path in HALT_PATHS {
+        let owner = ConnectionCredential::issue();
+        let (mut hub, session) = waiting_rtt_session(&owner);
+        subscribe_ram(&mut hub, session, &owner, 1);
+        let short: Vec<u8> = held_at_halt()[..SHORT].iter().rev().copied().collect();
+        target_writes(&hub, 0, &short);
+        target_writes(&hub, 1, &held_at_halt());
+        let from = sent_count(&hub);
+        let mut hub = halt_by(path, hub, session, &owner);
+        drain_run(&mut hub, session, path);
+        let sent = sent_since(&hub, from);
+        let polls = rtt_polls(&sent);
+        let on_channel = |channel| polls.iter().filter(|(c, _)| *c == channel).count();
+        assert_eq!(
+            on_channel(1),
+            HELD_AT_HALT.div_ceil(RTT_DRAIN_BYTES_PER_TICK),
+            "{path:?}: {sent:?}"
+        );
+        // Channel 0 at most once per drain: the catch-up and each run drain
+        assert!(on_channel(0) <= on_channel(1) + 1, "{path:?}: {sent:?}");
+        assert!(hub.halted(session).unwrap(), "{path:?}");
+        for (channel, written) in [(0, short), (1, held_at_halt())] {
+            let (bytes, lost, _) = read_rtt(&mut hub, session, &owner, channel, 0);
+            assert_eq!(lost, 0, "{path:?} channel {channel}");
+            assert!(
+                bytes == written,
+                "{path:?} channel {channel}: {} bytes",
+                bytes.len()
+            );
+        }
+    }
+}
+
+// Short tail at a halt (one drain holds it) reaches the owner and an
+// observer whole while the core stays halted
+#[test]
+fn a_short_rtt_tail_at_a_halt_reaches_every_subscriber() {
+    const TAIL: &[u8] = b"last words, 20 bytes";
+    for path in [HaltPath::Command, HaltPath::Breakpoint] {
+        let owner = ConnectionCredential::issue();
+        let observer = ConnectionCredential::issue();
+        let (mut hub, session) = waiting_rtt_session(&owner);
+        subscribe_ram(&mut hub, session, &observer, 0);
+        target_writes(&hub, 0, TAIL);
+        let mut hub = halt_by(path, hub, session, &owner);
+        drain_run(&mut hub, session, path);
+        assert!(hub.halted(session).unwrap(), "{path:?}");
+        for who in [&owner, &observer] {
+            let (bytes, lost, _) = read_rtt(&mut hub, session, who, 0, 0);
+            assert_eq!((bytes.as_slice(), lost), (TAIL, 0), "{path:?}");
+        }
+    }
+}
+
+// Halt with a backlog and no subscriber polls nothing and runs no drain
+#[test]
+fn a_halt_with_no_subscriber_polls_no_rtt() {
+    for path in [HaltPath::Command, HaltPath::Breakpoint] {
+        let owner = ConnectionCredential::issue();
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session = rtt_session(&mut hub, &owner);
+        target_writes(&hub, 0, &held_at_halt());
+        let from = sent_count(&hub);
+        let mut hub = halt_by(path, hub, session, &owner);
+        assert_eq!(next_drain(&mut hub, session), NextDrain::Ended, "{path:?}");
+        let sent = sent_since(&hub, from);
+        assert!(!sent.iter().any(is_rtt), "{path:?}: {sent:?}");
+    }
+}
+
+// Subscribe on a halted core reads the whole backlog while the core
+// stays halted: the first subscribe with no subscriber at the halt, the
+// first after the last unsubscribe once the halt's run ended (both attach
+// on the halted core), and a new channel on a handle the run drained
+#[test]
+fn a_subscribe_on_a_halted_core_brings_the_whole_backlog() {
+    // (subscribed at the halt, handle kept)
+    for case @ (subscribed, has_handle) in [(false, false), (true, false), (true, true)] {
+        let owner = ConnectionCredential::issue();
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session = rtt_session(&mut hub, &owner);
+        if subscribed {
+            subscribe_ram(&mut hub, session, &owner, 0);
+        }
+        let mut hub = halt_by(HaltPath::Command, hub, session, &owner);
+        drain_run(&mut hub, session, HaltPath::Command);
+        if subscribed && !has_handle {
+            hub.rtt_unsubscribe(session, owner.connection_id(), 0)
+                .unwrap();
+        }
+        let channel = u32::from(has_handle);
+        target_writes(&hub, channel, &held_at_halt());
+        let from = sent_count(&hub);
+        subscribe_ram(&mut hub, session, &owner, channel);
+        drain_run(&mut hub, session, HaltPath::Command);
+        let sent = sent_since(&hub, from);
+        let attached = sent
+            .iter()
+            .any(|command| matches!(command, WorkerCommand::RttAttach { .. }));
+        assert_eq!(attached, !has_handle, "{case:?}: {sent:?}");
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, WorkerCommand::Run | WorkerCommand::Step)),
+            "{case:?}: {sent:?}"
+        );
+        assert!(hub.halted(session).unwrap(), "{case:?}");
+        let (bytes, lost, _) = read_rtt(&mut hub, session, &owner, channel, 0);
+        assert_eq!(lost, 0, "{case:?}");
+        assert!(bytes == held_at_halt(), "{case:?}: {} bytes", bytes.len());
+    }
+}
+
+// Retry attach for a missing subscribed channel, due in a halted drain
+// run: answered, the run goes on and brings the whole backlog; failed,
+// the handle and the run end and the rest waits in the target (limit)
+#[test]
+fn a_retry_attach_keeps_a_halted_drain_run_and_a_failed_one_ends_it() {
+    for fails in [false, true] {
+        let owner = ConnectionCredential::issue();
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session = rtt_session(&mut hub, &owner);
+        subscribe_ram(&mut hub, session, &owner, 0);
+        subscribe_ram(&mut hub, session, &owner, 1);
+        hub.workers.script().rtt().attach = Some(Ok(rtt_channels(&[0])));
+        test_driver::execute_command(
+            &mut hub,
+            session,
+            &owner,
+            Method::DebugReset,
+            WorkerCommand::Reset,
+        )
+        .unwrap();
+        tick(&mut hub, session);
+        let (_, _, attached) = test_driver::rtt_window(&mut hub, session, &owner, 0, 0).unwrap();
+        assert!(attached, "fails {fails}");
+        target_writes(&hub, 0, &held_at_halt());
+        let mut hub = halt_by(HaltPath::Command, hub, session, &owner);
+        std::thread::sleep(RTT_REATTACH_INTERVAL);
+        hub.workers.script().rtt().exact_misses = u32::from(fails);
+        let from = sent_count(&hub);
+        drain_run(&mut hub, session, HaltPath::Command);
+        let sent = sent_since(&hub, from);
+        let retries = sent
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    WorkerCommand::RttAttach {
+                        scan: RttScan::Exact { .. },
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(retries, 1, "fails {fails}: {sent:?}");
+        assert!(hub.halted(session).unwrap(), "fails {fails}");
+        let (bytes, lost, _) = read_rtt(&mut hub, session, &owner, 0, 0);
+        assert_eq!(lost, 0, "fails {fails}");
+        if fails {
+            assert_eq!(bytes.len(), RTT_DRAIN_BYTES_PER_TICK, "{sent:?}");
+        } else {
+            assert!(bytes == held_at_halt(), "{} bytes", bytes.len());
+        }
+    }
+}
+
+// Command begun right after the halt holds the drain run off until it
+// completes, and the run after it still brings the whole backlog
+#[test]
+fn a_command_right_after_a_halt_goes_before_the_drain_run() {
+    let register = WorkerCommand::ReadRegister { name: "pc".into() };
+    for path in HALT_PATHS {
+        let owner = ConnectionCredential::issue();
+        let (hub, session) = waiting_rtt_session(&owner);
+        target_writes(&hub, 0, &held_at_halt());
+        let mut hub = halt_by(path, hub, session, &owner);
+        let command = hub
+            .begin_command(session, &owner, Method::DebugReadRegister, &register)
+            .unwrap();
+        let from = sent_count(&hub);
+        assert_eq!(
+            next_drain(&mut hub, session),
+            NextDrain::Refused,
+            "{path:?}"
+        );
+        assert!(sent_since(&hub, from).is_empty(), "{path:?}");
+        hub.complete_command(session, command, CommandOutcome::Succeeded(None))
+            .unwrap();
+        drain_run(&mut hub, session, path);
+        let (bytes, lost, _) = read_rtt(&mut hub, session, &owner, 0, 0);
+        assert_eq!((bytes.len(), lost), (HELD_AT_HALT, 0), "{path:?}");
+    }
 }
 
 // Next drain waits for every command, read and status (waiting or in

@@ -268,7 +268,8 @@ impl<W: Clone> Runtime<W> {
 
     /// Claim worker slot for back-to-back RTT drain
     ///
-    /// Only in a run with a subscriber while connected core runs
+    /// Only in a run with a subscriber while connected
+    /// Also on a halted core, so the run reads its backlog
     /// Polls a live handle only (attach waits for the tick)
     /// Never clears a due poll (tick goes first)
     pub(super) fn claim_drain(&mut self) -> Result<PendingStatus<W>, NextDrain> {
@@ -276,10 +277,6 @@ impl<W: Clone> Runtime<W> {
             || !self.rtt.subscribed()
             || !self.rtt.attached(self.generation)
             || self.phase.state() != SessionState::Connected
-            || !matches!(
-                self.execution,
-                CoreExecution::Running | CoreExecution::LockedUp
-            )
         {
             return Err(NextDrain::Ended);
         }

@@ -497,6 +497,13 @@ impl<W: SessionWorker> SessionHub<W> {
         let subscribed = runtime
             .rtt
             .subscribe(generation, connection, channel, scan)?;
+        // A subscribe on a halted core starts a run, its channel may
+        // hold a backlog no run read (else one empty drain)
+        if matches!(subscribed, RttSubscribe::Ready(_))
+            && matches!(runtime.execution, CoreExecution::Halted { .. })
+        {
+            runtime.rtt.start_run();
+        }
         let subscriptions = runtime.rtt.subscriptions();
         if !known && matches!(subscribed, RttSubscribe::Ready(_)) {
             self.rtt_log_counted(
@@ -530,6 +537,10 @@ impl<W: SessionWorker> SessionHub<W> {
         let subscribed = runtime
             .rtt
             .attached_for(generation, connection, channel, result)?;
+        // A halted core keeps its backlog until a drain run reads it
+        if matches!(runtime.execution, CoreExecution::Halted { .. }) {
+            runtime.rtt.start_run();
+        }
         let subscriptions = runtime.rtt.subscriptions();
         if runtime.rtt.is_subscriber(channel, connection) {
             self.rtt_log_counted(

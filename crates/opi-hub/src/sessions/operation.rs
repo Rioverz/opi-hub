@@ -1,6 +1,6 @@
 //! Worker operation start and finish
 
-use opi_protocol::{Lenient, OPERATION_VALUE_BYTES, OperationSummary, UserFileAcceptance};
+use opi_protocol::{Lenient, OPERATION_VALUE_BYTES, OperationSummary, RttScan, UserFileAcceptance};
 
 use super::*;
 
@@ -390,6 +390,9 @@ impl<W: SessionWorker> SessionHub<W> {
         if let Some(execution) = execution {
             let runtime = self.runtime_mut(session)?;
             if runtime.execution != execution {
+                if newly_halted(runtime.execution, execution) {
+                    runtime.rtt.start_run();
+                }
                 runtime.execution = execution;
                 self.emit_state_change(session)?;
             }
@@ -473,7 +476,7 @@ impl<W: SessionWorker> SessionHub<W> {
         if claimed.is_none() {
             runtime.poll_due = observer_read;
             // Controller command then drains first (none since last tick)
-            // Never on halted core (no RTT drain while halted)
+            // Never on halted core (a halt starts a drain run instead)
             if starved && runtime.rtt.subscribed() && !drained && !halted {
                 runtime.rtt.drain_due = true;
             }
@@ -575,9 +578,24 @@ impl<W: SessionWorker> SessionHub<W> {
             runtime.rtt.drain_finished = true;
         }
         let regions = ram_regions(runtime.facts.as_ref());
+        let run = runtime.rtt.in_run();
         let summary = runtime
             .rtt
             .applied(generation, drained, std::time::Instant::now(), regions);
+        // A run goes on past a one-channel catch-up
+        // and past a retry attach on a halted core (ticks skip it)
+        let goes_on = match drained {
+            RttDrained::Polled { error: None, .. } => catch_up,
+            RttDrained::Attached {
+                scan: RttScan::Exact { .. },
+                result: Ok(_),
+                ..
+            } => matches!(runtime.execution, CoreExecution::Halted { .. }),
+            RttDrained::Polled { .. } | RttDrained::Attached { .. } => false,
+        };
+        if run && goes_on {
+            runtime.rtt.start_run();
+        }
         if let Some(line) = summary {
             self.rtt_log(session, &line);
         }
@@ -758,6 +776,9 @@ impl<W: SessionWorker> SessionHub<W> {
         let runtime = self.runtime_mut(session)?;
         let before = runtime.execution;
         runtime.execution = before.after_status(reported);
+        if newly_halted(before, runtime.execution) {
+            runtime.rtt.start_run();
+        }
         if runtime.execution != before {
             self.emit_state_change(session)?;
         }
@@ -894,6 +915,11 @@ impl<W: SessionWorker> SessionHub<W> {
         }
         Ok(accepted)
     }
+}
+
+// Core goes from running or locked up to halted
+fn newly_halted(before: CoreExecution, after: CoreExecution) -> bool {
+    !matches!(before, CoreExecution::Halted { .. }) && matches!(after, CoreExecution::Halted { .. })
 }
 
 // Step a wait count by one (never below 0)
