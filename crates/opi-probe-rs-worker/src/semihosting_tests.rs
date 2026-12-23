@@ -817,8 +817,11 @@ fn console_calls_give_their_text_by_stream_and_the_core_runs_on() {
     assert_eq!(rest[2..], [0; 9]);
 }
 
-// Start-up and exit calls of an ordinary printf program: console calls
-// served, the others keep the value of the engine and are counted
+// Start-up and exit calls of an ordinary printf program: the crt0
+// calls, then the calls in the order the bench program made them with
+// this features file, its own isatty(1) included. Console calls and the
+// features file served, the others keep the value of the engine and are
+// counted
 #[test]
 fn an_ordinary_printf_program_prints_and_its_unserved_calls_are_counted() {
     let mut blocks = (0, 0, 0);
@@ -826,20 +829,20 @@ fn an_ordinary_printf_program_prints_and_its_unserved_calls_are_counted() {
         let heap = board.block(&[GARBAGE; 4]);
         board.call_with(SYS_HEAPINFO, &[heap]);
         board.open(":tt", MODE_READ);
-        board.open(":semihosting-features", MODE_READ);
-        board.call(SYS_ERRNO, 0);
+        newlib_features_probe(board);
         let out = board.open(":tt", MODE_WRITE);
         let err = board.open(":tt", MODE_APPEND);
         let line = board.text(b"garbage");
         let command_line = board.block(&[line, 80]);
         board.call(SYS_GET_CMDLINE, command_line);
         board.call_on(SYS_FLEN, out, &[]);
-        board.call_on(SYS_ISTTY, out, &[]);
         board.call(SYS_ERRNO, 0);
         board.write(out, b"hello\n");
+        board.call_on(SYS_ISTTY, out, &[]);
+        board.call(SYS_ERRNO, 0);
         board.call_on(SYS_CLOSE, out, &[]);
         board.call_on(SYS_CLOSE, err, &[]);
-        board.call(SYS_EXIT, APPLICATION_EXIT);
+        board.call_with(SYS_EXIT_EXTENDED, &[APPLICATION_EXIT, 0]);
         blocks = (heap, command_line, line);
     });
     acked(&mut adapter, WorkerCommand::Run);
@@ -849,16 +852,38 @@ fn an_ordinary_printf_program_prints_and_its_unserved_calls_are_counted() {
         (WorkerRunState::Halted, Some(StopReason::SemihostingExit))
     );
     assert_eq!(told.text, [stdout(b"hello\n")]);
-    assert_eq!(told.unsupported, 8);
+    assert_eq!(told.unsupported, 7);
     assert_eq!(told.exits.len(), 1);
+    assert!(told.exits[0].success, "{:?}", told.exits);
     let board = bench.board();
-    let (out, err) = (board.answers[4], board.answers[5]);
+    let (features, out, err) = (board.answers[2], board.answers[8], board.answers[9]);
+    assert!(![0, REFUSED, out, err].contains(&features), "{features}");
     assert_eq!(
         board.answers,
         [
-            REFUSED, REFUSED, REFUSED, SYS_ERRNO, out, err, REFUSED, // start-up
-            REFUSED, REFUSED, SYS_ERRNO, // first printf
-            0, 0, 0, // the line and the closes
+            // heap, stdin
+            REFUSED,
+            REFUSED,
+            // features file
+            features,
+            FEATURES_LEN,
+            ALL_READ,
+            0,
+            ALL_READ,
+            0,
+            // stdout, stderr, command line
+            out,
+            err,
+            REFUSED,
+            // first printf
+            REFUSED,
+            SYS_ERRNO,
+            0,
+            // isatty and the closes
+            REFUSED,
+            SYS_ERRNO,
+            0,
+            0,
         ]
     );
     let (heap, command_line, line) = blocks;
@@ -867,6 +892,199 @@ fn an_ordinary_printf_program_prints_and_its_unserved_calls_are_counted() {
     }
     assert_eq!(board.word(line), u32::from_le_bytes(*b"garb"));
     assert_eq!(board.word(command_line + 4), 80, "command line length");
+}
+
+const FEATURES_PATH: &str = ":semihosting-features";
+const MODE_READ_BINARY: u32 = 1;
+// Bytes of the features file: the magic, then the feature byte
+const FEATURES_MAGIC: [u8; 4] = *b"SHFB";
+const FEATURES_LEN: u32 = 5;
+// Feature bits: exit-extended, and stdout-stderr (newlib opens :tt for
+// stdout and stderr only with it, else printf writes nothing)
+const FEATURE_EXIT_EXTENDED: u8 = 0x01;
+const FEATURE_STDOUT_STDERR: u8 = 0x02;
+const FEATURE_BYTE: u8 = FEATURE_EXIT_EXTENDED | FEATURE_STDOUT_STDERR;
+// A read answers the bytes it did not fill, so 0 is all of them
+const ALL_READ: u32 = 0;
+
+// Word of a buffer filled with GARBAGE after its first bytes are read
+fn read_into_garbage(bytes: &[u8]) -> u32 {
+    let mut word = GARBAGE.to_le_bytes();
+    word[..bytes.len()].copy_from_slice(bytes);
+    u32::from_le_bytes(word)
+}
+
+// newlib's probe of the features file, as rdimon made it on the bench:
+// open for read, length, read the magic, seek past it, read the byte, close
+//   return: the buffers of the magic and of the byte
+fn newlib_features_probe(board: &mut Board) -> (u32, u32) {
+    let magic = board.block(&[GARBAGE]);
+    let feature = board.block(&[GARBAGE]);
+    let features = board.open(FEATURES_PATH, MODE_READ);
+    board.call_on(SYS_FLEN, features, &[]);
+    board.call_on(SYS_READ, features, &[magic, 4]);
+    board.call_on(SYS_SEEK, features, &[4]);
+    board.call_on(SYS_READ, features, &[feature, 1]);
+    board.call_on(SYS_CLOSE, features, &[]);
+    (magic, feature)
+}
+
+// A newlib program returning a status, its calls as rdimon made them on
+// the bench: the features file gives both bits, so stdout opens and the
+// text arrives, and the status reaches the client through
+// SYS_EXIT_EXTENDED; only the stdin open is not served
+#[test]
+fn a_newlib_program_reads_the_features_file_and_its_exit_status_reaches_the_client() {
+    let success = SemihostingExit {
+        success: true,
+        reason: None,
+        exit_status: None,
+        subcode: None,
+    };
+    let failed = |status| SemihostingExit {
+        success: false,
+        reason: Some(APPLICATION_EXIT),
+        exit_status: Some(status),
+        subcode: None,
+    };
+    for (status, expected) in [(0, success), (1, failed(1)), (255, failed(255))] {
+        let mut buffers = (0, 0);
+        let (mut adapter, bench) = loaded(|board| {
+            board.open(":tt", MODE_READ);
+            buffers = newlib_features_probe(board);
+            let out = board.open(":tt", MODE_WRITE);
+            board.open(":tt", MODE_APPEND);
+            board.write(out, b"returning\n");
+            board.call_with(SYS_EXIT_EXTENDED, &[APPLICATION_EXIT, status]);
+        });
+        acked(&mut adapter, WorkerCommand::Run);
+        let (state, reason, told) = drained(&mut adapter);
+        assert_eq!(
+            (state, reason),
+            (WorkerRunState::Halted, Some(StopReason::SemihostingExit)),
+            "{status}"
+        );
+        assert_eq!(told.exits, [expected], "{status}");
+        assert_eq!(told.text, [stdout(b"returning\n")], "{status}");
+        assert_eq!((told.calls, told.unsupported), (11, 1), "{status}");
+        let board = bench.board();
+        let (handle, out, err) = (board.answers[1], board.answers[7], board.answers[8]);
+        assert!(![0, REFUSED, out, err].contains(&handle), "{handle}");
+        assert!(![0, REFUSED].contains(&out) && ![0, REFUSED, out].contains(&err));
+        assert_eq!(board.answers[0], REFUSED, "stdin");
+        // length, read, seek, read, close, then the write
+        assert_eq!(
+            board.answers[2..7],
+            [FEATURES_LEN, ALL_READ, 0, ALL_READ, 0]
+        );
+        assert_eq!(board.answers[9..], [0]);
+        let (magic, feature) = buffers;
+        assert_eq!(board.word(magic), u32::from_le_bytes(FEATURES_MAGIC));
+        assert_eq!(board.word(feature), read_into_garbage(&[FEATURE_BYTE]));
+        let byte = board.word(feature).to_le_bytes()[0];
+        assert_ne!(byte & FEATURE_STDOUT_STDERR, 0, "stdout-stderr bit");
+        assert_ne!(byte & FEATURE_EXIT_EXTENDED, 0, "exit-extended bit");
+    }
+}
+
+// picolibc reads twice in a row: each read goes on from where the last
+// one ended, a read at the end fills nothing and answers its length
+#[test]
+fn reads_of_the_features_file_go_on_from_its_position_to_its_end() {
+    let mut buffers = [0; 3];
+    let (mut adapter, bench) = loaded(|board| {
+        buffers = [(); 3].map(|()| board.block(&[GARBAGE]));
+        let features = board.open(FEATURES_PATH, MODE_READ_BINARY);
+        board.call_on(SYS_FLEN, features, &[]);
+        board.call_on(SYS_READ, features, &[buffers[0], 4]);
+        board.call_on(SYS_READ, features, &[buffers[1], 1]);
+        board.call_on(SYS_READ, features, &[buffers[2], 4]);
+        board.call_on(SYS_CLOSE, features, &[]);
+    });
+    acked(&mut adapter, WorkerCommand::Run);
+    let (state, _, told) = drained(&mut adapter);
+    assert_eq!(state, WorkerRunState::Running);
+    assert_eq!(told.text, []);
+    assert_eq!((told.calls, told.unsupported), (6, 0));
+    let board = bench.board();
+    assert!(![0, REFUSED].contains(&board.answers[0]));
+    assert_eq!(board.answers[1..], [FEATURES_LEN, ALL_READ, ALL_READ, 4, 0]);
+    assert_eq!(board.word(buffers[0]), u32::from_le_bytes(FEATURES_MAGIC));
+    assert_eq!(board.word(buffers[1]), read_into_garbage(&[FEATURE_BYTE]));
+    assert_eq!(board.word(buffers[2]), GARBAGE);
+}
+
+// A seek sets the read position anywhere up to the end; past the end it
+// is not served and the position stays
+#[test]
+fn a_seek_moves_the_features_read_and_one_past_its_end_is_refused() {
+    let mut buffers = [0; 5];
+    let (mut adapter, bench) = loaded(|board| {
+        buffers = [(); 5].map(|()| board.block(&[GARBAGE, GARBAGE]));
+        let features = board.open(FEATURES_PATH, MODE_READ);
+        board.call_on(SYS_READ, features, &[buffers[0], 2]);
+        board.call_on(SYS_SEEK, features, &[0]);
+        board.call_on(SYS_READ, features, &[buffers[1], 8]);
+        board.call_on(SYS_SEEK, features, &[FEATURES_LEN]);
+        board.call_on(SYS_READ, features, &[buffers[2], 1]);
+        board.call_on(SYS_SEEK, features, &[FEATURES_LEN + 1]);
+        board.call_on(SYS_READ, features, &[buffers[3], 1]);
+        board.call_on(SYS_SEEK, features, &[1]);
+        board.call_on(SYS_READ, features, &[buffers[4], 1]);
+    });
+    acked(&mut adapter, WorkerCommand::Run);
+    let (state, _, told) = drained(&mut adapter);
+    assert_eq!(state, WorkerRunState::Running);
+    assert_eq!((told.calls, told.unsupported), (10, 1));
+    let board = bench.board();
+    assert!(![0, REFUSED].contains(&board.answers[0]));
+    assert_eq!(
+        board.answers[1..],
+        [ALL_READ, 0, 8 - FEATURES_LEN, 0, 1, REFUSED, 1, 0, ALL_READ]
+    );
+    assert_eq!(board.word(buffers[0]), read_into_garbage(b"SH"));
+    assert_eq!(board.word(buffers[1]), u32::from_le_bytes(FEATURES_MAGIC));
+    assert_eq!(
+        board.word(buffers[1] + 4),
+        read_into_garbage(&[FEATURE_BYTE])
+    );
+    assert_eq!(board.word(buffers[2]), GARBAGE);
+    assert_eq!(board.word(buffers[3]), GARBAGE);
+    assert_eq!(board.word(buffers[4]), read_into_garbage(b"H"));
+}
+
+// Only a read open (r, rb) gets the file; once closed, the calls on its
+// handle are not served
+#[test]
+fn only_a_read_open_gets_the_features_file_and_a_closed_one_serves_nothing() {
+    let mut buffer = 0;
+    let (mut adapter, bench) = loaded(|board| {
+        for mode in MODE_READ_BINARY + 1..MODES {
+            board.open(FEATURES_PATH, mode);
+        }
+        buffer = board.block(&[GARBAGE]);
+        let features = board.open(FEATURES_PATH, MODE_READ_BINARY);
+        board.call_on(SYS_CLOSE, features, &[]);
+        board.call_on(SYS_READ, features, &[buffer, 4]);
+        board.call_on(SYS_FLEN, features, &[]);
+        board.call_on(SYS_SEEK, features, &[0]);
+        board.call_on(SYS_CLOSE, features, &[]);
+    });
+    acked(&mut adapter, WorkerCommand::Run);
+    let (state, _, told) = drained(&mut adapter);
+    assert_eq!(state, WorkerRunState::Running);
+    let refused = MODES - MODE_READ_BINARY - 1;
+    assert_eq!((told.calls, told.unsupported), (refused + 6, refused + 4));
+    let refused_opens = usize::try_from(refused).unwrap();
+    let board = bench.board();
+    assert_eq!(board.answers[..refused_opens], vec![REFUSED; refused_opens]);
+    let handle = board.answers[refused_opens];
+    assert!(![0, REFUSED].contains(&handle), "{handle}");
+    assert_eq!(
+        board.answers[refused_opens + 1..],
+        [0, REFUSED, REFUSED, REFUSED, REFUSED]
+    );
+    assert_eq!(board.word(buffer), GARBAGE);
 }
 
 #[test]

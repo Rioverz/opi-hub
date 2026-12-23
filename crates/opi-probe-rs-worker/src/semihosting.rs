@@ -20,6 +20,12 @@ pub(crate) const STDOUT_HANDLE: NonZeroU32 = NonZeroU32::MIN;
 pub(crate) const STDERR_HANDLE: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
 
 const CONSOLE_PATH: &str = ":tt";
+/// File a C library opens to learn which extensions are served
+const FEATURES_PATH: &str = ":semihosting-features";
+/// Its bytes: the magic, then bit 0 exit-extended and bit 1 stdout-stderr
+const FEATURES: [u8; 5] = *b"SHFB\x03";
+/// Handle given for the features file
+const FEATURES_HANDLE: NonZeroU32 = NonZeroU32::MIN.saturating_add(2);
 
 /// Console state of one attach
 ///
@@ -40,6 +46,8 @@ pub(crate) struct Console {
     pc_written: bool,
     // Opens not closed yet, stdout and stderr
     open: [u32; 2],
+    // Read position in the features file, None while it is closed
+    features: Option<usize>,
     // Answered since last status reply
     held: SemihostingReport,
 }
@@ -242,7 +250,7 @@ impl Console {
         })
     }
 
-    // Answer the calls the probe-rs tool answers
+    // Answer the calls the probe-rs tool answers, and the features file
     //   return: None for a call not served (r0 stays as decoded)
     fn handle(
         &mut self,
@@ -275,7 +283,13 @@ impl Console {
                 self.push(SemihostingStream::Stdout, bytes);
             }
             SemihostingCommand::Open(request) => {
-                if request.path(core)? != CONSOLE_PATH {
+                let path = request.path(core)?;
+                if path == FEATURES_PATH && matches!(request.mode(), "r" | "rb") {
+                    request.respond_with_handle(core, FEATURES_HANDLE)?;
+                    self.features = Some(0);
+                    return Ok(Some(Handled::Resume { read }));
+                }
+                if path != CONSOLE_PATH {
                     return Ok(None);
                 }
                 let handle = match request.mode().as_bytes().first() {
@@ -300,6 +314,36 @@ impl Console {
                 request.write_status(core, i32::try_from(unwritten).unwrap_or(i32::MAX))?;
                 self.push(stream, bytes);
             }
+            SemihostingCommand::Close(request)
+                if self.features_at(request.file_handle()).is_some() =>
+            {
+                self.features = None;
+                request.success(core)?;
+            }
+            SemihostingCommand::Read(request) => {
+                let Some(position) = self.features_at(request.file_handle()) else {
+                    return Ok(None);
+                };
+                let left = &FEATURES[position..];
+                let count = left.len().min(request.bytes_to_read() as usize);
+                // Answers the bytes not read, so 0 left is the end of the file
+                request.write_buffer_to_target(core, &left[..count])?;
+                self.features = Some(position + count);
+            }
+            SemihostingCommand::Seek(request) => {
+                let position = request.position() as usize;
+                if self.features_at(request.file_handle()).is_none() || position > FEATURES.len() {
+                    return Ok(None);
+                }
+                self.features = Some(position);
+                request.success(core)?;
+            }
+            SemihostingCommand::FileLength(request) => {
+                if self.features_at(request.file_handle()).is_none() {
+                    return Ok(None);
+                }
+                request.write_length(core, i32::try_from(FEATURES.len()).unwrap_or(i32::MAX))?;
+            }
             SemihostingCommand::Close(request) => match self.opens(request.file_handle()) {
                 Some(opens @ 1..) => {
                     *opens -= 1;
@@ -309,15 +353,17 @@ impl Console {
             },
             SemihostingCommand::Time(request) => request.write_current_time(core)?,
             SemihostingCommand::GetCommandLine(_)
-            | SemihostingCommand::Read(_)
-            | SemihostingCommand::Seek(_)
-            | SemihostingCommand::FileLength(_)
             | SemihostingCommand::Remove(_)
             | SemihostingCommand::Rename(_)
             | SemihostingCommand::Errno(_)
             | SemihostingCommand::Unknown(_) => return Ok(None),
         }
         Ok(Some(Handled::Resume { read }))
+    }
+
+    // Read position of the features file when handle is its open handle
+    fn features_at(&self, handle: u32) -> Option<usize> {
+        self.features.filter(|_| handle == FEATURES_HANDLE.get())
     }
 
     // Open count of a console handle (None for any other handle)
