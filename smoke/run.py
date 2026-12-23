@@ -54,11 +54,13 @@ METHODS = frozenset({
     "session.acquire_control", "session.release_control", "debug.halt", "debug.run", "debug.step",
     "debug.reset_halt", "debug.read_memory", "debug.write_memory", "debug.read_register", "debug.write_register",
     "debug.set_breakpoint", "debug.clear_breakpoint", "debug.set_watchpoint", "debug.clear_watchpoint",
-    "debug.load_debug_info", "debug.stack_trace",
+    "debug.load_debug_info", "debug.stack_trace", "semihosting.read",
     "flash.program", "upload.create", "upload.append",
 })
-CC_FLAGS = ["-mcpu=cortex-m0", "-mthumb", "-Os", "-g", "-ffreestanding", "-fno-builtin", "-Wall", "-Wextra", "-Werror",
-            "-std=c11", "-ffunction-sections", "-nostdlib", "-nostartfiles", "-Wl,--gc-sections", "-Wl,--build-id=none"]
+# -fno-jump-tables: a switch on Armv6-M would call libgcc's case helper, and the image links no library
+CC_FLAGS = ["-mcpu=cortex-m0", "-mthumb", "-Os", "-g", "-ffreestanding", "-fno-builtin", "-fno-jump-tables", "-Wall",
+            "-Wextra", "-Werror", "-std=c11", "-ffunction-sections", "-nostdlib", "-nostartfiles", "-Wl,--gc-sections",
+            "-Wl,--build-id=none"]
 
 
 class NotRun(Exception):

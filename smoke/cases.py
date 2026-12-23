@@ -21,7 +21,14 @@ RESET_QUIET_S = 1.5     # past the hub's first poll of a halted core, 1.0 to 1.1
 
 # smoke.c: the mode block, its modes and stages, and the BKPT instructions
 MODE_MAGIC = 0x314B4D53
-MODE_STOPS, MODE_EXIT, MODE_STACK = 1, 2, 3
+MODE_STOPS, MODE_EXIT, MODE_STACK, MODE_CONSOLE = 1, 2, 3, 4
+# The console mode's text, one read a stream (a read ends where the stream changes), and its exit status
+CONSOLE_READS = [("stdout", "smoke stdout 1 WRITE0\nsmoke stdout 2 WRITEC\nsmoke stdout 3 WRITE\n"),
+                 ("stderr", "smoke stderr 1 WRITE\n"),
+                 ("stdout", "smoke stdout 4 WRITE\n")]
+ADP_APPLICATION_EXIT = 0x20026
+CONSOLE_EXIT = {"success": False, "reason": ADP_APPLICATION_EXIT, "exit_status": 3}  # no subcode with this reason
+CONSOLE_READ_BYTES = 4096
 STAGE_DONE = 2
 STAGE_OFFSET = 8
 BKPT = 0xBE00
@@ -243,6 +250,48 @@ def stop_reasons(bench) -> None:
         a.close()
 
 
+def console(bench, conn, sid: str, start: int) -> tuple[list[tuple[str, str]], dict]:
+    """The console text from start as (stream, text), one entry a read, until a read gives none; and that last read"""
+    pieces = []
+    while True:
+        read = bench.ask(conn, "semihosting.read", session_id=sid, max_bytes=CONSOLE_READ_BYTES, **{"from": start})
+        if not read["text"]:
+            return pieces, read
+        pieces.append((read["stream"], read["text"]))
+        start = read["next"]
+
+
+def semihosting_once(bench) -> None:
+    """Every console output call the hub serves (WRITE0, WRITEC, the two :tt opens, WRITE on both streams, the two
+    closes; not SYS_TIME or the features file), then SYS_EXIT_EXTENDED with status 3, run twice from a reset-halt: each
+    run's text once, in order, on its stream, the whole exit, and no exit left over after the reset. Catches lost,
+    doubled or misrouted text, a wrong or kept exit, and calls not served. A doubled reset halt, however late, fails the
+    second run's count: the core stays halted until that run, and conn keeps the event until that count reads it."""
+    block = bench.symbols["mode_block"]
+    a = bench.hub.connect()
+    try:
+        sid = bench.attach(a, semihosting=True)
+        start(bench, a, sid, MODE_CONSOLE)
+        bench.ask(a, "session.subscribe")
+        at = 0
+        for run in (1, 2):
+            if run == 2:
+                bench.check("a reset-halt halts once as reset", stop(bench, a, sid, "debug.reset_halt", RESET_QUIET_S),
+                            ["reset"])
+                bench.check("the reset leaves no exit", console(bench, a, sid, at)[1].get("exit"), None)
+                bench.ask(a, "debug.write_memory", session_id=sid, address=block,
+                          data=b64(struct.pack("<2I", MODE_MAGIC, MODE_CONSOLE)), access_width=32)
+            bench.check(f"run {run}: the exit halts once as semihosting_exit", stop(bench, a, sid),
+                        ["semihosting_exit"])
+            pieces, last = console(bench, a, sid, at)
+            bench.check(f"run {run}: each stream's text once, in order", pieces, CONSOLE_READS)
+            bench.check(f"run {run}: the exit is the application's, failed, status 3", last.get("exit"), CONSOLE_EXIT)
+            bench.check(f"run {run}: no call unsupported", last["unsupported"], 0)
+            at = last["next"]
+    finally:
+        a.close()
+
+
 def frame_names(frames: list[dict]) -> list[str]:
     return [f["function"] for f in frames]
 
@@ -273,4 +322,5 @@ CASES = {
     "flash-path": flash_path,
     "stop-reasons": stop_reasons,
     "stack-through-hub": stack_through_hub,
+    "semihosting-once": semihosting_once,
 }
