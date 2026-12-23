@@ -1,0 +1,11 @@
+# STM32G071RB (Cortex-M0+). Facts from RM0444; the runner checks the chip id before it flashes.
+target = "STM32G071RB"
+transport = "swd"
+# DBG_IDCODE (RM0444 debug chapter); its low 12 bits are DEV_ID
+idcode_address = 0x4001_5800
+dev_id = 0x460
+# Page 0: the smoke image and the flash-path case write only here
+flash_start = 0x0800_0000
+first_page_bytes = 0x800
+# Last 1 KiB of the 36 KiB SRAM, clear of the smoke image's 16 KiB
+scratch = 0x2000_8C00

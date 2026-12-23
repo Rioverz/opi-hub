@@ -155,5 +155,33 @@ class RunnerTest(unittest.TestCase):
         self.assertNotEqual(status, 0)
 
 
+class WatchpointRefusedTest(unittest.TestCase):
+    """A board whose file says its core has no watchpoints passes only on the refusal -32021 watchpoints"""
+
+    class Bench:
+        check, say = run.Bench.check, lambda self, *parts: None
+
+        def __init__(self, reply):
+            self.reply, self.bad = reply, []
+
+        def ask_raw(self, conn, method, **params):
+            return self.reply
+
+    def judged(self, reply):
+        bench = self.Bench(reply)
+        cases.watchpoint_refused(bench, None, "s1", 0x2000_0000)
+        return bench.bad
+
+    def test_the_refusal_as_unavailable_passes(self):
+        self.assertEqual(self.judged({"error": {"code": -32021, "data": {"code": "watchpoints"}}}), [])
+
+    def test_a_set_watchpoint_fails(self):
+        self.assertEqual(self.judged({"result": {}}), ["a data watchpoint is refused as unavailable"])
+
+    def test_another_refusal_fails(self):
+        for error in ({"code": -32021, "data": {"code": "software_breakpoints"}}, {"code": -32031, "data": {}}):
+            self.assertEqual(self.judged({"error": error}), ["a data watchpoint is refused as unavailable"])
+
+
 if __name__ == "__main__":
     unittest.main()

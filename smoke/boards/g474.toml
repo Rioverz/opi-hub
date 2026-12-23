@@ -1,0 +1,12 @@
+# STM32G474RE (Cortex-M4). Facts from RM0440; the runner checks the chip id before it flashes.
+target = "STM32G474RE"
+transport = "swd"
+# DBGMCU_IDCODE (RM0440 debug chapter); its low 12 bits are DEV_ID
+idcode_address = 0xE004_2000
+dev_id = 0x469
+# Page 0 in dual-bank mode (DBANK = 1, the factory setting; single-bank pages are 4 KiB): the smoke image and the
+# flash-path case write only here
+flash_start = 0x0800_0000
+first_page_bytes = 0x800
+# Last 1 KiB of the 80 KiB SRAM1, clear of the smoke image's 16 KiB
+scratch = 0x2001_3C00

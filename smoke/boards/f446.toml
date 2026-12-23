@@ -1,0 +1,11 @@
+# STM32F446RE (Cortex-M4). Facts from RM0390; the runner checks the chip id before it flashes.
+target = "STM32F446RE"
+transport = "swd"
+# DBGMCU_IDCODE (RM0390 debug chapter); its low 12 bits are DEV_ID
+idcode_address = 0xE004_2000
+dev_id = 0x421
+# Sector 0: the smoke image and the flash-path case write only here
+flash_start = 0x0800_0000
+first_page_bytes = 0x4000
+# Last 1 KiB of the 128 KiB SRAM, clear of the smoke image's 16 KiB
+scratch = 0x2001_FC00
