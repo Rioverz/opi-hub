@@ -718,21 +718,28 @@ impl FlashRestart {
 }
 
 /// RTT block of the ELF a flash command programmed (none clears)
+/// and whether the flash cleared the old block header
 ///
 /// Applied after any flash command, kept across worker rebuilds
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct FlashedBlock(pub(crate) Option<u64>);
+pub(crate) struct FlashedBlock(pub(crate) Option<u64>, pub(crate) bool);
 
 impl FlashedBlock {
     /// What the worker reply says (only an ELF program result has one)
     pub(crate) fn of(replied: &Result<WorkerReply, WorkerError>) -> Self {
         if let Ok(WorkerReply::FlashResult {
-            rtt_control_block, ..
+            rtt_control_block,
+            outcome,
+            ..
         }) = replied
         {
-            return Self(*rtt_control_block);
+            let cleared = matches!(
+                outcome,
+                opi_protocol::FlashOutcome::Programmed | opi_protocol::FlashOutcome::Verified
+            );
+            return Self(*rtt_control_block, cleared);
         }
-        Self(None)
+        Self(None, false)
     }
 }
 
@@ -779,7 +786,9 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
     let expired = matches!(result, Err(WorkerError::Expired));
     // Flash sets or clears the ELF RTT block (also when worker is lost)
     if pending.reads_status && !expired {
-        let _ = hub.with(|h| h.rtt_flashed(session, flashed));
+        // A program that missed its run reset cleared no old header
+        let cleared = flashed.1 && restart != FlashRestart::RunMissed;
+        let _ = hub.with(|h| h.rtt_flashed(session, FlashedBlock(flashed.0, cleared)));
     }
     let outcome = match result {
         Ok(execution) => match raised {
@@ -1271,7 +1280,8 @@ pub(crate) fn exchange_status<W: SessionWorker>(
 
 /// Poll a core (any controller, busy slot skipped)
 ///
-/// Halted tick drains only owed catch-up (a drain run reads the rest)
+/// Halted tick drains owed catch-up (a drain run reads the rest)
+/// or attaches when a halted attach is wanted
 pub(crate) fn exchange_poll<W: SessionWorker>(
     hub: &mut impl HubAccess<W>,
     session: SessionId,
@@ -1282,12 +1292,13 @@ pub(crate) fn exchange_poll<W: SessionWorker>(
     }
     let claimed = hub.with(|h| {
         let pending = h.begin_poll(session)?;
-        Ok::<_, SessionError>((pending, h.halted(session)?, h.catch_up_owed(session)?))
+        let plan = !h.halted(session)? || h.halted_attach_wanted(session)?;
+        Ok::<_, SessionError>((pending, plan, h.catch_up_owed(session)?))
     })?;
     let drain = match claimed {
-        (_, false, _) => TickDrain::Plan,
-        (_, true, true) => TickDrain::CatchUp,
-        (_, true, false) => TickDrain::Skip,
+        (_, true, _) => TickDrain::Plan,
+        (_, false, true) => TickDrain::CatchUp,
+        (_, false, false) => TickDrain::Skip,
     };
     match claimed {
         (Some(pending), ..) => finish_exchange(hub, session, &pending, drain),

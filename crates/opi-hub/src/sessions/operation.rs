@@ -114,11 +114,12 @@ impl<W: SessionWorker> SessionHub<W> {
         // Handle may point at garbage after it (whatever the outcome)
         let ends_handle = command.ends_rtt_handle();
         if ends_handle {
-            runtime.rtt.drop_handle();
+            runtime.rtt.handle_ended(command);
         }
         // A run or reset starts a new run: the last exit is not its exit
         // Mark cleared whatever the outcome (a reset halt sets it again)
         if ends_handle || matches!(command, WorkerCommand::Run | WorkerCommand::Step) {
+            runtime.rtt.clear_halt_tries();
             runtime.not_run_since_reset = false;
             if let Some(console) = runtime.semihosting.as_mut() {
                 console.exit = None;
@@ -400,6 +401,7 @@ impl<W: SessionWorker> SessionHub<W> {
             let runtime = self.runtime_mut(session)?;
             if runtime.execution != execution {
                 if newly_halted(runtime.execution, execution) {
+                    runtime.rtt.clear_halt_tries();
                     runtime.rtt.start_run();
                 }
                 runtime.execution = execution;
@@ -553,6 +555,15 @@ impl<W: SessionWorker> SessionHub<W> {
     ) -> Result<Option<RttDrainPlan>, SessionError> {
         let runtime = self.runtime_mut(session)?;
         let generation = runtime.generation;
+        // Halted core without a handle gets exact tries only, never a scan
+        let halted = matches!(runtime.execution, CoreExecution::Halted { .. });
+        if !catch_up && halted && !runtime.rtt.attached(generation) {
+            let (plan, line) = runtime.rtt.plan_halted(generation);
+            if let Some(line) = line {
+                self.rtt_log(session, &line);
+            }
+            return Ok(plan);
+        }
         Ok(if catch_up {
             // Catch-up drain also serves due mark and owed catch-up
             runtime.rtt.drain_due = false;
@@ -592,6 +603,7 @@ impl<W: SessionWorker> SessionHub<W> {
         }
         let regions = ram_regions(runtime.facts.as_ref());
         let run = runtime.rtt.in_run();
+        let had_handle = runtime.rtt.attached(generation);
         let summary = runtime
             .rtt
             .applied(generation, drained, std::time::Instant::now(), regions);
@@ -606,7 +618,10 @@ impl<W: SessionWorker> SessionHub<W> {
             } => matches!(runtime.execution, CoreExecution::Halted { .. }),
             RttDrained::Polled { .. } | RttDrained::Attached { .. } => false,
         };
-        if run && goes_on {
+        // An attach that set the handle on a halted core reads the backlog
+        let found = !had_handle && runtime.rtt.attached(generation);
+        let halted = matches!(runtime.execution, CoreExecution::Halted { .. });
+        if (run && goes_on) || (found && halted) {
             runtime.rtt.start_run();
         }
         if let Some(line) = summary {
@@ -751,6 +766,7 @@ impl<W: SessionWorker> SessionHub<W> {
         };
         // Firmware may have run since this reset (hub cannot know)
         runtime.not_run_since_reset = false;
+        runtime.rtt.clear_halt_tries();
         self.emit_state_change(session)
     }
 
@@ -760,6 +776,16 @@ impl<W: SessionWorker> SessionHub<W> {
             self.runtime(session)?.execution,
             CoreExecution::Halted { .. }
         ))
+    }
+
+    /// Halted tick tries (not at a hub reset, nor after all tries missed)
+    pub(crate) fn halted_attach_wanted(&self, session: SessionId) -> Result<bool, SessionError> {
+        let runtime = self.runtime(session)?;
+        let generation = runtime.generation;
+        Ok(runtime.rtt.subscribed()
+            && !runtime.rtt.attached(generation)
+            && !runtime.not_run_since_reset
+            && runtime.rtt.halted_due())
     }
 
     /// Comparators to set again after a reset, each set in address order
@@ -795,6 +821,7 @@ impl<W: SessionWorker> SessionHub<W> {
             runtime.not_run_since_reset = false;
         }
         if newly_halted(before, runtime.execution) {
+            runtime.rtt.clear_halt_tries();
             runtime.rtt.start_run();
         }
         if runtime.execution != before {

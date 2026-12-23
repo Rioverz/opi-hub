@@ -577,6 +577,8 @@ impl<W: SessionWorker> SessionHub<W> {
                 .saturating_add(1)
                 .max(replacement_generation);
             runtime.worker = replacement;
+            // New worker has no last block to clear at its next reset
+            runtime.rtt.rebuilt();
             verify_reattach(
                 runtime.attach.as_ref(),
                 &runtime.probe,

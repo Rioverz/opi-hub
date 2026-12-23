@@ -1,0 +1,1 @@
+A panic at boot after a reset or flash, before the hub has found the RTT block again, now reaches RTT subscribers while the core is still halted. The hub tries each block address it knows once until the core runs: yours, else the ELF's, then the last found. After an erase it waits for a reset or flash through the hub. To be sure, flash through the hub with the ELF.

@@ -679,7 +679,9 @@ impl<W: SessionWorker> SessionHub<W> {
         session: SessionId,
         flashed: FlashedBlock,
     ) -> Result<(), SessionError> {
-        self.runtime_mut(session)?.rtt.flashed(flashed.0);
+        let rtt = &mut self.runtime_mut(session)?.rtt;
+        rtt.flashed(flashed.0);
+        rtt.flash_header(flashed.1);
         Ok(())
     }
 
@@ -843,7 +845,9 @@ pub(crate) fn subscriber_line(
             connection,
             channel,
         } => ("unsubscribed", connection, channel),
-        RttLogLine::Summary { .. } | RttLogLine::ScanCut { .. } => return None,
+        RttLogLine::Summary { .. }
+        | RttLogLine::ScanCut { .. }
+        | RttLogLine::HaltedNoBlock { .. } => return None,
     };
     Some(format!(
         "TIMING hub-rtt at_unix_ms={at_unix_ms} session={session} connection={connection} channel={channel} event={event} subscribers={subscribers}"

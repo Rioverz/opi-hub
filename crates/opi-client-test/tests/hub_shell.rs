@@ -16815,6 +16815,130 @@ async fn rtt_epoch_after(reader: &mut Socket, session: &serde_json::Value, befor
     }
 }
 
+// An erase on a halted core with RTT found drops last found: no try follows
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_erase_on_a_halted_core_leaves_no_rtt_try_at_the_old_block() {
+    let log = command_log("erase-forgets-rtt");
+    let task = polled_server("rtt", &[], &log).await;
+    let mut owner = negotiated(&task).await;
+    let (status, _reader) = halted_with_rtt(&task, &mut owner, &log, "STM32F072RB").await;
+    let erased = rpc(
+        &mut owner,
+        "flash.erase",
+        serde_json::json!({"session_id": status["session_id"], "client_id": "cli", "region": "main",
+                           "erase_token": {"target": "STM32F072RB", "region": "main"}}),
+    )
+    .await;
+    assert!(erased.result.is_some(), "{erased:?}");
+    no_rtt_try_while_halted(&mut owner, &log).await;
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+}
+
+// A program that did not verify on a halted core drops last found too
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_program_on_a_halted_core_leaves_no_rtt_try_at_the_old_block() {
+    let log = command_log("failed-program-forgets-rtt");
+    let task = polled_server("verify-failed-on-program", &[], &log).await;
+    let mut owner = negotiated(&task).await;
+    let (status, _reader) = halted_with_rtt(&task, &mut owner, &log, "stm32f030c8").await;
+    let reply = rpc(
+        &mut owner,
+        "flash.program",
+        one_byte_program(&status["session_id"]),
+    )
+    .await;
+    let result = reply
+        .result
+        .unwrap_or_else(|| panic!("a verify failure is a result: {:?}", reply.error));
+    assert_eq!(result["outcome"], "verify_failed", "{result}");
+    no_rtt_try_while_halted(&mut owner, &log).await;
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+}
+
+// T1: at the poll thread's real intervals, after a reset halt and a
+// step, the halted try at last found goes out about 1 s after the halt
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_halted_try_goes_out_about_one_second_after_the_halt() {
+    let log = command_log("halted-try-time");
+    let task = polled_server("rtt", &[], &log).await;
+    let mut owner = negotiated(&task).await;
+    let attached = attach(
+        &mut owner,
+        serde_json::json!({"target": "STM32F072RB", "under_reset": false}),
+    )
+    .await;
+    let session = attached.result.unwrap()["status"]["session_id"].clone();
+    let mut reader = negotiated(&task).await;
+    rtt_subscribe_epoch(&mut reader, &session).await;
+    wait_for_commands(&log, "rtt_attach", 1).await;
+    for (method, extra) in [
+        ("debug.reset_halt", serde_json::json!({"timeout_ms": 100})),
+        ("debug.step", serde_json::json!({})),
+    ] {
+        let mut params = serde_json::json!({"session_id": session, "client_id": "cli"});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let reply = rpc(&mut owner, method, params).await;
+        assert!(reply.result.is_some(), "{method}: {reply:?}");
+    }
+    let halted = Instant::now();
+    let before = logged_commands(&log, "rtt_attach");
+    wait_for_commands(&log, "rtt_attach", before + 1).await;
+    let at = halted.elapsed();
+    let slack = STATUS_POLL_INTERVAL * 3;
+    assert!(
+        at + slack >= HALTED_STATUS_POLL_INTERVAL && at <= HALTED_STATUS_POLL_INTERVAL + slack,
+        "{at:?}: {:?}",
+        logged(&log)
+    );
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+}
+
+// Running session whose RTT block a reader found (last found), then halted
+// The reader stays subscribed while its socket is held
+async fn halted_with_rtt(
+    task: &HubServerTask,
+    owner: &mut Socket,
+    log: &Path,
+    target: &str,
+) -> (serde_json::Value, Socket) {
+    let attached = attach(
+        owner,
+        serde_json::json!({"target": target, "under_reset": false}),
+    )
+    .await;
+    let status = attached.result.unwrap()["status"].clone();
+    let mut reader = negotiated(task).await;
+    rtt_subscribe_epoch(&mut reader, &status["session_id"]).await;
+    wait_for_commands(log, "rtt_attach", 1).await;
+    let halted = rpc(
+        owner,
+        "debug.halt",
+        serde_json::json!({"session_id": status["session_id"], "client_id": "cli"}),
+    )
+    .await;
+    assert!(halted.result.is_some(), "{halted:?}");
+    (status, reader)
+}
+
+// Past two halted polls and the attach retry wait no attach is sent
+async fn no_rtt_try_while_halted(owner: &mut Socket, log: &Path) {
+    let before = logged_commands(log, "rtt_attach");
+    tokio::time::sleep(HALTED_STATUS_POLL_INTERVAL * 3 + STATUS_POLL_INTERVAL).await;
+    assert_eq!(run_state(owner).await, "halted");
+    assert_eq!(
+        logged_commands(log, "rtt_attach"),
+        before,
+        "{:?}",
+        logged(log)
+    );
+}
+
 // Every notification for a while
 async fn notifications_within(socket: &mut Socket, window: Duration) -> Vec<RpcNotification> {
     let mut seen = Vec::new();
