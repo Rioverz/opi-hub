@@ -70,6 +70,7 @@ pub(crate) enum RttDrained {
 /// Session RTT log line (never target bytes)
 ///
 /// `ScanCut`: the scan budget ended a pass that found a block
+/// Halted line: no block address is left to try while halted
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum RttLogLine {
@@ -77,6 +78,18 @@ pub(crate) enum RttLogLine {
     Unsubscribed { connection: u64, channel: u32 },
     Summary { drained: u64, dropped: u64 },
     ScanCut { bytes_left: u64 },
+    HaltedNoBlock { tried: Vec<u64>, hint: &'static str },
+}
+
+// Halted line hint (the line lists the addresses tried)
+const HALTED_NO_BLOCK: &str = "RTT waits until the core runs: reset or flash through the hub";
+
+/// Halted tries, off while an old header may stay or after a lost try
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum HaltedTries {
+    #[default]
+    On,
+    Off,
 }
 
 /// Answer of a subscribe attach run (sent to each joined subscriber)
@@ -191,6 +204,16 @@ pub(crate) struct RttSession {
     pass: RttPass,
     /// Scan budget start of a subscribe run and its generation
     scan_since: Option<(u64, Instant)>,
+    /// Block address of the last handle (kept over reset and flash)
+    last_block: Option<u64>,
+    /// Halted tries sent since the core last ran (kept over a rebuild)
+    halt_tries: usize,
+    /// Address of a halted try not yet answered (a loss keeps it)
+    halted_try: Option<u64>,
+    /// Handle epoch of the last halted no-block log line
+    no_block_epoch: Option<u64>,
+    /// Off until a finished program, a hub reset or a find
+    halted_gate: HaltedTries,
 }
 
 impl RttSession {
@@ -245,6 +268,69 @@ impl RttSession {
     /// Next drain waits for the tick
     pub(super) fn end_run(&mut self) {
         self.run = false;
+    }
+
+    /// Core ran (a halted core may hold a block again)
+    pub(super) fn clear_halt_tries(&mut self) {
+        self.halt_tries = 0;
+    }
+
+    /// New worker: old header may stay, a halted try may have lost it
+    pub(super) fn rebuilt(&mut self) {
+        self.last_block = None;
+        if self.halted_try.take().is_some() {
+            self.halted_gate = HaltedTries::Off;
+        }
+    }
+
+    /// Flash ended: only a finished program cleared the old header
+    pub(super) fn flash_header(&mut self, cleared: bool) {
+        self.halted_gate = if cleared {
+            HaltedTries::On
+        } else {
+            HaltedTries::Off
+        };
+    }
+
+    /// Halted tick still has a try or the log line to send
+    pub(super) fn halted_due(&self) -> bool {
+        self.halt_tries <= self.halted_blocks().len() || self.no_block_epoch != Some(self.epoch)
+    }
+
+    // Client exact alone, else the ELF block then last found
+    fn halted_blocks(&self) -> Vec<u64> {
+        let found = self.last_block.filter(|last| self.elf_block != Some(*last));
+        match (self.halted_gate, self.block) {
+            (HaltedTries::Off, _) => Vec::new(),
+            (_, Some(RttScan::Exact { address })) => vec![address],
+            (_, Some(RttScan::Range(_))) => self.last_block.into_iter().collect(),
+            _ => [self.elf_block, found].into_iter().flatten().collect(),
+        }
+    }
+
+    /// Next halted try, once per known block until a run, then a log line
+    pub(super) fn plan_halted(
+        &mut self,
+        generation: u64,
+    ) -> (Option<RttDrainPlan>, Option<RttLogLine>) {
+        if self.subscribers.is_empty() || self.attach_run.is_some() {
+            return (None, None);
+        }
+        let known = self.halted_blocks();
+        let tries = self.halt_tries;
+        self.halt_tries = tries.saturating_add(1);
+        let Some(&address) = known.get(tries) else {
+            let first = self.no_block_epoch.replace(self.epoch) != Some(self.epoch);
+            let line = first.then_some(RttLogLine::HaltedNoBlock {
+                tried: known,
+                hint: HALTED_NO_BLOCK,
+            });
+            return (None, line);
+        };
+        self.halted_try = Some(address);
+        let scan = RttScan::Exact { address };
+        let pass = self.pass_for(generation);
+        (Some(RttDrainPlan::Attach { scan, pass }), None)
     }
 
     pub(super) fn is_subscriber(&self, channel: u32, connection: ConnectionId) -> bool {
@@ -504,6 +590,17 @@ impl RttSession {
     // No client block and an ELF block held
     fn elf_try(&self) -> bool {
         self.block.is_none_or(|block| block == RttScan::Ram) && self.elf_block.is_some()
+    }
+
+    /// Command ended the handle (a reset clears the last block header)
+    pub(super) fn handle_ended(&mut self, command: &WorkerCommand) {
+        self.drop_handle();
+        if matches!(
+            command,
+            WorkerCommand::Reset | WorkerCommand::ResetHalt { .. }
+        ) {
+            self.halted_gate = HaltedTries::On;
+        }
     }
 
     /// Drop the handle (a scan pass starts over, nothing found kept)
@@ -867,6 +964,13 @@ impl RttSession {
         now: Instant,
         regions: &[RamRegion],
     ) -> Option<RttLogLine> {
+        // A halted try answered (a loss keeps it for the rebuild)
+        let halted = self.halted_try.is_some();
+        if let RttDrained::Attached { result, .. } = drained
+            && result.as_ref().err().and_then(command_loss).is_none()
+        {
+            self.halted_try = None;
+        }
         match drained {
             RttDrained::Attached {
                 scan: RttScan::Range(step),
@@ -887,6 +991,8 @@ impl RttSession {
                 result: Ok((channels, block)),
                 ..
             } => self.set_handle(generation, channels.clone(), *block, now),
+            // A halted miss keeps the running scan and sets no wait
+            RttDrained::Attached { result: Err(_), .. } if halted => {}
             RttDrained::Attached { result: Err(_), .. } => self.attach_missed(now),
             RttDrained::Polled {
                 drained,
@@ -970,6 +1076,10 @@ impl RttSession {
             channels,
             block,
         });
+        if block.is_some() {
+            self.last_block = block;
+            self.halted_gate = HaltedTries::On;
+        }
         self.epoch += 1;
     }
 

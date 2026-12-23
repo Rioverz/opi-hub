@@ -2303,7 +2303,7 @@ fn a_driver_expiry_ends_the_flash_refused_with_the_session_intact() {
     let owner = ConnectionCredential::issue();
     let target = with_confidence(Some(IdentityConfidence::Resolved));
     let session = mutation_session(&mut hub, &owner, Some(target));
-    hub.rtt_flashed(session, FlashedBlock(Some(ELF_BLOCK)))
+    hub.rtt_flashed(session, FlashedBlock(Some(ELF_BLOCK), true))
         .unwrap();
     let generation = hub.generation(session).unwrap();
     let starts = hub.workers.starts();
@@ -2318,7 +2318,7 @@ fn a_driver_expiry_ends_the_flash_refused_with_the_session_intact() {
         Err(&WorkerError::Expired),
         None,
         FlashRestart::NotRestarted,
-        FlashedBlock(None),
+        FlashedBlock(None, true),
         None,
         None,
     );
@@ -9095,7 +9095,7 @@ fn a_tick_refused_during_an_observer_read_or_a_halt_adds_no_poll_to_a_step() {
                 result,
                 None,
                 FlashRestart::NotRestarted,
-                FlashedBlock(None),
+                FlashedBlock(None, true),
             )
             .unwrap();
         } else {
@@ -9719,7 +9719,7 @@ fn a_stale_write_refusal_keeps_the_rebuilt_sessions_handle() {
         Err(&refusal),
         None,
         FlashRestart::NotRestarted,
-        FlashedBlock(None),
+        FlashedBlock(None, true),
     );
     let (_, epoch, attached) = test_driver::rtt_window(&mut hub, session, &owner, 0, 0).unwrap();
     assert_eq!((epoch, attached), (2, true));
@@ -9847,7 +9847,7 @@ fn a_subscribe_refused_before_its_attach_leaves_no_ring_and_frees_the_block() {
         result,
         None,
         FlashRestart::NotRestarted,
-        FlashedBlock(None),
+        FlashedBlock(None, true),
     )
     .unwrap();
     assert!(
@@ -12675,7 +12675,7 @@ fn program_with_block(
     script.set_program_reply(WorkerReply::FlashResult {
         bytes_written: 1,
         outcome: opi_protocol::FlashOutcome::Verified,
-        restarted: false,
+        restarted: reset == opi_protocol::ResetAfterProgram::Run,
         rtt_control_block: block,
         warnings: Vec::new(),
     });
@@ -15619,4 +15619,1030 @@ fn a_rebuilt_session_keeps_semihosting_and_its_text() {
     let (feed, unsupported, _) = hub.semihosting_feed(session).unwrap().unwrap();
     assert_eq!(unsupported, 1);
     assert_eq!(feed.with_ring(|ring| ring.window(0, 100).bytes), b"kept");
+}
+
+fn running_status() -> WorkerReply {
+    WorkerReply::Status {
+        run_state: WorkerRunState::Running,
+        stop_reason: None,
+        reset_seen: false,
+        semihosting: None,
+    }
+}
+
+fn execute(
+    hub: &mut Scripted,
+    session: SessionId,
+    owner: &ConnectionCredential,
+    method: Method,
+    command: WorkerCommand,
+) {
+    test_driver::execute_command(hub, session, owner, method, command).unwrap();
+}
+
+fn reset(hub: &mut Scripted, session: SessionId, owner: &ConnectionCredential) {
+    execute(
+        hub,
+        session,
+        owner,
+        Method::DebugReset,
+        WorkerCommand::Reset,
+    );
+}
+
+// Core runs (a run command, running status)
+fn run(hub: &mut Scripted, session: SessionId, owner: &ConnectionCredential) {
+    hub.workers.script().set_status(Ok(running_status()));
+    execute(hub, session, owner, Method::DebugRun, WorkerCommand::Run);
+}
+
+// Target RAM now holds these blocks
+fn blocks_at(hub: &Scripted, blocks: Vec<u64>) {
+    hub.workers.script().rtt().ram.as_mut().unwrap().blocks = blocks;
+}
+
+// Halted ticks (interval zero), each with the drain run it starts
+fn halted_ticks(hub: &mut Scripted, session: SessionId, ticks: usize) -> Vec<WorkerCommand> {
+    hub.set_halted_poll(Duration::ZERO);
+    let from = sent_count(hub);
+    for _ in 0..ticks {
+        tick(hub, session);
+        drain_run(hub, session, HaltPath::Status);
+    }
+    sent_since(hub, from)
+}
+
+// Halted ticks, then more past the retry wait
+fn halted_past_the_wait(hub: &mut Scripted, session: SessionId) -> Vec<WorkerCommand> {
+    let first = halted_ticks(hub, session, 3);
+    std::thread::sleep(RTT_REATTACH_INTERVAL);
+    [first, halted_ticks(hub, session, 3)].concat()
+}
+
+// Halts the core by the path (a waited halt then owes no catch-up), the
+// firmware's panic then reads as a fault
+fn halt_with_no_handle(
+    path: HaltPath,
+    hub: Scripted,
+    session: SessionId,
+    owner: &ConnectionCredential,
+) -> Scripted {
+    let mut hub = if matches!(path, HaltPath::WaitedCommand) {
+        let halt = WorkerCommand::Halt { timeout_ms: 100 };
+        let (hub, result, _) = waited_command(hub, session, owner, Method::DebugHalt, halt);
+        result.unwrap();
+        hub
+    } else {
+        halt_by(path, hub, session, owner)
+    };
+    hub.workers
+        .script()
+        .set_status(Ok(halted_status(StopReason::Fault)));
+    // A status the hub skipped is seen by the next tick (its drain was
+    // planned while the hub still had the core running)
+    if !hub.halted(session).unwrap() {
+        tick(&mut hub, session);
+    }
+    assert!(hub.halted(session).unwrap(), "{path:?}");
+    hub
+}
+
+// H743 session, flashed first with the ELF block if given, subscribed
+// on channel 0 by an attach that found the block in AXI SRAM (last
+// found), core running
+fn found_at_axi(hub: &mut Scripted, owner: &ConnectionCredential, elf: Option<u64>) -> SessionId {
+    hub.wait_deadlines.status = WAITED_STATUS;
+    hub.workers.script().rtt().ram = Some(h743_ram(vec![AXI_BLOCK]));
+    let session = h743_flash_session(hub, owner);
+    hub.workers.script().rtt().attach = Some(Ok(rtt_channels(&[0, 1])));
+    if elf.is_some() {
+        flashed(hub, session, owner, elf);
+    }
+    subscribe_ram(hub, session, owner, 0);
+    session
+}
+
+// Same, then the worker is rebuilt on the running core (last found gone)
+fn never_found(hub: &mut Scripted, owner: &ConnectionCredential) -> SessionId {
+    let session = found_at_axi(hub, owner, None);
+    hub.workers.script().set_status(Ok(running_status()));
+    test_driver::handle_loss(&mut *hub, session, HubLoss::WorkerCrashed).unwrap();
+    assert_eq!(state_of(hub, session), SessionState::Connected);
+    // A loss ends the lease (the owner takes control again)
+    hub.acquire_control(session, owner).unwrap();
+    session
+}
+
+fn ends_halted_with_the_backlog(
+    hub: &mut Scripted,
+    session: SessionId,
+    owner: &ConnectionCredential,
+    case: &str,
+) {
+    assert!(hub.halted(session).unwrap(), "{case}");
+    let (bytes, lost, _) = read_rtt(hub, session, owner, 0, 0);
+    assert_eq!(lost, 0, "{case}");
+    assert!(bytes == held_at_halt(), "{case}: {} bytes", bytes.len());
+}
+
+fn shows_nothing(hub: &mut Scripted, session: SessionId, owner: &ConnectionCredential, case: &str) {
+    let (bytes, _, _) = read_rtt(hub, session, owner, 0, 0);
+    assert!(bytes.is_empty(), "{case}: {} bytes", bytes.len());
+}
+
+// Scan steps go on from the cursor (a prefix of one pass, never
+// restarted), no exact try among them
+fn scan_goes_on(sent: &[WorkerCommand]) -> Vec<RttScan> {
+    let scans = attach_scans(sent);
+    let pass = steps_over(&H743_RAM);
+    assert!(
+        scans.len() <= pass.len() && scans[..] == pass[..scans.len()],
+        "{scans:?}"
+    );
+    scans
+}
+
+// One attach, an exact try at the address
+fn one_try_at(sent: &[WorkerCommand], address: u64) {
+    assert_eq!(attach_scans(sent), [exact(address)]);
+}
+
+// One step from a halt, then halted ticks past the wait
+fn step_halted(
+    hub: &mut Scripted,
+    session: SessionId,
+    owner: &ConnectionCredential,
+) -> Vec<WorkerCommand> {
+    let from = sent_count(hub);
+    execute(hub, session, owner, Method::DebugStep, WorkerCommand::Step);
+    hub.workers
+        .script()
+        .set_status(Ok(halted_status(StopReason::Step)));
+    halted_past_the_wait(hub, session);
+    sent_since(hub, from)
+}
+
+// Hub log lines "RTT waits until the core runs" the sink got (by name,
+// so the rows build on base too)
+fn halted_lines(handed: &std::sync::Mutex<Vec<Handed>>) -> usize {
+    handed
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|item| matches!(item, Handed::Rtt(_, line) if format!("{line:?}").starts_with("HaltedNoBlock")))
+        .count()
+}
+
+// Session subscribed on channel 0 with the given scan (RAM holds the
+// blocks), after a flash with the ELF block if given
+fn subscribed_with(
+    hub: &mut Scripted,
+    owner: &ConnectionCredential,
+    blocks: Vec<u64>,
+    elf: Option<u64>,
+    scan: RttScan,
+) -> SessionId {
+    hub.wait_deadlines.status = WAITED_STATUS;
+    hub.workers.script().rtt().ram = Some(h743_ram(blocks));
+    let session = h743_flash_session(hub, owner);
+    hub.workers.script().rtt().attach = Some(Ok(rtt_channels(&[0, 1])));
+    if elf.is_some() {
+        flashed(hub, session, owner, elf);
+    }
+    let _ = test_driver::rtt_subscribe(hub, session, owner, 0, scan);
+    session
+}
+
+// R1: reset, last found known, the firmware panics and halts before a
+// running tick (each path): one exact try at last found, the backlog
+// read once, nothing resumes the core
+#[test]
+fn a_core_halted_after_a_reset_tries_last_found_once_and_reads_the_backlog() {
+    for path in HALT_PATHS {
+        let owner = ConnectionCredential::issue();
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session = found_at_axi(&mut hub, &owner, None);
+        reset(&mut hub, session, &owner);
+        target_writes(&hub, 0, &held_at_halt());
+        let mut hub = halt_with_no_handle(path, hub, session, &owner);
+        let from = sent_count(&hub);
+        halted_past_the_wait(&mut hub, session);
+        let sent = sent_since(&hub, from);
+        assert_eq!(
+            attach_scans(&sent),
+            [exact(AXI_BLOCK)],
+            "{path:?}: {sent:?}"
+        );
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, WorkerCommand::Run | WorkerCommand::Step)),
+            "{path:?}: {sent:?}"
+        );
+        ends_halted_with_the_backlog(&mut hub, session, &owner, &format!("{path:?}"));
+    }
+}
+
+// R2: same, the panic comes before the firmware's RTT init (header
+// zeroed): the one try misses, nothing is shown and nothing is tried
+// again while halted; a run attaches again
+#[test]
+fn a_halt_before_rtt_init_after_a_reset_shows_nothing_until_a_run() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, None);
+    reset(&mut hub, session, &owner);
+    blocks_at(&hub, Vec::new());
+    target_writes(&hub, 0, &held_at_halt());
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    let from = sent_count(&hub);
+    halted_past_the_wait(&mut hub, session);
+    one_try_at(&sent_since(&hub, from), AXI_BLOCK);
+    shows_nothing(&mut hub, session, &owner, "halted");
+    for round in 0..2 {
+        let from = sent_count(&hub);
+        step_halted(&mut hub, session, &owner);
+        one_try_at(&sent_since(&hub, from), AXI_BLOCK);
+        assert!(round < 1 || !halted_past_the_wait(&mut hub, session).iter().any(is_rtt));
+    }
+    shows_nothing(&mut hub, session, &owner, "stepped");
+    run(&mut hub, session, &owner);
+    let from = sent_count(&hub);
+    tick(&mut hub, session);
+    assert_eq!(attach_scans(&sent_since(&hub, from)).len(), 1);
+}
+
+// F2: flash a new build with its ELF, block moved: the ELF block is
+// tried first while halted and found; it replaces last found (a later
+// flash without ELF tries it alone)
+#[test]
+fn a_flash_with_an_elf_that_moved_the_block_tries_the_elf_block_first() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, None);
+    blocks_at(&hub, vec![DTCM_BLOCK]);
+    for elf in [Some(DTCM_BLOCK), None] {
+        flashed(&mut hub, session, &owner, elf);
+        target_writes(&hub, 0, &held_at_halt());
+        hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+        let from = sent_count(&hub);
+        halted_past_the_wait(&mut hub, session);
+        let sent = sent_since(&hub, from);
+        assert_eq!(
+            attach_scans(&sent),
+            [exact(DTCM_BLOCK)],
+            "{elf:?}: {sent:?}"
+        );
+        ends_halted_with_the_backlog(&mut hub, session, &owner, &format!("{elf:?}"));
+    }
+}
+
+// F3: flash a new build without ELF, block at the same address: the
+// halted try at last found finds it and the backlog is read
+#[test]
+fn a_flash_without_an_elf_finds_the_block_at_last_found_while_halted() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, None);
+    flashed(&mut hub, session, &owner, None);
+    target_writes(&hub, 0, &held_at_halt());
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    let from = sent_count(&hub);
+    halted_past_the_wait(&mut hub, session);
+    assert_eq!(attach_scans(&sent_since(&hub, from)), [exact(AXI_BLOCK)]);
+    ends_halted_with_the_backlog(&mut hub, session, &owner, "flash");
+}
+
+// F4: flash a new build without ELF, block moved: the try at last found
+// misses, nothing is shown while halted; once the core runs the running
+// scan finds the new block (limit)
+#[test]
+fn a_flash_without_an_elf_that_moved_the_block_shows_it_only_after_a_run() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, None);
+    blocks_at(&hub, vec![DTCM_BLOCK]);
+    flashed(&mut hub, session, &owner, None);
+    target_writes(&hub, 0, &held_at_halt());
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    let from = sent_count(&hub);
+    halted_past_the_wait(&mut hub, session);
+    one_try_at(&sent_since(&hub, from), AXI_BLOCK);
+    shows_nothing(&mut hub, session, &owner, "halted");
+    run(&mut hub, session, &owner);
+    let from = sent_count(&hub);
+    for _ in 0..steps_over(&H743_RAM).len() + HELD_AT_HALT / RTT_DRAIN_BYTES_PER_TICK + 3 {
+        tick(&mut hub, session);
+    }
+    let scans = attach_scans(&sent_since(&hub, from));
+    assert_eq!(
+        scans[..steps_over(&H743_RAM).len()],
+        steps_over(&H743_RAM),
+        "{scans:?}"
+    );
+    assert!(!scans.contains(&exact(AXI_BLOCK)), "{scans:?}");
+    let (bytes, lost, _) = read_rtt(&mut hub, session, &owner, 0, 0);
+    assert_eq!(lost, 0);
+    assert!(bytes == held_at_halt(), "{} bytes", bytes.len());
+}
+
+// H1: core the hub left at its reset (reset-halt, flash without
+// restart), last found known: no try while halted; the first run scans
+// by the running rule (last found not tried)
+#[test]
+fn a_core_held_at_its_reset_tries_nothing_and_a_run_scans() {
+    for flash in [false, true] {
+        let owner = ConnectionCredential::issue();
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session = found_at_axi(&mut hub, &owner, None);
+        // The vector catch reads as a fault
+        hub.workers
+            .script()
+            .set_status(Ok(halted_status(StopReason::Fault)));
+        if flash {
+            let script = Arc::clone(hub.workers.script());
+            program_with_block(
+                &mut hub,
+                &script,
+                session,
+                &owner,
+                None,
+                opi_protocol::ResetAfterProgram::Halt,
+            )
+            .unwrap();
+        } else {
+            execute(
+                &mut hub,
+                session,
+                &owner,
+                Method::DebugResetHalt,
+                WorkerCommand::ResetHalt { timeout_ms: 100 },
+            );
+        }
+        target_writes(&hub, 0, &held_at_halt());
+        let sent = halted_past_the_wait(&mut hub, session);
+        assert!(
+            sent.contains(&WorkerCommand::Status),
+            "flash {flash}: {sent:?}"
+        );
+        assert!(!sent.iter().any(is_rtt), "flash {flash}: {sent:?}");
+        run(&mut hub, session, &owner);
+        let from = sent_count(&hub);
+        tick(&mut hub, session);
+        assert_eq!(
+            attach_scans(&sent_since(&hub, from)),
+            steps_over(&H743_RAM)[..1],
+            "flash {flash}"
+        );
+    }
+}
+
+// O1: reset outside the hub seen halted after the firmware ran and
+// panicked: the try at last found finds the block set up again and the
+// backlog is read
+#[test]
+fn an_outside_reset_seen_halted_tries_last_found_and_reads_the_backlog() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, None);
+    target_writes(&hub, 0, &held_at_halt());
+    hub.workers
+        .script()
+        .set_status(Ok(reset_reply(WorkerRunState::Halted)));
+    let seen = halted_ticks(&mut hub, session, 1);
+    assert_eq!(seen.first(), Some(&WorkerCommand::Status), "{seen:?}");
+    hub.workers
+        .script()
+        .set_status(Ok(halted_status(StopReason::Fault)));
+    let sent = [seen, halted_past_the_wait(&mut hub, session)].concat();
+    assert_eq!(attach_scans(&sent), [exact(AXI_BLOCK)], "{sent:?}");
+    ends_halted_with_the_backlog(&mut hub, session, &owner, "outside reset");
+}
+
+// A2: every try of a halt used up (each missed), then a step, the core
+// runs by command, a status shows it running, or an outside reset is
+// seen while halted: the next halt tries last found once again
+#[test]
+fn used_up_tries_come_back_after_a_run_a_running_status_or_an_outside_reset() {
+    for case in ["step", "run", "running status", "outside reset"] {
+        let owner = ConnectionCredential::issue();
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session = found_at_axi(&mut hub, &owner, None);
+        reset(&mut hub, session, &owner);
+        blocks_at(&hub, Vec::new());
+        hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+        let from = sent_count(&hub);
+        halted_past_the_wait(&mut hub, session);
+        one_try_at(&sent_since(&hub, from), AXI_BLOCK);
+        match case {
+            "step" => {
+                one_try_at(&step_halted(&mut hub, session, &owner), AXI_BLOCK);
+                continue;
+            }
+            "run" => run(&mut hub, session, &owner),
+            "running status" => {
+                hub.workers.script().set_status(Ok(running_status()));
+                tick(&mut hub, session);
+            }
+            _ => hub
+                .workers
+                .script()
+                .set_status(Ok(reset_reply(WorkerRunState::Halted))),
+        }
+        let from = sent_count(&hub);
+        if case == "outside reset" {
+            halted_ticks(&mut hub, session, 1);
+            hub.workers
+                .script()
+                .set_status(Ok(halted_status(StopReason::Fault)));
+        } else {
+            hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+        }
+        halted_past_the_wait(&mut hub, session);
+        // The tick that sees the halt may still send one running scan step
+        let tries = attach_scans(&sent_since(&hub, from));
+        let exact_tries = tries.iter().filter(|scan| **scan == exact(AXI_BLOCK));
+        assert_eq!(exact_tries.count(), 1, "{case}: {tries:?}");
+    }
+}
+
+// D1: an erase, then a program answered expired, then a halt: the
+// halted tries stay off (no try at any address, the ELF block included)
+#[test]
+fn an_expired_program_after_an_erase_leaves_no_halted_try() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, Some(AXI_BLOCK));
+    erased(&mut hub, session, &owner);
+    let script = Arc::clone(hub.workers.script());
+    script.expire_next();
+    let programmed = program_with_block(
+        &mut hub,
+        &script,
+        session,
+        &owner,
+        Some(DTCM_BLOCK),
+        opi_protocol::ResetAfterProgram::Run,
+    );
+    assert!(
+        matches!(programmed, Err(SessionError::Worker(WorkerError::Expired))),
+        "{programmed:?}"
+    );
+    blocks_at(&hub, vec![AXI_BLOCK, DTCM_BLOCK]);
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    let sent = halted_past_the_wait(&mut hub, session);
+    assert!(!sent.iter().any(is_rtt), "{sent:?}");
+}
+
+// E3: an erase, then a program that ends halted (as GDB `load`): the
+// finished program turns the halted tries on, last found is tried once
+// and attaches
+#[test]
+fn a_finished_program_after_an_erase_tries_last_found_while_halted() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, None);
+    erased(&mut hub, session, &owner);
+    let script = Arc::clone(hub.workers.script());
+    program_with_block(
+        &mut hub,
+        &script,
+        session,
+        &owner,
+        None,
+        opi_protocol::ResetAfterProgram::Halt,
+    )
+    .unwrap();
+    // The program's halt has no block yet; the firmware then runs
+    blocks_at(&hub, Vec::new());
+    run(&mut hub, session, &owner);
+    tick(&mut hub, session);
+    target_writes(&hub, 0, &held_at_halt());
+    blocks_at(&hub, vec![AXI_BLOCK]);
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    let from = sent_count(&hub);
+    halted_past_the_wait(&mut hub, session);
+    one_try_at(&sent_since(&hub, from), AXI_BLOCK);
+    ends_halted_with_the_backlog(&mut hub, session, &owner, "programmed");
+}
+
+// A4: a halted try attaches without one subscribed channel, then a
+// status shows the core running; the channel retry fails and waits out
+// its retry time (no try again at once)
+#[test]
+fn a_failed_channel_retry_on_a_halted_try_handle_waits() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, None);
+    subscribe_ram(&mut hub, session, &owner, 1);
+    reset(&mut hub, session, &owner);
+    hub.workers.script().rtt().attach = Some(Ok(rtt_channels(&[0])));
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    one_try_at(&halted_past_the_wait(&mut hub, session), AXI_BLOCK);
+    hub.workers.script().rtt().exact_misses = u32::MAX;
+    hub.workers.script().set_status(Ok(running_status()));
+    tick(&mut hub, session);
+    std::thread::sleep(RTT_REATTACH_INTERVAL);
+    let from = sent_count(&hub);
+    tick(&mut hub, session);
+    one_try_at(&sent_since(&hub, from), AXI_BLOCK);
+    let from = sent_count(&hub);
+    for _ in 0..3 {
+        tick(&mut hub, session);
+    }
+    let sent = sent_since(&hub, from);
+    assert!(attach_scans(&sent).is_empty(), "{sent:?}");
+}
+
+// Main flash erased by its owner (the token names the session target)
+fn erased(hub: &mut Scripted, session: SessionId, owner: &ConnectionCredential) {
+    let token = erase_token("STM32F072RB", FlashRegion::Main);
+    test_driver::execute_authorized(
+        &mut *hub,
+        session,
+        owner,
+        Method::FlashErase,
+        main_erase(),
+        Some(&token),
+    )
+    .unwrap();
+}
+
+// B2: breakpoint hit after a reset, last found known: the first halt's
+// exact try attaches and reads the backlog; a later halt keeps the
+// handle (no attach, catch-up polls)
+#[test]
+fn a_breakpoint_after_a_reset_attaches_at_the_first_halt_and_keeps_the_handle() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, None);
+    reset(&mut hub, session, &owner);
+    hub.workers.script().set_status(Ok(running_status()));
+    tick(&mut hub, session);
+    target_writes(&hub, 0, &held_at_halt());
+    let mut hub = halt_with_no_handle(HaltPath::Breakpoint, hub, session, &owner);
+    let sent = halted_ticks(&mut hub, session, 2);
+    assert_eq!(attach_scans(&sent), [exact(AXI_BLOCK)], "{sent:?}");
+    ends_halted_with_the_backlog(&mut hub, session, &owner, "first halt");
+    run(&mut hub, session, &owner);
+    tick(&mut hub, session);
+    target_writes(&hub, 0, b"again");
+    let mut hub = halt_with_no_handle(HaltPath::Breakpoint, hub, session, &owner);
+    let sent = halted_ticks(&mut hub, session, 2);
+    assert_eq!(attach_scans(&sent), [], "{sent:?}");
+    let (bytes, lost, _) = read_rtt(&mut hub, session, &owner, 0, 0);
+    assert_eq!(lost, 0);
+    assert!(
+        bytes == [held_at_halt(), b"again".to_vec()].concat(),
+        "{} bytes",
+        bytes.len()
+    );
+}
+
+// B3: breakpoint after a reset, nothing known: no try while halted; the
+// running scan goes on from its cursor when the core runs
+#[test]
+fn a_breakpoint_with_nothing_known_tries_nothing_and_the_scan_keeps_its_cursor() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = never_found(&mut hub, &owner);
+    reset(&mut hub, session, &owner);
+    hub.workers.script().set_status(Ok(running_status()));
+    let from = sent_count(&hub);
+    tick(&mut hub, session);
+    tick(&mut hub, session);
+    assert_eq!(scan_goes_on(&sent_since(&hub, from)).len(), 2);
+    // The tick that sees the halt may still send one step (base)
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    let before = scan_goes_on(&sent_since(&hub, from)).len();
+    let sent = halted_past_the_wait(&mut hub, session);
+    assert!(!sent.iter().any(is_rtt), "{sent:?}");
+    run(&mut hub, session, &owner);
+    tick(&mut hub, session);
+    assert_eq!(scan_goes_on(&sent_since(&hub, from)).len(), before + 1);
+}
+
+// B4b: same, nothing known: no attach while halted; the running scan
+// keeps its cursor over each halt and attaches after one pass of
+// running ticks
+#[test]
+fn short_run_halt_cycles_with_nothing_known_scan_on_with_the_cursor_kept() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = never_found(&mut hub, &owner);
+    reset(&mut hub, session, &owner);
+    target_writes(&hub, 0, &held_at_halt());
+    let start = sent_count(&hub);
+    for _ in 0..=steps_over(&H743_RAM).len() + 1 {
+        hub.workers.script().set_status(Ok(running_status()));
+        tick(&mut hub, session);
+        hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+        let from = sent_count(&hub);
+        // The first halted tick only starts the halted poll interval
+        halted_ticks(&mut hub, session, 2);
+        let scans = attach_scans(&sent_since(&hub, from));
+        assert!(scans.is_empty(), "{scans:?}");
+        run(&mut hub, session, &owner);
+    }
+    // One pass of running steps, then the attach at the block it found
+    let mut pass = steps_over(&H743_RAM);
+    pass.push(exact(AXI_BLOCK));
+    assert_eq!(attach_scans(&sent_since(&hub, start)), pass);
+    let (bytes, lost, _) = read_rtt(&mut hub, session, &owner, 0, 0);
+    assert_eq!(lost, 0);
+    assert!(bytes == held_at_halt(), "{} bytes", bytes.len());
+}
+
+// C1: worker lost and rebuilt, core found halted: with an ELF the halted
+// try at the ELF block reads the backlog; without one (last found gone
+// with the worker) nothing until a run, which scans
+#[test]
+fn a_rebuilt_session_found_halted_tries_the_elf_block_only() {
+    for elf in [Some(AXI_BLOCK), None] {
+        let owner = ConnectionCredential::issue();
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session = found_at_axi(&mut hub, &owner, elf);
+        target_writes(&hub, 0, &held_at_halt());
+        hub.workers
+            .script()
+            .set_status(Ok(halted_status(StopReason::Breakpoint)));
+        test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
+        assert_eq!(state_of(&hub, session), SessionState::Connected);
+        let sent = halted_past_the_wait(&mut hub, session);
+        if elf.is_some() {
+            assert_eq!(attach_scans(&sent), [exact(AXI_BLOCK)], "{sent:?}");
+            ends_halted_with_the_backlog(&mut hub, session, &owner, "elf");
+            continue;
+        }
+        assert!(!sent.iter().any(is_rtt), "{sent:?}");
+        shows_nothing(&mut hub, session, &owner, "no elf");
+        run(&mut hub, session, &owner);
+        let from = sent_count(&hub);
+        tick(&mut hub, session);
+        assert_eq!(
+            attach_scans(&sent_since(&hub, from)),
+            steps_over(&H743_RAM)[..1]
+        );
+    }
+}
+
+// R4: reset without an ELF, last found known, the core runs before any
+// attach: the running ticks scan from the first byte (no exact try at
+// last found) and find the block
+#[test]
+fn a_running_core_after_a_reset_scans_without_trying_last_found() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, None);
+    reset(&mut hub, session, &owner);
+    target_writes(&hub, 0, b"running");
+    hub.workers.script().set_status(Ok(running_status()));
+    let from = sent_count(&hub);
+    for _ in 0..=steps_over(&H743_RAM).len() + 1 {
+        tick(&mut hub, session);
+    }
+    let scans = attach_scans(&sent_since(&hub, from));
+    assert_eq!(
+        scans[..steps_over(&H743_RAM).len()],
+        steps_over(&H743_RAM),
+        "{scans:?}"
+    );
+    let (bytes, _, _) = read_rtt(&mut hub, session, &owner, 0, 0);
+    assert_eq!(bytes, b"running");
+}
+
+// N1: last found known but no subscriber left: a halted core after a
+// reset gets no attach
+#[test]
+fn a_halted_core_with_no_subscriber_gets_no_attach() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, None);
+    hub.rtt_unsubscribe(session, owner.connection_id(), 0)
+        .unwrap();
+    reset(&mut hub, session, &owner);
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    let sent = halted_past_the_wait(&mut hub, session);
+    assert!(sent.contains(&WorkerCommand::Status), "{sent:?}");
+    assert!(!sent.iter().any(is_rtt), "{sent:?}");
+}
+
+// C2: a halted exact try at the ELF block answers target_lost, or a
+// worker crash cuts it off: the rebuild turns the halted tries off; no
+// try in that halt (one log line), at a step or after a run, until a hub
+// reset, which tries the ELF block again
+#[test]
+fn a_halted_try_cut_off_by_a_worker_loss_is_not_repeated_in_that_halt() {
+    for case in ["target lost", "worker crash"] {
+        let owner = ConnectionCredential::issue();
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let handed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        hub.set_event_sink(Box::new(HandedSink(Arc::clone(&handed))));
+        let session = found_at_axi(&mut hub, &owner, Some(AXI_BLOCK));
+        reset(&mut hub, session, &owner);
+        target_writes(&hub, 0, &held_at_halt());
+        let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+        hub.set_halted_poll(Duration::ZERO);
+        // The first halted tick only starts the halted poll interval
+        tick(&mut hub, session);
+        std::thread::sleep(RTT_REATTACH_INTERVAL);
+        let script = Arc::clone(hub.workers.script());
+        let tries = attach_scans(&script.commands()).len();
+        let mut hub = if case == "target lost" {
+            let found = script
+                .rtt()
+                .attach
+                .replace(Err(rtt_refusal(WorkerErrorCode::TargetLost)));
+            let _ = test_driver::poll_tick(&mut hub, session);
+            script.rtt().attach = found;
+            hub
+        } else {
+            script.rtt().attach_delay = Some(STEP_DELAY);
+            let hub: Shared = Arc::new(std::sync::Mutex::new(hub));
+            let ticked = {
+                let hub = Arc::clone(&hub);
+                std::thread::spawn(move || test_driver::poll_tick(&*hub, session))
+            };
+            until_attaches(&script, tries + 1);
+            test_driver::handle_loss(&*hub, session, HubLoss::WorkerCrashed).unwrap();
+            let _ = ticked.join().unwrap();
+            script.rtt().attach_delay = None;
+            Arc::try_unwrap(hub).ok().unwrap().into_inner().unwrap()
+        };
+        assert_eq!(attach_scans(&script.commands()).len(), tries + 1, "{case}");
+        assert_eq!(state_of(&hub, session), SessionState::Connected, "{case}");
+        assert!(hub.halted(session).unwrap(), "{case}");
+        let sent = halted_past_the_wait(&mut hub, session);
+        assert!(!sent.iter().any(is_rtt), "{case}: {sent:?}");
+        assert_eq!(halted_lines(&handed), 1, "{case}");
+        let sent = step_halted(&mut hub, session, &owner);
+        assert!(attach_scans(&sent).is_empty(), "{case}: {sent:?}");
+        // RAM holds no block while it runs, so no running scan finds one
+        blocks_at(&hub, Vec::new());
+        run(&mut hub, session, &owner);
+        // A halt command: no running tick (its exact phase) sees the halt
+        hub = halt_with_no_handle(HaltPath::Command, hub, session, &owner);
+        let sent = halted_past_the_wait(&mut hub, session);
+        assert!(!sent.iter().any(is_rtt), "{case}: {sent:?}");
+        blocks_at(&hub, vec![AXI_BLOCK]);
+        reset(&mut hub, session, &owner);
+        hub = halt_with_no_handle(HaltPath::Command, hub, session, &owner);
+        let from = sent_count(&hub);
+        halted_past_the_wait(&mut hub, session);
+        one_try_at(&sent_since(&hub, from), AXI_BLOCK);
+        ends_halted_with_the_backlog(&mut hub, session, &owner, case);
+    }
+}
+
+// F5: the ELF block misses, last found holds the block: last found is
+// tried in the same halt, after the ELF block, and attaches
+#[test]
+fn a_missed_elf_block_then_tries_last_found_in_the_same_halt() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, None);
+    flashed(&mut hub, session, &owner, Some(DTCM_BLOCK));
+    target_writes(&hub, 0, &held_at_halt());
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    let from = sent_count(&hub);
+    halted_past_the_wait(&mut hub, session);
+    let sent = sent_since(&hub, from);
+    assert_eq!(
+        attach_scans(&sent),
+        [exact(DTCM_BLOCK), exact(AXI_BLOCK)],
+        "{sent:?}"
+    );
+    ends_halted_with_the_backlog(&mut hub, session, &owner, "last found");
+}
+
+// X1: a client's exact address is tried alone (not the ELF block)
+#[test]
+fn a_client_exact_address_is_tried_alone_while_halted() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = subscribed_with(
+        &mut hub,
+        &owner,
+        vec![DTCM_BLOCK],
+        Some(AXI_BLOCK),
+        exact(DTCM_BLOCK),
+    );
+    reset(&mut hub, session, &owner);
+    target_writes(&hub, 0, &held_at_halt());
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    let from = sent_count(&hub);
+    halted_past_the_wait(&mut hub, session);
+    let sent = sent_since(&hub, from);
+    assert_eq!(attach_scans(&sent), [exact(DTCM_BLOCK)], "{sent:?}");
+    ends_halted_with_the_backlog(&mut hub, session, &owner, "exact");
+}
+
+// X2: a client gave a range and last found lies inside it: last found
+// alone is tried while halted (not the ELF block outside the range)
+#[test]
+fn a_range_client_gets_a_try_at_last_found_inside_its_range() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let scan = range(AXI_BLOCK - 0x100, AXI_BLOCK + 0x1000);
+    let session = subscribed_with(&mut hub, &owner, vec![AXI_BLOCK], Some(DTCM_BLOCK), scan);
+    reset(&mut hub, session, &owner);
+    target_writes(&hub, 0, &held_at_halt());
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    let from = sent_count(&hub);
+    halted_past_the_wait(&mut hub, session);
+    let sent = sent_since(&hub, from);
+    assert_eq!(attach_scans(&sent), [exact(AXI_BLOCK)], "{sent:?}");
+    ends_halted_with_the_backlog(&mut hub, session, &owner, "range");
+}
+
+// S2: every halted try used up, then the core seen running by a status
+// or by a rebuild, the block not at the ELF address: the running ELF
+// try waits and the scan starts
+#[test]
+fn used_up_tries_let_a_core_seen_running_fall_back_to_the_scan() {
+    for case in ["running status", "rebuild"] {
+        let owner = ConnectionCredential::issue();
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session = found_at_axi(&mut hub, &owner, Some(AXI_BLOCK));
+        reset(&mut hub, session, &owner);
+        blocks_at(&hub, Vec::new());
+        hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+        let from = sent_count(&hub);
+        halted_past_the_wait(&mut hub, session);
+        one_try_at(&sent_since(&hub, from), AXI_BLOCK);
+        hub.workers.script().set_status(Ok(running_status()));
+        if case == "rebuild" {
+            test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
+            assert_eq!(state_of(&hub, session), SessionState::Connected, "{case}");
+        }
+        blocks_at(&hub, vec![DTCM_BLOCK]);
+        let from = sent_count(&hub);
+        let deadline = Instant::now() + HubBounds::rtt_exact_wait() * 3;
+        let first = steps_over(&H743_RAM)[0];
+        while !attach_scans(&sent_since(&hub, from)).contains(&first) {
+            let scans = attach_scans(&sent_since(&hub, from));
+            assert!(Instant::now() < deadline, "{case}: {scans:?}");
+            tick(&mut hub, session);
+            std::thread::sleep(RTT_REATTACH_INTERVAL / 10);
+        }
+    }
+}
+
+// C3: a halted try attached, then the worker is lost for another reason
+// in the same halt: the rebuild keeps the halted tries on, an outside
+// reset seen halted tries the ELF block once and attaches
+#[test]
+fn a_worker_lost_after_a_halted_try_attached_tries_the_elf_block_again() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, Some(AXI_BLOCK));
+    reset(&mut hub, session, &owner);
+    target_writes(&hub, 0, &held_at_halt());
+    hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    let from = sent_count(&hub);
+    halted_past_the_wait(&mut hub, session);
+    one_try_at(&sent_since(&hub, from), AXI_BLOCK);
+    test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
+    assert_eq!(state_of(&hub, session), SessionState::Connected);
+    assert!(hub.halted(session).unwrap());
+    halted_past_the_wait(&mut hub, session);
+    hub.workers
+        .script()
+        .set_status(Ok(reset_reply(WorkerRunState::Halted)));
+    let from = sent_count(&hub);
+    halted_ticks(&mut hub, session, 1);
+    hub.workers
+        .script()
+        .set_status(Ok(halted_status(StopReason::Fault)));
+    halted_past_the_wait(&mut hub, session);
+    one_try_at(&sent_since(&hub, from), AXI_BLOCK);
+    assert!(
+        test_driver::rtt_window(&mut hub, session, &owner, 0, 0)
+            .unwrap()
+            .2
+    );
+}
+
+// F6: an erase or a halt, then a program asked to run whose run reset
+// failed (restarted: false): the old header may stay, no halted try
+#[test]
+fn a_program_whose_run_reset_failed_leaves_no_halted_try() {
+    for case in ["erase", "halt"] {
+        let owner = ConnectionCredential::issue();
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session = found_at_axi(&mut hub, &owner, Some(AXI_BLOCK));
+        if case == "erase" {
+            erased(&mut hub, session, &owner);
+        } else {
+            hub = halt_with_no_handle(HaltPath::Command, hub, session, &owner);
+        }
+        hub.workers
+            .script()
+            .set_program_reply(WorkerReply::FlashResult {
+                bytes_written: 1,
+                outcome: opi_protocol::FlashOutcome::Verified,
+                restarted: false,
+                rtt_control_block: Some(AXI_BLOCK),
+                warnings: Vec::new(),
+            });
+        let programmed = test_driver::execute_command(
+            &mut hub,
+            session,
+            &owner,
+            Method::FlashProgram,
+            program_command(),
+        );
+        let run_missed = matches!(
+            programmed,
+            Ok((
+                _,
+                WorkerReply::FlashResult {
+                    restarted: false,
+                    ..
+                }
+            ))
+        );
+        assert!(run_missed, "{case}: {programmed:?}");
+        hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+        let sent = halted_past_the_wait(&mut hub, session);
+        assert!(!sent.iter().any(is_rtt), "{case}: {sent:?}");
+    }
+}
+
+// L1: an erase turns the halted tries off, then the running scan finds
+// the block: the tries are on again, an outside reset seen halted tries
+// last found once
+#[test]
+fn a_block_found_by_the_scan_after_an_erase_brings_the_halted_try_back() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, None);
+    erased(&mut hub, session, &owner);
+    run(&mut hub, session, &owner);
+    for _ in 0..=steps_over(&H743_RAM).len() {
+        tick(&mut hub, session);
+    }
+    assert!(
+        test_driver::rtt_window(&mut hub, session, &owner, 0, 0)
+            .unwrap()
+            .2
+    );
+    hub.workers
+        .script()
+        .set_status(Ok(reset_reply(WorkerRunState::Halted)));
+    let from = sent_count(&hub);
+    halted_ticks(&mut hub, session, 1);
+    hub.workers
+        .script()
+        .set_status(Ok(halted_status(StopReason::Fault)));
+    halted_past_the_wait(&mut hub, session);
+    // The tick that sees the halt may still send one running scan step
+    let tries = attach_scans(&sent_since(&hub, from));
+    let exact_tries = tries.iter().filter(|scan| **scan == exact(AXI_BLOCK));
+    assert_eq!(exact_tries.count(), 1, "{tries:?}");
+}
+
+// G1: the log line comes once when every try missed, not again over
+// later halts, again after a new handle, and also when nothing was
+// there to try
+#[test]
+fn the_halted_log_line_comes_once_per_handle() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let handed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    hub.set_event_sink(Box::new(HandedSink(Arc::clone(&handed))));
+    let session = found_at_axi(&mut hub, &owner, None);
+    reset(&mut hub, session, &owner);
+    blocks_at(&hub, Vec::new());
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    halted_past_the_wait(&mut hub, session);
+    assert_eq!(halted_lines(&handed), 1, "missed");
+    for _ in 0..2 {
+        step_halted(&mut hub, session, &owner);
+    }
+    assert_eq!(halted_lines(&handed), 1, "later halts");
+    // A new handle (the block back, found while halted at a step)
+    blocks_at(&hub, vec![AXI_BLOCK]);
+    step_halted(&mut hub, session, &owner);
+    assert!(
+        test_driver::rtt_window(&mut hub, session, &owner, 0, 0)
+            .unwrap()
+            .2
+    );
+    // Moved block, flash without ELF: the try misses, the line comes again
+    blocks_at(&hub, vec![DTCM_BLOCK]);
+    flashed(&mut hub, session, &owner, None);
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    halted_past_the_wait(&mut hub, session);
+    assert_eq!(halted_lines(&handed), 2, "moved block");
+    // Nothing to try (never found, no ELF): the line too
+    let mut other = test_hub(vec![probe("a", Some("A"))]);
+    let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+    other.set_event_sink(Box::new(HandedSink(Arc::clone(&lines))));
+    let session = never_found(&mut other, &owner);
+    reset(&mut other, session, &owner);
+    blocks_at(&other, Vec::new());
+    let mut other = halt_with_no_handle(HaltPath::Status, other, session, &owner);
+    halted_past_the_wait(&mut other, session);
+    assert_eq!(halted_lines(&lines), 1, "nothing to try");
 }

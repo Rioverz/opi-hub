@@ -856,6 +856,8 @@ impl ScriptedAdapter {
         if !matches!(
             self.scenario,
             Scenario::Rtt
+                // Halted try at the old block after a failed program
+                | Scenario::VerifyFailedOnProgram
                 | Scenario::RttFlood
                 | Scenario::RttFloodSlowPoll
                 | Scenario::RttFloodStallOnce
