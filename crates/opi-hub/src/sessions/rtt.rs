@@ -172,7 +172,7 @@ pub(crate) struct RttSession {
     pub(super) drain_due: bool,
     /// Generation whose waited halt skipped catch-up (lost if handle ends)
     pub(super) catch_up_owed: Option<u64>,
-    /// Last drain filled the byte budget (next one runs at once)
+    /// Drain run on, from a full drain or a halt (next runs at once)
     run: bool,
     /// Tick or back-to-back drain ran since the last tick
     pub(super) drain_finished: bool,
@@ -232,9 +232,14 @@ impl RttSession {
         self.subscribers.values().map(HashSet::len).sum()
     }
 
-    /// Last drain took the whole budget (more may be waiting)
+    /// Drain run on, from a full drain or a halt (more may wait)
     pub(super) fn in_run(&self) -> bool {
         self.run
+    }
+
+    /// Next drain runs at once (a halted core keeps its backlog)
+    pub(super) fn start_run(&mut self) {
+        self.run = true;
     }
 
     /// Next drain waits for the tick

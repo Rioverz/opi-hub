@@ -767,7 +767,7 @@ pub(crate) fn end_command<W: SessionWorker>(
 pub(crate) fn end_command_taking<W: SessionWorker>(
     hub: &mut impl HubAccess<W>,
     session: SessionId,
-    pending: PendingCommand<W>,
+    mut pending: PendingCommand<W>,
     result: Result<Option<CoreExecution>, &WorkerError>,
     answer: Option<opi_protocol::OperationSummary>,
     restart: FlashRestart,
@@ -828,6 +828,10 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
     let generation = pending.generation;
     let after_flash = pending.reads_status;
     let (outcome, reported) = with_status(outcome, reported, restart);
+    // Flash not restarted leaves the core at its reset (set if halted)
+    if after_flash && restart == FlashRestart::NotRestarted {
+        pending.owned = Some(OwnedChange::AtReset);
+    }
     let (completed, taken) = free_taking(hub, session, take, |h| {
         if let Some(error) = &refused {
             h.rtt_refused(session, generation, error);
@@ -1267,7 +1271,7 @@ pub(crate) fn exchange_status<W: SessionWorker>(
 
 /// Poll a core (any controller, busy slot skipped)
 ///
-/// Halted core drains only owed catch-up (halted core writes nothing new)
+/// Halted tick drains only owed catch-up (a drain run reads the rest)
 pub(crate) fn exchange_poll<W: SessionWorker>(
     hub: &mut impl HubAccess<W>,
     session: SessionId,
@@ -1333,11 +1337,11 @@ pub(crate) enum NextDrain {
     Refused,
     /// Poll kept due by an observer read (tick runs next)
     TickDue,
-    /// No run, no subscriber, core not running or nothing to drain
+    /// No run, no subscriber, no handle or nothing to drain
     Ended,
 }
 
-/// One capped RTT drain while the last one filled its budget
+/// One capped RTT drain while a drain run is on
 ///
 /// Worker loss recovers the session as the tick drain does
 pub(crate) fn exchange_next_drain<W: SessionWorker>(

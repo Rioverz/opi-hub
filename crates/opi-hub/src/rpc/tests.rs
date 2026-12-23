@@ -11761,6 +11761,54 @@ async fn a_full_drain_runs_five_or_more_drains_in_one_interval_and_a_short_one_n
     assert!(drains(&log) <= statuses(&log), "{log:?}");
 }
 
+// Halt sent while a tick drain holds the slot (it waits), the backlog
+// written after it so only the halt's own run can read it: the product
+// poll thread with its real halted interval reads the whole backlog
+// within half that interval, the core still halted
+#[tokio::test]
+async fn a_waited_halt_gets_its_whole_backlog_from_the_poll_thread_long_before_a_halted_tick() {
+    const POLL: Duration = Duration::from_millis(20);
+    const HELD: usize = 4 * crate::RTT_DRAIN_BYTES_PER_TICK + 100;
+    let (rig, session, owner) = rtt_test_hub(0, POLL, true);
+    rig.hub
+        .lock()
+        .unwrap()
+        .set_halted_poll(operation::HALTED_STATUS_POLL_INTERVAL);
+    let poller = poll_thread(&rig, session, STATUS_POLL_INTERVAL);
+    drain_started(&rig, drains(&rig.sent()));
+    rig.workers.script().set_status(Ok(WorkerReply::Status {
+        run_state: opi_protocol::WorkerRunState::Halted,
+        stop_reason: Some(opi_protocol::StopReason::UserHalt),
+        reset_seen: false,
+        semihosting: None,
+    }));
+    rig.execute(
+        session,
+        &owner,
+        Method::DebugHalt,
+        WorkerCommand::Halt { timeout_ms: 100 },
+    )
+    .unwrap();
+    rig.workers
+        .script()
+        .rtt()
+        .pending
+        .entry(0)
+        .or_default()
+        .extend(std::iter::repeat_n(b'x', HELD));
+    let halted = std::time::Instant::now();
+    let bound = operation::HALTED_STATUS_POLL_INTERVAL / 2;
+    while !rig.workers.script().rtt().pending[&0].is_empty() {
+        assert!(halted.elapsed() < bound, "backlog left after {bound:?}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    poller.shutdown().await;
+    let mut hub = rig.hub.lock().unwrap();
+    assert!(hub.halted(session).unwrap());
+    let (window, _, _) = test_driver::rtt_window(&mut *hub, session, &owner, 0, 0).unwrap();
+    assert_eq!((window.bytes.len(), window.lost), (HELD, 0));
+}
+
 // Controller command and observer read issued mid-drain both start
 // before the next drain, each within one drain plus the slack
 #[tokio::test]

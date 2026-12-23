@@ -636,6 +636,8 @@ impl<W: SessionWorker> SessionHub<W> {
             });
             runtime.execution =
                 reported.map_or(attached, |reported| attached.after_status(reported));
+            // Lost command may have run the core (hub cannot know)
+            runtime.not_run_since_reset = false;
         }
         // Reset poll and RTT run, clear comparators the new attach dropped
         runtime.poll_due = false;

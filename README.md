@@ -93,7 +93,7 @@ This part is for people writing a hub client; `opi rtt` does all of this for you
 
 A client calls `rtt.subscribe`, then `rtt.read` from a byte offset (or `oldest` or `latest`), and keeps the reply's `next` as its cursor. `rtt.unsubscribe` or closing the connection ends the subscription. The session holder and observers may all subscribe.
 
-While anyone subscribes, the hub reads the target on every status-poll tick (every 100 ms while the core runs). It reads again straight after any read that took the whole 512 bytes. The data goes into a ring per channel, twice the largest read. A slow reader therefore never slows the target or another client; it sees what it missed as `lost`.
+While anyone subscribes, the hub reads the target on every status-poll tick (every 100 ms while the core runs). It reads again straight after any read that took the whole 512 bytes. When the core halts, it keeps reading until every subscribed channel is empty, unless a reset, flash or detach comes first. A halt before the hub has found the RTT block again after a reset or flash is read only once the core runs, a panic at boot for example. The data goes into a ring per channel, twice the largest read. A slow reader therefore never slows the target or another client; it sees what it missed as `lost`.
 
 - An `rtt.read` that waits (`wait_ms`, up to 10 s) holds its connection's next request, so read RTT on its own connection.
 - When the last subscriber leaves, the hub forgets the control block. The next `rtt.subscribe` attaches again and the reply's `epoch` rises.

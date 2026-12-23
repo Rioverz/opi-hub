@@ -112,6 +112,9 @@ pub(super) struct Runtime<W> {
     pub(super) generation: u64,
     pub(super) phase: SessionPhase,
     pub(super) execution: CoreExecution,
+    // Hub left the core at its reset, not run since (nothing new in RTT)
+    // Set only from the hub's own reset reply, never from a poll
+    pub(super) not_run_since_reset: bool,
     // Hardware breakpoints and watchpoints set by session (not by lease)
     // Kept on takeover, none after rebuild (attach clears comparators)
     pub(super) breakpoints: BTreeSet<u64>,
@@ -268,7 +271,9 @@ impl<W: Clone> Runtime<W> {
 
     /// Claim worker slot for back-to-back RTT drain
     ///
-    /// Only in a run with a subscriber while connected core runs
+    /// Only in a run with a subscriber while connected
+    /// Also on a halted core, so the run reads its backlog
+    /// Never on a core not run since its reset (nothing new to read)
     /// Polls a live handle only (attach waits for the tick)
     /// Never clears a due poll (tick goes first)
     pub(super) fn claim_drain(&mut self) -> Result<PendingStatus<W>, NextDrain> {
@@ -276,10 +281,7 @@ impl<W: Clone> Runtime<W> {
             || !self.rtt.subscribed()
             || !self.rtt.attached(self.generation)
             || self.phase.state() != SessionState::Connected
-            || !matches!(
-                self.execution,
-                CoreExecution::Running | CoreExecution::LockedUp
-            )
+            || self.not_run_since_reset
         {
             return Err(NextDrain::Ended);
         }
