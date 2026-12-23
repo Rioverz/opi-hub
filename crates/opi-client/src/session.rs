@@ -1,6 +1,7 @@
 //! Session handle (session calls, call with events)
 
 use std::io;
+use std::num::NonZeroU32;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -15,10 +16,12 @@ use opi_protocol::{
     DebugWriteMemoryParams, DebugWriteRegister, DebugWriteRegisterParams, EraseToken, FlashErase,
     FlashEraseParams, FlashProgram, FlashProgramParams, FlashRegion, FlashResult, ForceApproval,
     GdbInfo, GdbInfoParams, GdbInfoResult, GetSessionStatus, ImageFormat, MemoryBlock, Method,
-    OperationPhase, RegisterValue, SessionAcquireControl, SessionCapabilities, SessionDetach,
-    SessionDetachResult, SessionForceControl, SessionForceControlParams, SessionForceControlResult,
-    SessionId, SessionOperationParams, SessionParams, SessionReadParams, SessionReleaseControl,
-    SessionReleaseControlResult, SessionStatus, UploadId, UserFileAcceptance, WatchAccess,
+    OperationPhase, RegisterValue, RttFrom, RttReadLimit, RttWaitMs, SemihostingRead,
+    SemihostingReadParams, SemihostingText, SessionAcquireControl, SessionCapabilities,
+    SessionDetach, SessionDetachResult, SessionForceControl, SessionForceControlParams,
+    SessionForceControlResult, SessionId, SessionOperationParams, SessionParams, SessionReadParams,
+    SessionReleaseControl, SessionReleaseControlResult, SessionStatus, UploadId,
+    UserFileAcceptance, WatchAccess,
 };
 
 use crate::Upload;
@@ -214,6 +217,31 @@ impl<'client> Session<'client> {
             value,
         };
         self.mutate::<DebugWriteRegister>(params).await
+    }
+
+    /// Read the semihosting console (session attached with the option)
+    ///
+    /// Text of one stream from `from`, waiting up to `wait_ms` or until
+    /// `max_bytes` came
+    /// Result `next` is where the next read starts
+    /// With `idle_ms` (at most `wait_ms`) it answers once no new byte
+    /// came for that long after the last one
+    /// A wait with no byte runs the full `wait_ms`
+    pub async fn semihosting_read(
+        &self,
+        from: RttFrom,
+        max_bytes: RttReadLimit,
+        wait_ms: RttWaitMs,
+        idle_ms: Option<NonZeroU32>,
+    ) -> Result<SemihostingText, ClientError> {
+        let params = SemihostingReadParams {
+            session_id: self.id,
+            from,
+            max_bytes,
+            wait_ms,
+            idle_ms,
+        };
+        self.client.call::<SemihostingRead>(params).await
     }
 
     pub async fn read_memory(

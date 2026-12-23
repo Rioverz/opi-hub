@@ -482,9 +482,44 @@ impl Client {
         under_reset: bool,
         speed_khz: Option<u32>,
     ) -> Result<(Session<'_>, SessionAttachResult), ClientError> {
-        let result = self
-            .send_attach(probe, target, transport, true, under_reset, speed_khz)
-            .await?;
+        let ask = AttachAsk {
+            hold: true,
+            under_reset,
+            speed_khz,
+            semihosting: false,
+        };
+        self.attach_held(probe, target, transport, ask).await
+    }
+
+    /// Attach and hold with the semihosting console on, as `attach`
+    ///
+    /// The worker answers the firmware's console calls while the core runs
+    /// A probe already in a session without the console is refused
+    pub async fn attach_semihosting(
+        &self,
+        probe: &str,
+        target: Option<&str>,
+        transport: Option<TargetTransport>,
+        under_reset: bool,
+        speed_khz: Option<u32>,
+    ) -> Result<(Session<'_>, SessionAttachResult), ClientError> {
+        let ask = AttachAsk {
+            hold: true,
+            under_reset,
+            speed_khz,
+            semihosting: true,
+        };
+        self.attach_held(probe, target, transport, ask).await
+    }
+
+    async fn attach_held(
+        &self,
+        probe: &str,
+        target: Option<&str>,
+        transport: Option<TargetTransport>,
+        ask: AttachAsk,
+    ) -> Result<(Session<'_>, SessionAttachResult), ClientError> {
+        let result = self.send_attach(probe, target, transport, ask).await?;
         // Controller is this connection (held probe refuses other attach)
         if let Some(controller) = &result.status.controller {
             self.learned(controller.connection_id);
@@ -502,6 +537,9 @@ impl Client {
     /// No speed keeps the driver clock
     /// Status speed is the session clock the driver reported at attach
     /// A speed on a probe already in a session is refused
+    ///
+    /// Never asks for semihosting: on a session without it, a semihosting
+    /// read is refused with "semihosting is off for this session"
     pub async fn attach_to_watch(
         &self,
         probe: &str,
@@ -509,9 +547,13 @@ impl Client {
         transport: Option<TargetTransport>,
         speed_khz: Option<u32>,
     ) -> Result<(Session<'_>, SessionAttachResult), ClientError> {
-        let result = self
-            .send_attach(probe, target, transport, false, false, speed_khz)
-            .await?;
+        let ask = AttachAsk {
+            hold: false,
+            under_reset: false,
+            speed_khz,
+            semihosting: false,
+        };
+        let result = self.send_attach(probe, target, transport, ask).await?;
         Ok((self.session(result.status.session_id), result))
     }
 
@@ -520,19 +562,17 @@ impl Client {
         probe: &str,
         target: Option<&str>,
         transport: Option<TargetTransport>,
-        hold: bool,
-        under_reset: bool,
-        speed_khz: Option<u32>,
+        ask: AttachAsk,
     ) -> Result<SessionAttachResult, ClientError> {
         let params = SessionAttachParams {
             client_id: Some(self.name.clone()),
             probe: probe.to_owned(),
             target: target.map(str::to_owned),
             transport,
-            hold,
-            under_reset,
-            speed_khz,
-            semihosting: false,
+            hold: ask.hold,
+            under_reset: ask.under_reset,
+            speed_khz: ask.speed_khz,
+            semihosting: ask.semihosting,
         };
         self.call::<SessionAttach>(params).await
     }
@@ -802,4 +842,12 @@ impl Client {
             Ok(_) | Err(_) => Ok(()),
         }
     }
+}
+
+// Attach choices besides probe, target and transport
+struct AttachAsk {
+    hold: bool,
+    under_reset: bool,
+    speed_khz: Option<u32>,
+    semihosting: bool,
 }
