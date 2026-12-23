@@ -1,0 +1,1 @@
+On a Cortex-M target, a detach after a program that ended with a semihosting exit no longer reports the target state as uncertain (exit code 9). The detach now succeeds and reports the core as left halted. Before, reading the core status at that exit call failed, so the hub could not tell how the detach left the core.

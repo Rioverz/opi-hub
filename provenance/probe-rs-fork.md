@@ -16,7 +16,7 @@ are removed.
 | upstream commit | `92325c7a4ec8a9141ba00a03438b055608628135` (upstream `master`, an exact upstream master commit) |
 | OPI fork repo (production) | `https://github.com/Rioverz/opi-engine` |
 | OPI fork branch | `opi/main` |
-| OPI fork revision | `82c61739a3fda4c2ace235ad1eea47218852ae9d` |
+| OPI fork revision | `155ba566e730f1d1099a5564ddb325874eaab24e` |
 | legacy vendored core (input) | `<legacy>/vendor/probe-rs-0.32.0-opi` in a local copy of the legacy OPI workspace (`.cargo_vcs_info` sha1 `48f5e4d5…`; historical input only, not the production fork) |
 
 The `origin` remote is OPI's own production fork; `upstream` names the
@@ -30,7 +30,7 @@ series on the approved base is `opi/main`.
 
 The synchronized OPI probe-rs fork exists and is published at
 `https://github.com/Rioverz/opi-engine`, branch `opi/main`, revision
-`82c61739a…`, with the local and remote branch tips synchronized. It carries the
+`155ba566e…`, with the local and remote branch tips synchronized. It carries the
 OPI patch stack directly on top of the pinned upstream base `92325c7a4…`, an exact
 upstream master commit (the workspace
 version there is still 0.32.0). The previous publication on this base was branch
@@ -43,7 +43,7 @@ pinned — it is not upgraded or rebased without a separate rebaseline decision.
 
 ### Downstream commit stack
 
-The fork adds exactly twenty-four OPI commits on top of the upstream base, in order:
+The fork adds exactly twenty-six OPI commits on top of the upstream base, in order:
 
 | Order | Commit | Patch ids | Upstream equivalent | Change |
 | --- | --- | --- | --- | --- |
@@ -71,14 +71,16 @@ The fork adds exactly twenty-four OPI commits on top of the upstream base, in or
 | 21 | `6f3946df35a6927daaa132f5f693b28ef11ce152` | OPI-UNWIND-STACK-REALIGN | — | the ARMv6-M and ARMv7-M unwinder skips the realignment word of an exception frame |
 | 22 | `68df3e128909fcc956a507c47154675a72ca6e77` | OPI-SEMIHOSTING-CALL-AFTER-RUN | — | a semihosting call is forgotten once the core runs, and reused only at its own program counter |
 | 23 | `fd59b3568fcc95c6dd3700a7a0add4d025f391d9` | OPI-MEMMANAGE-CAUSE | — | a MemManage fault names its own cause |
-| 24 | `82c61739a3fda4c2ace235ad1eea47218852ae9d` | OPI-UNWIND-PROCESS-STACK | — | the ARMv6-M and ARMv7-M unwinder reads an exception frame on the process stack from PSP (fork tip) |
+| 24 | `82c61739a3fda4c2ace235ad1eea47218852ae9d` | OPI-UNWIND-PROCESS-STACK | — | the ARMv6-M and ARMv7-M unwinder reads an exception frame on the process stack from PSP |
+| 25 | `482d0d72a8c1bab6e9292e20dd1cbed3add635c5` | OPI-STLINK-ALIGNMENT-ERROR | — | an unaligned ST-LINK 16-bit or 32-bit memory access fails with `MemoryNotAligned` before any USB traffic |
+| 26 | `155ba566e730f1d1099a5564ddb325874eaab24e` | OPI-SEMIHOSTING-UNALIGNED-BLOCK | — | a semihosting call whose block pointer is refused as unaligned decodes as an unknown call (fork tip) |
 
 The table is read by `tools/probe_rs_update.py`: full SHAs only, and every patch
 id must have its section under "Patch inventory". An upstream equivalent is an
 upstream commit carrying the same change; when the update target contains it,
 the updater skips that row as already upstream.
 
-`92325c7a4…` is an ancestor of the fork tip `82c61739a…`. The root
+`92325c7a4…` is an ancestor of the fork tip `155ba566e…`. The root
 `Cargo.toml` pins the fork revision; no per-target hashes are kept (removed
 2026-12-01).
 
@@ -458,6 +460,32 @@ No other core file differs for this change; it is additive and defaults to
 | Upstream issue/PR | none for ARMv6-M and ARMv7-M; upstream PR #3546 fixed the same for ARMv8-M, and this commit takes its approach |
 | Removal condition | remove when upstream's ARMv6-M and ARMv7-M unwinder reads a PSP frame from PSP |
 | Kind | probe-rs defect (found by OPI): wrong interrupted function and callers for an exception taken from a PSP thread |
+| opi-hub workaround avoided | none |
+
+### OPI-STLINK-ALIGNMENT-ERROR — an unaligned ST-LINK access fails as not aligned
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `482d0d72…` |
+| Purpose | The `MemoryInterface` docs say an unaligned 16-bit or 32-bit access fails with `Error::MemoryNotAligned`. The ST-LINK probe returned its own `UnalignedAddress` error instead, so callers that match on `MemoryNotAligned` missed it. The four ST-LINK memory calls now refuse an unaligned address with the alignment error before any USB traffic. `StlinkError::UnalignedAddress` stays for the public API. |
+| Files | `probe-rs/src/probe/stlink/mod.rs` (fix and tests) and `changelog/fixed-stlink-unaligned-access-error.md` |
+| Tests | the `probe-rs` unit test `an_unaligned_access_is_refused_as_not_aligned_before_any_command` |
+| Upstream issue/PR | none (a fix is drafted for upstream, not sent) |
+| Removal condition | remove when upstream's ST-LINK probe returns `MemoryNotAligned` for an unaligned access |
+| Kind | probe-rs defect (found by OPI): an unaligned ST-LINK access failed with a probe-specific error, not the one the trait names |
+| opi-hub workaround avoided | none |
+
+### OPI-SEMIHOSTING-UNALIGNED-BLOCK — a refused unaligned block pointer decodes as unknown
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `155ba566…` |
+| Purpose | A semihosting call whose parameter block pointer the memory layer refuses as unaligned made the status read fail, so a host could not read the core state at that call, such as a program that ended with an exit call. On Cortex-M through the shared debug port interface or ST-LINK, such a call now decodes as an unknown call, writes -1 to r0 and logs a warning. A failed read of an aligned block is still an error. Armv7-A, Armv7-R and RISC-V still fail. |
+| Files | `probe-rs/src/semihosting.rs` (fix and tests), `probe-rs/src/architecture/arm/core/mock.rs` (tests) and `changelog/fixed-semihosting-unaligned-block-pointer.md` |
+| Tests | the `probe-rs` unit tests `an_unaligned_word_block_refused_as_not_aligned_is_unknown_with_r0_failed`, `status_at_an_exit_call_whose_block_is_refused_is_an_unknown_call` and `a_failed_read_of_an_aligned_block_is_an_error` |
+| Upstream issue/PR | none (a fix is drafted for upstream, not sent) |
+| Removal condition | remove when upstream decodes a semihosting call with a refused unaligned block pointer without failing the status read |
+| Kind | probe-rs defect (found by OPI): a status read at such a call failed, so a detach after a semihosting exit reported an uncertain target state |
 | opi-hub workaround avoided | none |
 
 ### OPI-CMSISDAP-LATE-STALE-INFO — ignore a late stale DAP_Info reply at open
