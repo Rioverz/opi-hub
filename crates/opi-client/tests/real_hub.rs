@@ -3401,3 +3401,66 @@ async fn a_typed_upload_programs_once_accepted_and_a_loaded_one_is_used_up() {
     assert_eq!(std::fs::read(&kept[0]).unwrap(), elf);
     client.close().await;
 }
+
+// Semihosting attach asks for it, its reads give text and exit
+// Plain attach sends no semihosting member
+#[tokio::test]
+async fn semihosting_read_returns_console_text_to_the_exit() {
+    use opi_protocol::{RttFrom, RttReadLimit, RttWaitMs, SemihostingStream};
+    let (_hub, client, frames) = on_hub("semihosting-console", "agent-a").await;
+    let (session, _) = client
+        .attach_semihosting(SCRIPTED_PROBE, Some("STM32F072RB"), None, true, None)
+        .await
+        .unwrap();
+    let attach = sent_request(&frames.lock().unwrap(), "session.attach");
+    assert_eq!(attach["params"]["semihosting"], true, "{attach}");
+    assert_eq!(attach["params"]["under_reset"], true, "{attach}");
+    session.run().await.unwrap();
+    let started = Instant::now();
+    let mut from = 0;
+    let (mut stdout, mut stderr) = (0, 0);
+    let exit = loop {
+        assert!(started.elapsed() < CASE_BOUND, "no exit");
+        let read = session
+            .semihosting_read(
+                RttFrom::Offset(from),
+                RttReadLimit::new(4).unwrap(),
+                RttWaitMs::new(100).unwrap(),
+                std::num::NonZeroU32::new(50),
+            )
+            .await
+            .unwrap();
+        assert!(read.text.len() <= 4, "{read:?}");
+        match read.stream.known() {
+            Some(SemihostingStream::Stdout) => stdout += read.text.len(),
+            Some(SemihostingStream::Stderr) => stderr += read.text.len(),
+            None => panic!("unknown stream"),
+        }
+        from = read.next;
+        // The scripted run halts by status, no poll thread in this hub
+        session.status().await.unwrap();
+        if let Some(exit) = read.exit.filter(|_| read.text.is_empty()) {
+            break exit;
+        }
+    };
+    assert!(exit.success);
+    assert!(stdout > 0 && stderr > 0, "{stdout} {stderr}");
+    let reads = sent_request(&frames.lock().unwrap(), "semihosting.read");
+    assert_eq!(
+        reads["params"],
+        serde_json::json!({"session_id": session.id(), "from": 0, "max_bytes": 4, "wait_ms": 100, "idle_ms": 50})
+    );
+    client.close().await;
+}
+
+#[tokio::test]
+async fn a_plain_attach_sends_no_semihosting_member() {
+    let (_hub, client, frames) = on_hub("success", "agent-a").await;
+    client
+        .attach(SCRIPTED_PROBE, Some("STM32F072RB"), None, true, None)
+        .await
+        .unwrap();
+    let attach = sent_request(&frames.lock().unwrap(), "session.attach");
+    assert!(attach["params"].get("semihosting").is_none(), "{attach}");
+    client.close().await;
+}

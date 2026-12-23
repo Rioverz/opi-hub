@@ -341,6 +341,52 @@ Each is a contract fact of 1.0.
   - A piece is `UPLOAD_PIECE_BYTES` (1 MiB) of the file, about 1.4 MB as a request, so opi-hub holds about one
     piece of a file at a time. Each `upload.append` has the short call budget (21 s), so the slowest usable link is
     about 67 kB/s. The three methods need no session and no lease.
+- **Semihosting console (`semihosting.read` and the `semihosting` attach option, added in 0.3.0):**
+  - `session.attach` with `semihosting: true` has the session's worker answer the firmware's console calls while a
+    client's `debug.run`, `debug.reset` or a program with a run reset runs the core; the client sees no breakpoint
+    halt. An attach to a running core counts as a run. A halt, step, reset halt, erase or program with a halt reset
+    ends that until the next run, and the next run or step first answers the call the core stands on. A PC written
+    away from the call drops it; a PC written back to the same call still has it answered on the next run. A join
+    keeps the first attach's option and is refused -32602 when it asks for `true` in a session attached without it.
+  - Served: `SYS_WRITE0` and `SYS_WRITEC` (to stdout), `SYS_OPEN` of `:tt` for writing (stdout) or appending (stderr),
+    `SYS_WRITE` and `SYS_CLOSE` on those two, `SYS_TIME` (the host's time), `SYS_EXIT` and `SYS_EXIT_EXTENDED`.
+    Also `SYS_OPEN` of `:semihosting-features` for reading, and `SYS_FLEN`, `SYS_READ`, `SYS_SEEK` and `SYS_CLOSE` on
+    it: five bytes that offer `SYS_EXIT_EXTENDED` and stdout and stderr as `:tt` opens.
+  - Every other call is not served: the firmware goes on with whatever the debug engine left as the result, often -1,
+    and `unsupported` counts the call. That covers host files, console input, the command line, `errno`, `clock()`,
+    `isatty()`, the file length of the console and the heap information of librdimon's own start-up code
+    (rdimon-crt0), which can then set up a wrong stack or heap: use the board's start-up code. Armv8-A cores and
+    vendor calls are not served either.
+  - Firmware that opened its console before the attach gets its `SYS_WRITE` text served only after it opens the
+    console again, usually after a reset. `SYS_WRITE0` and `SYS_WRITEC` text arrives at once.
+  - `semihosting.read` reads like `rtt.read`, with text of one stream (`stream`) and `stopped: "epoch"` when the next
+    text is of the other stream. Bytes that are not UTF-8 become U+FFFD. A session without the option is refused
+    -32602.
+  - A firmware exit halts the core with stop reason `semihosting_exit`, and `exit` carries it. Only a nonzero
+    application exit sent with `SYS_EXIT_EXTENDED` carries `exit_status`; `exit(0)` is a plain success. newlib and
+    picolibc send `SYS_EXIT_EXTENDED` once the features file offers it, so `exit(1)` gives `success: false` and
+    `exit_status: 1`. A program that sends plain `SYS_EXIT` (older newlib) reports every application exit as
+    `success: true`.
+  - `exit` is the exit of the current run. A reset, run, step, program or erase clears it, and so does the board's
+    reset button once a status poll sees it, on Cortex-M only. The text and `unsupported` last as long as the session.
+    The text of the next run follows the last run's with no mark between them.
+  - After a detach the firmware's next semihosting call faults, as no debugger answers it. After a new attach, reset
+    the core.
+  - Limits of the debug engine:
+    - After a step at a call, the next run can give that call's text twice.
+    - After a step that ends on a call, the next run can lose that call. A lost open of `:tt` loses the rest of that
+      stream until the next open.
+    - After an exit and the board's reset button, the core halts at the next call, reported as `reset` (or
+      `breakpoint` when a status poll saw it running first). The next `debug.run` serves that call and the rest.
+    - A core that restarts on its own (the reset button, a watchdog or a firmware reset) and halts at the same
+      call within one status poll is reported with the kept call, so a new exit there can show the old exit status.
+    - A halt sent at the moment a call arrives can lose that call.
+    - With the core halted on a call, calling a function from GDB (`call f(x)`) works, but the firmware's call is then
+      lost: the next run does not answer it, and `unsupported` goes up by one. After a lost open of `:tt`, reset and run
+      again to get that stream back.
+  - The option slows a halt, run or step by one status read. Use a probe clock of 500 kHz or more, so that the largest
+    write fits in one status poll.
+  - Firmware built for semihosting is for debug sessions only: with no debugger its first call faults.
 - **Request size:** one request message is at most 16 MiB (16,777,216 bytes of JSON text), for every method. Base64
   grows bytes by 4/3, so the `image` of `flash.program` and the `elf` of `debug.load_debug_info` hold about 12 MiB.
   A larger file goes in pieces as an upload.
