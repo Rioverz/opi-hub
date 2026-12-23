@@ -225,6 +225,7 @@ jobs:
         run: |
           python3 tools/validate_contract.py
           python3 -m unittest discover -s tools/hub_tests -p test_registry_contract.py
+          python3 -m unittest discover -s smoke -p 'test_*.py'
 
       - name: Fetch locked dependencies
         working-directory: opi-hub
