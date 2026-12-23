@@ -83,6 +83,9 @@ impl<W: SessionWorker> SessionHub<W> {
             self.write_check(session, credential, kind, command, grant)?
         };
         let owned = self.check_breakpoint(session, command)?;
+        // A reset halt leaves the core at its reset (set if it halts)
+        let reset_halt = matches!(command, WorkerCommand::ResetHalt { .. });
+        let owned = owned.or(reset_halt.then_some(OwnedChange::AtReset));
         let summary = issued_summary(command, image_bytes);
         let operation_id = if observer_read {
             self.enqueue_operation(session, credential, kind, policy, summary)?
@@ -114,10 +117,12 @@ impl<W: SessionWorker> SessionHub<W> {
             runtime.rtt.drop_handle();
         }
         // A run or reset starts a new run: the last exit is not its exit
-        if (ends_handle || matches!(command, WorkerCommand::Run | WorkerCommand::Step))
-            && let Some(console) = runtime.semihosting.as_mut()
-        {
-            console.exit = None;
+        // Mark cleared whatever the outcome (a reset halt sets it again)
+        if ends_handle || matches!(command, WorkerCommand::Run | WorkerCommand::Step) {
+            runtime.not_run_since_reset = false;
+            if let Some(console) = runtime.semihosting.as_mut() {
+                console.exit = None;
+            }
         }
         // One drain before command (due mark or owed catch-up)
         // None before halt (it drains after) or command ending handle
@@ -385,6 +390,10 @@ impl<W: SessionWorker> SessionHub<W> {
                 OwnedChange::WatchpointClear(address) => {
                     runtime.watchpoints.remove(&address);
                 }
+                OwnedChange::AtReset => {
+                    runtime.not_run_since_reset =
+                        matches!(execution, Some(CoreExecution::Halted { .. }));
+                }
             }
         }
         if let Some(execution) = execution {
@@ -548,6 +557,10 @@ impl<W: SessionWorker> SessionHub<W> {
             // Catch-up drain also serves due mark and owed catch-up
             runtime.rtt.drain_due = false;
             runtime.rtt.catch_up_owed = None;
+            // Core not run since its reset wrote nothing new
+            if runtime.not_run_since_reset {
+                return Ok(None);
+            }
             runtime.rtt.plan_one(generation)
         } else {
             // Full drain also serves owed catch-up
@@ -736,6 +749,8 @@ impl<W: SessionWorker> SessionHub<W> {
             },
             CoreExecution::Running | CoreExecution::LockedUp => reported,
         };
+        // Firmware may have run since this reset (hub cannot know)
+        runtime.not_run_since_reset = false;
         self.emit_state_change(session)
     }
 
@@ -776,6 +791,9 @@ impl<W: SessionWorker> SessionHub<W> {
         let runtime = self.runtime_mut(session)?;
         let before = runtime.execution;
         runtime.execution = before.after_status(reported);
+        if !matches!(runtime.execution, CoreExecution::Halted { .. }) {
+            runtime.not_run_since_reset = false;
+        }
         if newly_halted(before, runtime.execution) {
             runtime.rtt.start_run();
         }

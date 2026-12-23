@@ -279,6 +279,8 @@ pub(crate) enum OwnedChange {
     BreakpointClear(u64),
     WatchpointSet(u64, WatchAccess),
     WatchpointClear(u64),
+    /// Core left at its reset (reset halt, flash not restarted)
+    AtReset,
 }
 
 #[derive(Debug)]
@@ -550,6 +552,12 @@ impl<W: SessionWorker> SessionHub<W> {
                 generation,
                 phase: SessionPhase::Connected,
                 execution,
+                not_run_since_reset: matches!(
+                    execution,
+                    CoreExecution::Halted {
+                        stop_reason: StopReason::Reset
+                    }
+                ),
                 breakpoints: BTreeSet::new(),
                 watchpoints: BTreeMap::new(),
                 observers,

@@ -767,7 +767,7 @@ pub(crate) fn end_command<W: SessionWorker>(
 pub(crate) fn end_command_taking<W: SessionWorker>(
     hub: &mut impl HubAccess<W>,
     session: SessionId,
-    pending: PendingCommand<W>,
+    mut pending: PendingCommand<W>,
     result: Result<Option<CoreExecution>, &WorkerError>,
     answer: Option<opi_protocol::OperationSummary>,
     restart: FlashRestart,
@@ -828,6 +828,10 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
     let generation = pending.generation;
     let after_flash = pending.reads_status;
     let (outcome, reported) = with_status(outcome, reported, restart);
+    // Flash not restarted leaves the core at its reset (set if halted)
+    if after_flash && restart == FlashRestart::NotRestarted {
+        pending.owned = Some(OwnedChange::AtReset);
+    }
     let (completed, taken) = free_taking(hub, session, take, |h| {
         if let Some(error) = &refused {
             h.rtt_refused(session, generation, error);
