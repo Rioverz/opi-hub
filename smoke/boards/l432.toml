@@ -1,0 +1,12 @@
+# STM32L432KC (Cortex-M4). Facts from RM0394; the runner checks the chip id before it flashes.
+# probe-rs cannot detect this chip, so the target is always named.
+target = "STM32L432KC"
+transport = "swd"
+# DBGMCU_IDCODE (RM0394 debug chapter); its low 12 bits are DEV_ID
+idcode_address = 0xE004_2000
+dev_id = 0x435
+# Page 0: the smoke image and the flash-path case write only here
+flash_start = 0x0800_0000
+first_page_bytes = 0x800
+# Last 1 KiB of SRAM2, clear of the smoke image's 16 KiB
+scratch = 0x2000_FC00
