@@ -1873,6 +1873,8 @@ METHODS: list[tuple] = [
     ("semihosting.read", "Read the semihosting console text of a session "
      "attached with semihosting true. The worker answers the firmware's "
      "console calls (SYS_WRITE0, SYS_WRITEC, SYS_WRITE on the :tt handles) "
+     "and serves the :semihosting-features file, so SYS_EXIT_EXTENDED "
+     "carries a C exit status, "
      "while a client's run or reset runs the core, with no breakpoint "
      "halt seen. Other calls are not served and are counted in "
      "unsupported. A firmware exit halts the core "
