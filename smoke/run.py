@@ -23,10 +23,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import functools
 import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -49,12 +51,16 @@ DEV_ID_MASK = 0xFFF
 WORKER = "opi-probe-rs-worker"  # the hub runs the one beside it
 METHODS = frozenset({
     "probe.list", "session.attach", "session.detach", "session.list", "session.status", "session.subscribe",
-    "session.acquire_control", "session.release_control", "debug.halt", "debug.run",
-    "debug.read_memory", "debug.write_memory", "debug.read_register", "debug.write_register",
+    "session.acquire_control", "session.release_control", "debug.halt", "debug.run", "debug.step",
+    "debug.reset_halt", "debug.read_memory", "debug.write_memory", "debug.read_register", "debug.write_register",
+    "debug.set_breakpoint", "debug.clear_breakpoint", "debug.set_watchpoint", "debug.clear_watchpoint",
+    "debug.load_debug_info", "debug.stack_trace", "semihosting.read",
     "flash.program", "upload.create", "upload.append",
 })
-CC_FLAGS = ["-mcpu=cortex-m0", "-mthumb", "-Os", "-ffreestanding", "-fno-builtin", "-Wall", "-Wextra", "-Werror",
-            "-std=c11", "-ffunction-sections", "-nostdlib", "-nostartfiles", "-Wl,--gc-sections", "-Wl,--build-id=none"]
+# -fno-jump-tables: a switch on Armv6-M would call libgcc's case helper, and the image links no library
+CC_FLAGS = ["-mcpu=cortex-m0", "-mthumb", "-Os", "-g", "-ffreestanding", "-fno-builtin", "-fno-jump-tables", "-Wall",
+            "-Wextra", "-Werror", "-std=c11", "-ffunction-sections", "-nostdlib", "-nostartfiles", "-Wl,--gc-sections",
+            "-Wl,--build-id=none"]
 
 
 class NotRun(Exception):
@@ -140,6 +146,13 @@ class Bench:
         self.hub, self.board, self.probe, self.hidden, self.image = hub, board, probe, hidden, image
         self.bad: list[str] = []
 
+    @functools.cached_property
+    def symbols(self) -> dict[str, int]:
+        """Address of each named function and variable of the image, Thumb bit cleared, from the list build_image made
+        beside it"""
+        fields = (line.split() for line in self.image.with_suffix(".nm").read_text().splitlines())
+        return {f[2]: int(f[0], 16) & ~1 for f in fields if len(f) == 3}
+
     def say(self, *parts) -> None:
         line = masked(" ".join(str(p) for p in parts), self.hidden)
         print(time.strftime("%H:%M:%S", time.gmtime()), line, flush=True)
@@ -208,14 +221,24 @@ class Bench:
 
 
 def build_image(folder: Path) -> Path:
-    """smoke.elf and its flash bytes smoke.bin from fw/, with the GNU Arm toolchain on PATH"""
+    """smoke.elf, its flash bytes smoke.bin and its symbol list smoke.nm from fw/, with the GNU Arm toolchain on
+    PATH"""
     folder.mkdir(parents=True, exist_ok=True)
     elf = folder / "smoke.elf"
-    built = subprocess.run(["arm-none-eabi-gcc", *CC_FLAGS, "-Wl,-T," + str(SMOKE / "fw" / "smoke.ld"), "-o", str(elf),
-                            str(SMOKE / "fw" / "smoke.c")], capture_output=True, text=True)
+    gcc = shutil.which("arm-none-eabi-gcc")
+    if gcc is None:
+        raise NotRun("arm-none-eabi-gcc is not on PATH")
+    # The debug info names no folder of this PC, so the image's sha256 is the same on every PC with this gcc
+    prefixes = [f"-fdebug-prefix-map={SMOKE / 'fw'}=/smoke/fw",
+                f"-fdebug-prefix-map={Path(gcc).resolve().parent.parent}=/gcc-arm-none-eabi"]
+    built = subprocess.run([gcc, *CC_FLAGS, *prefixes, "-Wl,-T," + str(SMOKE / "fw" / "smoke.ld"), "-o", str(elf),
+                            str(SMOKE / "fw" / "smoke.c")], capture_output=True, text=True, cwd=SMOKE / "fw")
     if not built.returncode:
         built = subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", str(elf), str(elf.with_suffix(".bin"))],
                                capture_output=True, text=True)
+    if not built.returncode:
+        built = subprocess.run(["arm-none-eabi-nm", str(elf)], capture_output=True, text=True)
+        elf.with_suffix(".nm").write_text(built.stdout)
     if built.returncode:
         raise NotRun(f"the image did not build: {built.stderr.strip()[-300:]}")
     return elf
@@ -328,8 +351,7 @@ def main() -> int:
         bench = Bench(hub, board, probe["selector"], hidden, image)
         steps = {"load-image": load_image, **cases.CASES}
         for name in names:
-            if bench:
-                bench.bad = []
+            bench.bad = []
             running = name
             record["cases"].append(run_case(bench, name, steps[name]))
             if name == "load-image" and record["cases"][-1]["result"] != "pass":

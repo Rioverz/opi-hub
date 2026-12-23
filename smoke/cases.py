@@ -8,13 +8,30 @@ from __future__ import annotations
 
 import base64
 import secrets
+import struct
 import time
 
 NO_CONTROLLER = -32011
 PIECE = 1024            # upload.append bytes per call; a page takes at least two
 LEASE_END_S = 5         # the hub ends a closed connection's lease when it sees the close, not at once
 KEPT_TAIL = 32          # bytes the small image writes at the end of the page: one H7 flash word, four L4 double words
+HALT_S = 5              # a run reaches its stop well within this
+QUIET_S = 0.5           # after a stop, the time a doubled event sent at once has to show
+RESET_QUIET_S = 1.5     # past the hub's first poll of a halted core, 1.0 to 1.1 s after the halt
 
+# smoke.c: the mode block, its modes and stages, and the BKPT instructions
+MODE_MAGIC = 0x314B4D53
+MODE_STOPS, MODE_EXIT, MODE_STACK, MODE_CONSOLE = 1, 2, 3, 4
+# The console mode's text, one read a stream (a read ends where the stream changes), and its exit status
+CONSOLE_READS = [("stdout", "smoke stdout 1 WRITE0\nsmoke stdout 2 WRITEC\nsmoke stdout 3 WRITE\n"),
+                 ("stderr", "smoke stderr 1 WRITE\n"),
+                 ("stdout", "smoke stdout 4 WRITE\n")]
+ADP_APPLICATION_EXIT = 0x20026
+CONSOLE_EXIT = {"success": False, "reason": ADP_APPLICATION_EXIT, "exit_status": 3}  # no subcode with this reason
+CONSOLE_READ_BYTES = 4096
+STAGE_DONE = 2
+STAGE_OFFSET = 8
+BKPT = 0xBE00
 
 
 
@@ -157,8 +174,153 @@ def flash_path(bench) -> None:
         a.close()
 
 
+def b64(data: bytes) -> str:
+    return base64.b64encode(data).decode()
+
+
+def start(bench, conn, sid: str, mode: int) -> None:
+    """The image from a reset, halted, with the mode written to its mode block"""
+    bench.ask(conn, "debug.reset_halt", session_id=sid)
+    block = bench.symbols["mode_block"]
+    bench.ask(conn, "debug.write_memory", session_id=sid, address=block,
+              data=b64(struct.pack("<3I", MODE_MAGIC, mode, 0)), access_width=32)
+    bench.check("the mode block takes the mode", bench.words(conn, sid, block, 2), [MODE_MAGIC, mode])
+
+
+def halts(seen: list[dict], sid: str) -> list[dict]:
+    return [p["status"] for p in params(seen, "session.state_changed")
+            if p["session_id"] == sid and p["status"]["run_state"] == "halted"]
+
+
+def stop(bench, conn, sid: str, method: str = "debug.run", quiet: float = QUIET_S) -> list[str]:
+    """The stop reasons of the halts conn sees after method, then for quiet seconds more; conn is subscribed"""
+    bench.ask(conn, method, session_id=sid)
+    seen = bench.until(conn, lambda seen: bool(halts(seen, sid)), seconds=HALT_S)
+    seen += bench.until(conn, lambda seen: False, seconds=quiet)
+    return [s["stop_reason"] for s in halts(seen, sid)]
+
+
+def pc(bench, conn, sid: str) -> int:
+    return bench.ask(conn, "debug.read_register", session_id=sid, name="pc")["value"]
+
+
+def bkpt_at(bench, conn, sid: str) -> int | None:
+    """The immediate of the BKPT the core stands on (None if another instruction)"""
+    here = pc(bench, conn, sid)
+    half = bench.words(conn, sid, here & ~3, 1)[0] >> (8 * (here & 2)) & 0xFFFF
+    return half & 0xFF if half & 0xFF00 == BKPT else None
+
+
+def stop_reasons(bench) -> None:
+    """A firmware BKPT, a hardware breakpoint, a data watchpoint, a halt, a step, a reset-halt and a semihosting exit:
+    each halts with its stop reason, and a run from the firmware BKPT goes on past it; a cleared breakpoint no longer
+    stops. Catches the worker's mapping, a missed event, and a doubled one sent at once (after the reset-halt, also one
+    from the hub's next poll). Not covered: the fault stop reason."""
+    target, watched = bench.symbols["stop_target"], bench.symbols["stop_watched"]
+    a = bench.hub.connect()
+    try:
+        sid = bench.attach(a, semihosting=True)
+        start(bench, a, sid, MODE_STOPS)
+        bench.ask(a, "session.subscribe")
+        bench.ask(a, "debug.set_breakpoint", session_id=sid, address=target, kind="hardware")
+        bench.check("a firmware BKPT halts once as breakpoint", stop(bench, a, sid), ["breakpoint"])
+        bench.check("the core stands on BKPT #4", bkpt_at(bench, a, sid), 4)
+        bench.check("a hardware breakpoint halts once as breakpoint", stop(bench, a, sid), ["breakpoint"])
+        bench.check("the core stands at the breakpoint", pc(bench, a, sid), target)
+        bench.ask(a, "debug.clear_breakpoint", session_id=sid, address=target)
+        bench.ask(a, "debug.set_watchpoint", session_id=sid, address=watched, access="write")
+        bench.check("a data watchpoint halts once as watchpoint", stop(bench, a, sid), ["watchpoint"])
+        bench.check("the watched word was written", bench.words(a, sid, watched, 1), [1])
+        bench.ask(a, "debug.clear_watchpoint", session_id=sid, address=watched)
+        bench.ask(a, "debug.run", session_id=sid)
+        bench.check("the cleared breakpoint does not stop the core",
+                    halts(bench.until(a, lambda seen: False, seconds=QUIET_S), sid), [])
+        bench.check("a halt halts once as user_halt", stop(bench, a, sid, "debug.halt"), ["user_halt"])
+        bench.check("the core ran past the cleared breakpoint to the end",
+                    bench.words(a, sid, bench.symbols["mode_block"] + STAGE_OFFSET, 1), [STAGE_DONE])
+        before = pc(bench, a, sid)
+        bench.check("a step halts once as step", stop(bench, a, sid, "debug.step"), ["step"])
+        bench.check("the step moved pc", pc(bench, a, sid) != before, True)
+        bench.check("a reset-halt halts once as reset", stop(bench, a, sid, "debug.reset_halt", RESET_QUIET_S),
+                    ["reset"])
+        bench.ask(a, "debug.write_memory", session_id=sid, address=bench.symbols["mode_block"],
+                  data=b64(struct.pack("<2I", MODE_MAGIC, MODE_EXIT)), access_width=32)
+        bench.check("a semihosting exit halts once as semihosting_exit", stop(bench, a, sid), ["semihosting_exit"])
+    finally:
+        a.close()
+
+
+def console(bench, conn, sid: str, start: int) -> tuple[list[tuple[str, str]], dict]:
+    """The console text from start as (stream, text), one entry a read, until a read gives none; and that last read"""
+    pieces = []
+    while True:
+        read = bench.ask(conn, "semihosting.read", session_id=sid, max_bytes=CONSOLE_READ_BYTES, **{"from": start})
+        if not read["text"]:
+            return pieces, read
+        pieces.append((read["stream"], read["text"]))
+        start = read["next"]
+
+
+def semihosting_once(bench) -> None:
+    """Every console output call the hub serves (WRITE0, WRITEC, the two :tt opens, WRITE on both streams, the two
+    closes; not SYS_TIME or the features file), then SYS_EXIT_EXTENDED with status 3, run twice from a reset-halt: each
+    run's text once, in order, on its stream, the whole exit, and no exit left over after the reset. Catches lost,
+    doubled or misrouted text, a wrong or kept exit, and calls not served. A doubled reset halt, however late, fails the
+    second run's count: the core stays halted until that run, and conn keeps the event until that count reads it."""
+    block = bench.symbols["mode_block"]
+    a = bench.hub.connect()
+    try:
+        sid = bench.attach(a, semihosting=True)
+        start(bench, a, sid, MODE_CONSOLE)
+        bench.ask(a, "session.subscribe")
+        at = 0
+        for run in (1, 2):
+            if run == 2:
+                bench.check("a reset-halt halts once as reset", stop(bench, a, sid, "debug.reset_halt", RESET_QUIET_S),
+                            ["reset"])
+                bench.check("the reset leaves no exit", console(bench, a, sid, at)[1].get("exit"), None)
+                bench.ask(a, "debug.write_memory", session_id=sid, address=block,
+                          data=b64(struct.pack("<2I", MODE_MAGIC, MODE_CONSOLE)), access_width=32)
+            bench.check(f"run {run}: the exit halts once as semihosting_exit", stop(bench, a, sid),
+                        ["semihosting_exit"])
+            pieces, last = console(bench, a, sid, at)
+            bench.check(f"run {run}: each stream's text once, in order", pieces, CONSOLE_READS)
+            bench.check(f"run {run}: the exit is the application's, failed, status 3", last.get("exit"), CONSOLE_EXIT)
+            bench.check(f"run {run}: no call unsupported", last["unsupported"], 0)
+            at = last["next"]
+    finally:
+        a.close()
+
+
+def frame_names(frames: list[dict]) -> list[str]:
+    return [f["function"] for f in frames]
+
+
+def stack_through_hub(bench) -> None:
+    """The image's debug info loaded, then the stack at a BKPT three calls deep. Catches the debug info upload and the
+    worker's walk wiring; the walk itself is the debug engine's, with its own tests."""
+    elf = bench.image.read_bytes()
+    a = bench.hub.connect()
+    try:
+        sid = bench.attach(a)
+        start(bench, a, sid, MODE_STACK)
+        bench.ask(a, "session.subscribe")
+        bench.check("the debug info is loaded", bench.ask(a, "debug.load_debug_info", session_id=sid,
+                                                          elf=b64(elf))["elf_bytes"], len(elf))
+        bench.check("the run halts once as breakpoint", stop(bench, a, sid), ["breakpoint"])
+        bench.check("the core stands on BKPT #1", bkpt_at(bench, a, sid), 1)
+        frames = bench.ask(a, "debug.stack_trace", session_id=sid, max_frames=32)["frames"]
+        bench.check("the frames start with the calls", frame_names(frames)[:4],
+                    ["plain_c", "plain_b", "plain_a", "main"])
+    finally:
+        a.close()
+
+
 CASES = {
     "attach-held": attach_held,
     "two-clients": two_clients,
     "flash-path": flash_path,
+    "stop-reasons": stop_reasons,
+    "stack-through-hub": stack_through_hub,
+    "semihosting-once": semihosting_once,
 }
