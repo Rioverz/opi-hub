@@ -88,6 +88,10 @@ pub(crate) fn classify(
     }
     match failure {
         probe_rs::Error::Arm(ArmError::CoreNotHalted) => (WorkerErrorCode::CoreNotHalted, Known),
+        // Refused before any comparator write, the others stay set
+        probe_rs::Error::Arm(ArmError::UnsupportedBreakpointAddress(_)) => {
+            (WorkerErrorCode::TargetOperationFailed, Known)
+        }
         // Refused by fork before comparator write
         // Unaligned never arrives (opi-hub refuses it first)
         // Clear of missing comparator never arrives (gone_comparator_cleared)
