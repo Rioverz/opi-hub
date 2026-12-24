@@ -324,13 +324,17 @@ impl OfflineCatalog {
     ///
     /// Best match first (exact, prefix, substring, then family)
     /// Target name before alias at same rank (each target listed once)
+    /// [`Self::find_target`] pick ranks as exact alias at least
     /// Ties keep [`Self::entries`] order (blank query returns all)
     pub fn search(&self, query: &str) -> Result<Vec<CatalogEntry>, TargetError> {
-        let query = query.trim_ascii().to_ascii_lowercase();
+        let name = query.trim_ascii();
+        let query = name.to_ascii_lowercase();
         let mut entries = self.entries()?;
         if query.is_empty() {
             return Ok(entries);
         }
+        // Lookup error adds nothing
+        let selected = self.find_target(name).ok().flatten();
         let mut ranks = BTreeMap::new();
         for family in self.registry.families() {
             let family_match = family.name.to_ascii_lowercase().contains(&query);
@@ -351,6 +355,12 @@ impl OfflineCatalog {
                     ranks.insert((family.name.as_str(), variant.name.as_str()), rank);
                 }
             }
+        }
+        if let Some((entry, _)) = &selected {
+            let rank = ranks
+                .entry((entry.family.as_str(), entry.target.as_str()))
+                .or_insert(MatchRank::ExactAlias);
+            *rank = MatchRank::ExactAlias.min(*rank);
         }
         entries.retain(|entry| ranks.contains_key(&(entry.family.as_str(), entry.target.as_str())));
         // Stable sort (equal ranks keep entries order)

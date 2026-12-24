@@ -2309,3 +2309,71 @@ fn a_user_package_variant_finds_its_user_entry() {
         assert_eq!(entry.target, "OPI-USER-CD", "{name}");
     }
 }
+
+// Search lists first the target an attach with the same name picks
+fn assert_search_leads_with_attach_pick(catalog: &OfflineCatalog, query: &str, target: &str) {
+    let (picked, _) = catalog.find_target(query.trim()).unwrap().expect(query);
+    assert_eq!(picked.target, target, "{query:?}");
+    let found = catalog.search(query).unwrap();
+    assert_eq!(found.first(), Some(&picked), "{query:?}");
+    assert_eq!(
+        targets(&found).iter().filter(|t| **t == target).count(),
+        1,
+        "{query:?}"
+    );
+}
+
+#[test]
+fn search_finds_order_codes_that_attach_accepts() {
+    let catalog = OfflineCatalog::load(None).unwrap();
+    // Full order code, any case, padded; partial name one alias starts with
+    for query in [
+        "STM32H743VIT6",
+        "stm32h743vit6",
+        " STM32H743VIT6\t",
+        "STM32H743VIT",
+    ] {
+        assert_search_leads_with_attach_pick(&catalog, query, "STM32H743VI");
+    }
+    // Exact target and exact alias lead as before
+    for query in ["STM32H743VI", "STM32H743VITx"] {
+        assert_search_leads_with_attach_pick(&catalog, query, "STM32H743VI");
+    }
+}
+
+#[test]
+fn search_adds_nothing_when_attach_picks_nothing() {
+    let catalog = OfflineCatalog::load(None).unwrap();
+    // Fits many: no pick, list is the plain text matches
+    assert!(catalog.find_target("STM32H743").unwrap().is_none());
+    let found = catalog.search("STM32H743").unwrap();
+    assert!(found.len() > 1);
+    assert!(
+        found
+            .iter()
+            .all(|entry| entry.target.starts_with("STM32H743"))
+    );
+    // Longer than any stored name, or no match: empty for both
+    for query in ["STM32H743VIT6TR", "NO-SUCH-PART"] {
+        assert!(catalog.find_target(query).unwrap().is_none(), "{query:?}");
+        assert!(catalog.search(query).unwrap().is_empty(), "{query:?}");
+    }
+}
+
+#[test]
+fn search_finds_order_codes_from_a_user_target_file() {
+    let user = family(
+        "OPI Order Family",
+        &[
+            variant("OPIUSRQ6T6-EVAL", &[]),
+            variant("USER-ORDER", &["OPIUSRQ6Tx"]),
+        ],
+    );
+    let catalog = load_family_files("search-order-code", &[("order.yaml", &user)]).unwrap();
+    assert_search_leads_with_attach_pick(&catalog, "OPIUSRQ6T6", "USER-ORDER");
+    // The other variant's prefix match ranks after the attach pick
+    assert_eq!(
+        targets(&catalog.search("OPIUSRQ6T6").unwrap()),
+        ["USER-ORDER", "OPIUSRQ6T6-EVAL"]
+    );
+}
