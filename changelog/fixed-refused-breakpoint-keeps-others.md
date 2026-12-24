@@ -1,0 +1,1 @@
+A hardware breakpoint the chip cannot take, such as one in RAM on a Cortex-M3 or M4, is now refused and the breakpoints already set stay. It used to end in "the target may have changed" and clear every breakpoint.

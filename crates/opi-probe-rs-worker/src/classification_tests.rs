@@ -1677,3 +1677,36 @@ fn an_asked_clock_leaves_every_other_attach_answer_as_today() {
     );
     assert!(!message.contains("wiring"), "{message}");
 }
+
+// Refused before any comparator write: certain, other breakpoints stay
+#[test]
+fn an_unsupported_breakpoint_address_is_a_certain_refusal() {
+    for address in [0x2000_0000, 0xE000_0000, u32::MAX] {
+        let refused = probe_rs::Error::Arm(ArmError::UnsupportedBreakpointAddress(address));
+        assert_eq!(
+            class(&refused, CoreCall::Mutation),
+            ("target_operation_failed", false)
+        );
+    }
+    let text = chain_message(&probe_rs::Error::Arm(
+        ArmError::UnsupportedBreakpointAddress(0x2000_0000),
+    ));
+    assert!(text.contains("0x20000000"), "{text}");
+    assert!(text.contains("only supported"), "{text}");
+}
+
+// Untyped refusals stay uncertain (Armv6-M text included)
+#[test]
+fn an_untyped_breakpoint_refusal_stays_uncertain() {
+    for message in [
+        "x",
+        "Unsupported address 0x20000000 for HW breakpoint. Breakpoint must be at address < 0x2000_0000.",
+    ] {
+        let untyped = probe_rs::Error::Arm(ArmError::Other(message.into()));
+        assert_eq!(
+            class(&untyped, CoreCall::Mutation),
+            ("target_operation_failed", true),
+            "{message}"
+        );
+    }
+}
