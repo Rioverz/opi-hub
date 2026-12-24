@@ -1,1 +1,0 @@
-A target that needs cJTAG can now attach: ask for `cjtag` or `cjtag_short` as the transport, or ask for `jtag` and the session reports `cjtag` when the probe used it. A CMSIS-DAP or ST-LINK probe cannot drive cJTAG and the attach says so. Not yet tested on a cJTAG target.

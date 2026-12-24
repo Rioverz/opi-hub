@@ -1,1 +1,0 @@
-After a halt, RTT subscribers now get what the firmware wrote before it, such as a panic message, on every subscribed channel. A subscribe on a halted core gets it too. Before, only up to 512 bytes came. A reset, flash or detach right after the halt still drops the unread rest.

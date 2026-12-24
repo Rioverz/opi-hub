@@ -1213,7 +1213,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "opi-client"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "futures-util",
  "opi-crash",
@@ -1234,7 +1234,7 @@ dependencies = [
 
 [[package]]
 name = "opi-client-test"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "base64 0.22.1",
  "dhat",
@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "opi-crash"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "backtrace",
  "findshlibs",
@@ -1264,7 +1264,7 @@ dependencies = [
 
 [[package]]
 name = "opi-crash-resolve"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "addr2line",
  "gimli",
@@ -1278,7 +1278,7 @@ dependencies = [
 
 [[package]]
 name = "opi-hub"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "base64 0.22.1",
  "fs4",
@@ -1308,7 +1308,7 @@ dependencies = [
 
 [[package]]
 name = "opi-identity"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "opi-crash",
  "rcgen",
@@ -1323,14 +1323,14 @@ dependencies = [
 
 [[package]]
 name = "opi-os-security"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "opi-probe-rs-worker"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bincode",
  "log",
@@ -1351,7 +1351,7 @@ dependencies = [
 
 [[package]]
 name = "opi-protocol"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "base64 0.22.1",
  "proptest",
@@ -1361,7 +1361,7 @@ dependencies = [
 
 [[package]]
 name = "opi-scripted-worker"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "opi-crash",
  "opi-protocol",
@@ -1372,14 +1372,14 @@ dependencies = [
 
 [[package]]
 name = "opi-spawn"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "opi-protocol",
 ]
 
 [[package]]
 name = "opi-symbols"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "object 0.39.1",
  "tempfile",
@@ -1388,7 +1388,7 @@ dependencies = [
 
 [[package]]
 name = "opi-target-catalog"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bincode",
  "probe-rs",
@@ -1400,7 +1400,7 @@ dependencies = [
 
 [[package]]
 name = "opi-test-dial"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "futures-util",
  "opi-identity",
@@ -1414,7 +1414,7 @@ dependencies = [
 
 [[package]]
 name = "opi-worker-runtime"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "opi-crash",
  "opi-protocol",
@@ -2724,7 +2724,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cargo_metadata",
  "serde_json",

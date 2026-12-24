@@ -1,1 +1,0 @@
-16-bit memory reads and writes longer than one transfer block through one probe type now read and write the right addresses. Before, every block after the first used the wrong address: a read returned part of the first block again, and a write landed past the range asked for.
