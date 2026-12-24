@@ -50,9 +50,9 @@ getrandom = "0.3.4"
 log = "0.4.34"
 nusb = "0.2.7"
 object = { version = "0.39.1", default-features = false, features = ["read_core", "elf", "std"] }
-probe-rs = { git = "https://github.com/Rioverz/opi-engine", rev = "1e921e74e87b5f9bb97d0457522c7efca43bb40e", version = "=0.32.0" }
-probe-rs-debug = { git = "https://github.com/Rioverz/opi-engine", rev = "1e921e74e87b5f9bb97d0457522c7efca43bb40e" }
-probe-rs-gdb = { git = "https://github.com/Rioverz/opi-engine", rev = "1e921e74e87b5f9bb97d0457522c7efca43bb40e" }
+probe-rs = { git = "https://github.com/Rioverz/opi-engine", rev = "3c74ae57b0ac701de2110d80112b548d0e2e6f53", version = "=0.32.0" }
+probe-rs-debug = { git = "https://github.com/Rioverz/opi-engine", rev = "3c74ae57b0ac701de2110d80112b548d0e2e6f53" }
+probe-rs-gdb = { git = "https://github.com/Rioverz/opi-engine", rev = "3c74ae57b0ac701de2110d80112b548d0e2e6f53" }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # opi-hub identity key and certificate (ring backend only)
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

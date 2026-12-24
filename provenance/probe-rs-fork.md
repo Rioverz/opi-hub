@@ -16,7 +16,7 @@ are removed.
 | upstream commit | `92325c7a4ec8a9141ba00a03438b055608628135` (upstream `master`, an exact upstream master commit) |
 | OPI fork repo (production) | `https://github.com/Rioverz/opi-engine` |
 | OPI fork branch | `opi/main` |
-| OPI fork revision | `1e921e74e87b5f9bb97d0457522c7efca43bb40e` |
+| OPI fork revision | `3c74ae57b0ac701de2110d80112b548d0e2e6f53` |
 | legacy vendored core (input) | `<legacy>/vendor/probe-rs-0.32.0-opi` in a local copy of the legacy OPI workspace (`.cargo_vcs_info` sha1 `48f5e4d5…`; historical input only, not the production fork) |
 
 The `origin` remote is OPI's own production fork; `upstream` names the
@@ -30,7 +30,7 @@ series on the approved base is `opi/main`.
 
 The synchronized OPI probe-rs fork exists and is published at
 `https://github.com/Rioverz/opi-engine`, branch `opi/main`, revision
-`1e921e74e…`, with the local and remote branch tips synchronized. It carries the
+`3c74ae57b…`, with the local and remote branch tips synchronized. It carries the
 OPI patch stack directly on top of the pinned upstream base `92325c7a4…`, an exact
 upstream master commit (the workspace
 version there is still 0.32.0). The previous publication on this base was branch
@@ -43,7 +43,7 @@ pinned — it is not upgraded or rebased without a separate rebaseline decision.
 
 ### Downstream commit stack
 
-The fork adds exactly twenty-seven OPI commits on top of the upstream base, in order:
+The fork adds exactly twenty-eight OPI commits on top of the upstream base, in order:
 
 | Order | Commit | Patch ids | Upstream equivalent | Change |
 | --- | --- | --- | --- | --- |
@@ -74,14 +74,15 @@ The fork adds exactly twenty-seven OPI commits on top of the upstream base, in o
 | 24 | `82c61739a3fda4c2ace235ad1eea47218852ae9d` | OPI-UNWIND-PROCESS-STACK | — | the ARMv6-M and ARMv7-M unwinder reads an exception frame on the process stack from PSP |
 | 25 | `482d0d72a8c1bab6e9292e20dd1cbed3add635c5` | OPI-STLINK-ALIGNMENT-ERROR | — | an unaligned ST-LINK 16-bit or 32-bit memory access fails with `MemoryNotAligned` before any USB traffic |
 | 26 | `155ba566e730f1d1099a5564ddb325874eaab24e` | OPI-SEMIHOSTING-UNALIGNED-BLOCK | — | a semihosting call whose block pointer is refused as unaligned decodes as an unknown call |
-| 27 | `1e921e74e87b5f9bb97d0457522c7efca43bb40e` | OPI-STLINK-HALFWORD-CHUNK-ADDRESS | — | a 16-bit ST-LINK read or write longer than one chunk uses the right address for every chunk after the first (fork tip) |
+| 27 | `1e921e74e87b5f9bb97d0457522c7efca43bb40e` | OPI-STLINK-HALFWORD-CHUNK-ADDRESS | — | a 16-bit ST-LINK read or write longer than one chunk uses the right address for every chunk after the first |
+| 28 | `3c74ae57b0ac701de2110d80112b548d0e2e6f53` | OPI-ARMV6M-BKPT-TYPED-REFUSAL | — | an ARMv6-M hardware breakpoint at or above 0x2000_0000 is refused with `UnsupportedBreakpointAddress`, as on ARMv7-M (fork tip) |
 
 The table is read by `tools/probe_rs_update.py`: full SHAs only, and every patch
 id must have its section under "Patch inventory". An upstream equivalent is an
 upstream commit carrying the same change; when the update target contains it,
 the updater skips that row as already upstream.
 
-`92325c7a4…` is an ancestor of the fork tip `1e921e74e…`. The root
+`92325c7a4…` is an ancestor of the fork tip `3c74ae57b…`. The root
 `Cargo.toml` pins the fork revision; no per-target hashes are kept (removed
 2026-12-01).
 
@@ -501,6 +502,19 @@ No other core file differs for this change; it is additive and defaults to
 | Removal condition | remove when upstream's ST-LINK 16-bit read and write step their chunk addresses by the chunk size in bytes |
 | Kind | probe-rs defect (found by OPI): 16-bit ST-LINK reads and writes longer than one chunk used the wrong address for every chunk after the first |
 | opi-hub workaround avoided | none |
+
+### OPI-ARMV6M-BKPT-TYPED-REFUSAL — ARMv6-M refuses a breakpoint address as typed
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `3c74ae57…` |
+| Purpose | An ARMv6-M core refused a hardware breakpoint at or above 0x2000_0000 with an untyped `ArmError::Other`, while ARMv7-M refuses the same address with `ArmError::UnsupportedBreakpointAddress`. A caller could not tell this refusal from any other failure without matching its text. ARMv6-M now returns the typed error too; the check and the moment it refuses, before any register write, are unchanged. |
+| Files | `probe-rs/src/architecture/arm/core/armv6m.rs` (fix) and `changelog/fixed-armv6m-breakpoint-address-typed.md` |
+| Tests | none in the fork; the opi-hub worker's breakpoint refusal path covers it on a Cortex-M0 board |
+| Upstream issue/PR | none; fork-only hook, keep on every sync: the opi-hub worker classifies this error as a refused breakpoint that keeps the session |
+| Removal condition | remove when upstream's ARMv6-M breakpoint check returns `ArmError::UnsupportedBreakpointAddress` |
+| Kind | OPI hook: the worker needs a typed error to keep the session after a refused breakpoint |
+| opi-hub workaround avoided | matching the refusal by its message text |
 
 ### OPI-CMSISDAP-LATE-STALE-INFO — ignore a late stale DAP_Info reply at open
 
