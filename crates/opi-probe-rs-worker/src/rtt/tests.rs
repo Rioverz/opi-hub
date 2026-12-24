@@ -440,3 +440,27 @@ fn a_held_handle_whose_block_id_is_gone_refuses_the_write_and_writes_nothing() {
     );
     assert_eq!(error_fields(&reply).2, message);
 }
+
+// Not found: OPI's own advice on one line; no location keeps probe-rs's text
+#[test]
+fn a_missing_control_block_gives_opis_own_advice_on_one_line() {
+    for call in [CoreCall::Read, CoreCall::Mutation] {
+        let reply = rtt_outcome(RttError::ControlBlockNotFound, call).unwrap();
+        let (code, knowledge, message) = error_fields(&reply);
+        assert_eq!((code, knowledge), (WorkerErrorCode::RttNotFound, Known));
+        assert!(
+            message.starts_with("RTT control block not found in target memory. "),
+            "{message}"
+        );
+        for foreign in ["launch.json", "VSCode", "probe-rs-debugger", "\n", ";"] {
+            assert!(!message.contains(foreign), "{foreign:?} in {message}");
+        }
+    }
+    let reply = rtt_outcome(RttError::NoControlBlockLocation, CoreCall::Read).unwrap();
+    let (code, _, message) = error_fields(&reply);
+    assert_eq!(code, WorkerErrorCode::RttNotFound);
+    assert_eq!(
+        message,
+        crate::failure::chain_message(&RttError::NoControlBlockLocation)
+    );
+}

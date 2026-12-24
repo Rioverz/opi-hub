@@ -1,0 +1,1 @@
+When no RTT control block is found, the error now gives OPI's own advice on one line, in place of probe-rs's text with its advice for other tools. Error text from probe-rs no longer carries line breaks into the hub's messages.
