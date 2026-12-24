@@ -1710,3 +1710,42 @@ fn an_untyped_breakpoint_refusal_stays_uncertain() {
         );
     }
 }
+
+// Error whose text spans lines, with an optional cause
+#[derive(Debug)]
+struct Lines(String, Option<Box<Lines>>);
+
+impl std::fmt::Display for Lines {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Lines {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.1.as_deref().map(|cause| cause as _)
+    }
+}
+
+// Line breaks inside each level fold to one space, then the cut
+#[test]
+fn a_message_spanning_lines_reads_as_one_line() {
+    let wrapped = || Lines("a\n    b".into(), None);
+    assert_eq!(chain_message(&wrapped()), "a b");
+    let outer = Lines("outer".into(), Some(Box::new(wrapped())));
+    assert_eq!(chain_message(&outer), "outer: a b");
+    let long = Lines("x\n  y ".repeat(MESSAGE_MAX_CHARS), None);
+    let cut = chain_message(&long);
+    assert_eq!(cut.chars().count(), MESSAGE_MAX_CHARS);
+    assert!(cut.ends_with(MESSAGE_CUT_MARK), "{cut}");
+    assert!(!cut.contains('\n'), "{cut}");
+    // probe-rs's refused breakpoint text wraps its sentence
+    let refused = probe_rs::Error::Arm(ArmError::UnsupportedBreakpointAddress(0x2000_0000));
+    let cause = std::error::Error::source(&refused).expect("an ARM cause");
+    assert!(cause.to_string().contains('\n'), "{cause}");
+    assert_eq!(
+        chain_message(&refused),
+        "An ARM specific error occurred.: Unable to create a breakpoint at address 0x20000000. \
+         Hardware breakpoints are only supported at addresses < 0x2000_0000."
+    );
+}

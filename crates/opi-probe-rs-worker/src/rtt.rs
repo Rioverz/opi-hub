@@ -164,6 +164,11 @@ fn id_gone(block: u64) -> Result<WorkerReply, probe_rs::Error> {
     rtt_outcome(RttError::ControlBlockCorrupted(moved), CoreCall::Mutation)
 }
 
+// OPI's own advice in place of probe-rs's, whose text is for its tools
+const RTT_NOT_FOUND_MESSAGE: &str = "RTT control block not found in target memory. Make sure \
+     the firmware sets up RTT before it halts or sleeps, and that no breakpoint stops it before \
+     that point.";
+
 /// RTT failure as typed reply (probe failure left to classify)
 ///
 /// `call`: [`CoreCall::Read`] for attach, any other when the command
@@ -175,7 +180,10 @@ fn rtt_outcome(failure: RttError, call: CoreCall) -> Result<WorkerReply, probe_r
             Uncertain
         }
     };
-    let message = chain_message(&failure);
+    let message = match &failure {
+        RttError::ControlBlockNotFound => RTT_NOT_FOUND_MESSAGE.to_owned(),
+        _ => chain_message(&failure),
+    };
     let (code, knowledge) = match failure {
         RttError::Probe(probe) => return Err(probe),
         RttError::NoControlBlockLocation | RttError::ControlBlockNotFound => {

@@ -443,9 +443,21 @@ pub(crate) fn chain_message(failure: &(dyn std::error::Error + 'static)) -> Stri
 // Failure and every cause joined, uncut
 fn chain_text(failure: &(dyn std::error::Error + 'static)) -> String {
     std::iter::successors(Some(failure), |error| error.source())
-        .map(ToString::to_string)
+        .map(|error| fold_lines(&error.to_string()))
         .collect::<Vec<_>>()
         .join(": ")
+}
+
+// Line breaks and the spaces around them as one space
+fn fold_lines(text: &str) -> String {
+    if !text.contains('\n') {
+        return text.to_owned();
+    }
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 // Cut to MESSAGE_MAX_CHARS with the cut mark at the end
