@@ -1,1 +1,0 @@
-A semihosting firmware built with newlib now reports its exit status: `exit(1)` reads as `success: false` with `exit_status: 1`, where it read as `success: true` before. The worker now serves the `:semihosting-features` file that newlib reads to decide.

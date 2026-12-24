@@ -1,1 +1,0 @@
-The GDB door now lets GDB read the addresses the target data leaves out, such as the Cortex-M system area and the peripherals, so a backtrace through an FPU exception frame and a read of a peripheral register work with GDB's defaults.
