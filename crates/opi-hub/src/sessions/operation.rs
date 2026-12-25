@@ -4,6 +4,12 @@ use opi_protocol::{Lenient, OPERATION_VALUE_BYTES, OperationSummary, RttScan, Us
 
 use super::*;
 
+/// Halted poll due this close to its interval (half a status tick)
+///
+/// Ticks keep their grid, so the one at the full interval can land a
+/// hair before it and would push the halted poll a whole tick late
+pub(crate) const HALTED_DUE_SLACK: Duration = Duration::from_millis(50);
+
 /// Mutating request data past the gate (erase token, acceptance)
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct MutationGrant {
@@ -455,7 +461,9 @@ impl<W: SessionWorker> SessionHub<W> {
                 runtime.halted_polled_at = None;
                 false
             }
-            (true, Some(every), Some(at)) => now.duration_since(at) >= every,
+            (true, Some(every), Some(at)) => {
+                now.duration_since(at).saturating_add(HALTED_DUE_SLACK) >= every
+            }
             // First tick that sees the halt starts the interval
             (true, Some(_), None) => {
                 runtime.halted_polled_at = Some(now);

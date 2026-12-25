@@ -17011,6 +17011,8 @@ async fn a_halted_try_goes_out_about_one_second_after_the_halt() {
     let before = logged_commands(&log, "rtt_attach");
     wait_for_commands(&log, "rtt_attach", before + 1).await;
     let at = halted.elapsed();
+    // Shown with --nocapture, so loops record the time on a pass too
+    eprintln!("halted try after {at:?}");
     let slack = STATUS_POLL_INTERVAL * 3;
     assert!(
         at + slack >= HALTED_STATUS_POLL_INTERVAL && at <= HALTED_STATUS_POLL_INTERVAL + slack,

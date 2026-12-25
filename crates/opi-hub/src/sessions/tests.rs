@@ -12411,6 +12411,36 @@ fn a_halted_core_is_polled_once_its_interval_has_passed() {
     assert_eq!(hub.runtime(session).unwrap().halted_polled_at, None);
 }
 
+// A halted tick a hair before the halted interval is due (poll grid ticks
+// run a little early), one a tick before it is not
+#[test]
+fn a_halted_tick_a_hair_short_of_its_interval_is_due_and_one_a_tick_short_is_not() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = attached_session(&mut hub, &owner);
+    hub.set_halted_poll(crate::HALTED_STATUS_POLL_INTERVAL);
+    let halted_since = |hub: &mut SessionHub<_>, span: Duration| {
+        let runtime = hub.runtime_mut(session).unwrap();
+        runtime.execution = CoreExecution::Halted {
+            stop_reason: StopReason::UserHalt,
+        };
+        runtime.halted_polled_at = Some(Instant::now().checked_sub(span).unwrap());
+    };
+    halted_since(&mut hub, Duration::from_millis(960));
+    let poll = hub.begin_poll(session).unwrap();
+    assert!(
+        poll.is_some(),
+        "a tick 960 ms after the first halted tick is due"
+    );
+    hub.finish_status(session, &poll.unwrap(), Ok(None))
+        .unwrap();
+    halted_since(&mut hub, Duration::from_millis(900));
+    assert!(
+        hub.begin_poll(session).unwrap().is_none(),
+        "a tick 900 ms after the first halted tick is not due"
+    );
+}
+
 // Halted tick inside interval resets tick marks (as a skipped tick did)
 #[test]
 fn a_halted_tick_inside_its_interval_resets_the_tick_marks() {
