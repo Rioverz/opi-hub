@@ -67,6 +67,8 @@ pub mod masks {
 const SYSTEM_SID: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0];
 // SID of the Administrators group (S-1-5-32-544)
 const ADMINISTRATORS_SID: [u8; 16] = [1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 0x02, 0, 0];
+// SID of OWNER RIGHTS (S-1-3-4), whoever owns the object
+const OWNER_RIGHTS_SID: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 3, 4, 0, 0, 0];
 // SID of Everyone (S-1-1-0)
 #[cfg(feature = "test-support")]
 const EVERYONE_SID: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
@@ -200,6 +202,10 @@ impl Sid {
 
     pub fn is_administrators(&self) -> bool {
         self.0 == ADMINISTRATORS_SID
+    }
+
+    pub fn is_owner_rights(&self) -> bool {
+        self.0 == OWNER_RIGHTS_SID
     }
 
     // SID at the start of bytes, cut to its own length (None when short)
@@ -929,7 +935,8 @@ mod test_support {
     use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_MOUNT_POINT;
 
     use super::{
-        AUTHENTICATED_USERS_SID, Descriptor, EVERYONE_SID, NT_PREFIX, Sid, win32_bool, win32_code,
+        AUTHENTICATED_USERS_SID, Descriptor, EVERYONE_SID, NT_PREFIX, OWNER_RIGHTS_SID, Sid,
+        win32_bool, win32_code,
     };
 
     thread_local! {
@@ -949,6 +956,11 @@ mod test_support {
     /// The Authenticated Users group (S-1-5-11)
     pub fn authenticated_users() -> Sid {
         Sid(AUTHENTICATED_USERS_SID.to_vec())
+    }
+
+    /// OWNER RIGHTS (S-1-3-4)
+    pub fn owner_rights() -> Sid {
+        Sid(OWNER_RIGHTS_SID.to_vec())
     }
 
     /// Make `link` a junction to the folder `target`
@@ -1068,7 +1080,7 @@ mod test_support {
 #[cfg(feature = "test-support")]
 pub use test_support::{
     authenticated_users, dacl_protected, everyone, fail_folder_syncs, grant_everyone,
-    grant_everyone_inherited, plant_junction,
+    grant_everyone_inherited, owner_rights, plant_junction,
 };
 
 mod process;

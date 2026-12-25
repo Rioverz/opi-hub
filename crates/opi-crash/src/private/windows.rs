@@ -163,13 +163,16 @@ pub(crate) fn mapped(facts: HandleFacts) -> io::Result<Facts> {
     } else {
         EntryKind::File
     };
+    let owner = account_of(&facts.owner, &user);
     let entries: Option<Vec<AccessEntry>> = facts.access_list.map(|list| {
         list.iter()
             .map(|ace| AccessEntry {
-                account: ace
-                    .sid
-                    .as_ref()
-                    .map_or(Account::Other(UNREAD_ACCOUNT), |sid| account_of(sid, &user)),
+                account: match &ace.sid {
+                    // Grants access to the owner and no one else
+                    Some(sid) if sid.is_owner_rights() => owner,
+                    Some(sid) => account_of(sid, &user),
+                    None => Account::Other(UNREAD_ACCOUNT),
+                },
                 access: match ace.kind {
                     AceKind::Allow => EntryAccess::Allow,
                     AceKind::Deny => EntryAccess::Deny,
@@ -181,8 +184,6 @@ pub(crate) fn mapped(facts: HandleFacts) -> io::Result<Facts> {
             })
             .collect()
     });
-    // Owner numbered after the entries
-    let owner = account_of(&facts.owner, &user);
     // Own entry of the owner is not others access
     let bits = access_bits_of(entries.as_deref(), kind == EntryKind::Folder, Some(owner));
     Ok(Facts {
