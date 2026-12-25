@@ -269,6 +269,17 @@ def discovery_before_ready(hub: str, smoke_env: dict[str, str]) -> list[str]:
 hub_case_root: Path | None = None
 
 
+def _private_case_root(linux: bool) -> Path:
+    """The hub-start folders' root in the temp folder: owner-only on
+    Linux, on Windows a plain folder with the temp folder's rights"""
+    if linux:
+        return Path(tempfile.mkdtemp(prefix="opi-hub-cases-"))
+    # mkdtemp's owner-only mode sets an access list of its own on Windows
+    root = Path(tempfile.gettempdir(), f"opi-hub-cases-{os.getpid()}-{time.monotonic_ns()}")
+    root.mkdir()
+    return root
+
+
 def _case_folder(name: str) -> Path:
     """A hub-start case's folder: in the private root while a suite runs,
     else beside the build"""
@@ -691,12 +702,16 @@ def workspace_suite(*, linux: bool, focus: list | None = None, group: str | None
     steps = _steps(focus) if group in (None, "rest") else frozenset()
     # The hub-start folders share one private temp root on every platform
     # The hub refuses a folder below one another account may change, as a CI checkout can be
-    hub_case_root = Path(tempfile.mkdtemp(prefix="opi-hub-cases-"))
-    if not linux:
-        # Scratch only: who may change the folders above the checkout and the temp root
-        for folder in [*reversed(Path(ROOT).resolve().parents), Path(ROOT).resolve(), Path(tempfile.gettempdir())]:
+    hub_case_root = _private_case_root(linux)
+    if sys.platform == "win32":
+        # Scratch only: who may change the folders above the checkout, the temp folder,
+        # the new root, and a mkdtemp folder beside it
+        beside = Path(tempfile.mkdtemp(prefix="opi-hub-mkdtemp-"))
+        for folder in [*reversed(Path(ROOT).resolve().parents), Path(ROOT).resolve(), Path(tempfile.gettempdir()),
+                       hub_case_root, beside]:
             listing = subprocess.run(["icacls", str(folder)], capture_output=True, text=True)
             _print(f"ACCESS LIST {folder}:\n{listing.stdout}{listing.stderr}")
+        shutil.rmtree(beside, ignore_errors=True)
         identity = subprocess.run(["whoami", "/user", "/groups"], capture_output=True, text=True)
         _print(f"ACCESS LIST whoami:\n{identity.stdout}{identity.stderr}")
     try:
