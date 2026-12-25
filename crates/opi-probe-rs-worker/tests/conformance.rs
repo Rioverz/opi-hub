@@ -81,6 +81,7 @@ fn row(name: &'static str, command: WorkerCommand) -> Row {
 )]
 fn rows() -> Vec<Row> {
     let erase = |region, authorize_destructive| WorkerCommand::FlashErase {
+        erase_all: false,
         region,
         authorize_destructive,
         range: None,
@@ -170,6 +171,7 @@ fn rows() -> Vec<Row> {
         row(
             "program",
             WorkerCommand::FlashProgram {
+                chip_erase: false,
                 image_path: String::new(),
                 format: ImageFormat::Raw,
                 base_address: Some(0x0800_0000),

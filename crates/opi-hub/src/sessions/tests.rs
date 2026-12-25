@@ -25,6 +25,8 @@ fn attach_command() -> WorkerCommand {
 // Facts of the scripted Echo attach on probe a
 fn echo_facts() -> SessionFacts {
     SessionFacts {
+        chip_erase_step_ms: None,
+        erase_all_regions: Vec::new(),
         target: "STM32F072RB".into(),
         transport: opi_protocol::TargetTransport::Swd,
         cortex_m: true,
@@ -724,6 +726,7 @@ fn issued_operations(hub: &SessionHub<ScriptedWorker>) -> usize {
 // Scripted worker in process never opens the image file
 fn program_command() -> WorkerCommand {
     WorkerCommand::FlashProgram {
+        chip_erase: false,
         image_path: "image.bin".into(),
         format: opi_protocol::ImageFormat::Raw,
         base_address: Some(0x0800_0000),
@@ -741,6 +744,7 @@ fn program_command() -> WorkerCommand {
 // opi-hub always sets worker bool true (only token decides)
 fn main_erase() -> WorkerCommand {
     WorkerCommand::FlashErase {
+        erase_all: false,
         region: FlashRegion::Main,
         authorize_destructive: true,
         range: None,
@@ -750,6 +754,7 @@ fn main_erase() -> WorkerCommand {
 
 fn erase_token(target: &str, region: FlashRegion) -> EraseToken {
     EraseToken {
+        erase_all: None,
         target: target.into(),
         region,
         identity_unverified: false,
@@ -998,6 +1003,7 @@ fn persistent_mutation_erases_the_option_region_only_with_its_token() {
         Some(with_confidence(Some(IdentityConfidence::Resolved))),
     );
     let option_erase = || WorkerCommand::FlashErase {
+        erase_all: false,
         region: FlashRegion::Option,
         authorize_destructive: true,
         range: None,
@@ -12627,6 +12633,7 @@ fn a_flash_on_a_session_with_no_step_is_refused_before_it_queues() {
     );
     let token = erase_token("STM32F072RB", FlashRegion::Main);
     let erase = WorkerCommand::FlashErase {
+        erase_all: false,
         region: FlashRegion::Main,
         authorize_destructive: true,
         range: None,
@@ -12709,6 +12716,7 @@ fn program_with_block(
             restore_unwritten,
             ..
         } => WorkerCommand::FlashProgram {
+            chip_erase: false,
             image_path,
             format,
             base_address,

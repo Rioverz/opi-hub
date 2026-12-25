@@ -590,6 +590,13 @@ pub(super) fn execute_worker_inner(
     let command = thumb_cleared(state, session, command);
     let affected = flash_affected(&command);
     let flashing = command.is_flash();
+    let erase_all = matches!(
+        command,
+        WorkerCommand::FlashErase {
+            erase_all: true,
+            ..
+        }
+    );
     let mut hub = state;
     let prepared = begin_waiting_until(
         &mut hub,
@@ -607,7 +614,8 @@ pub(super) fn execute_worker_inner(
         Err(error) => {
             let reply = session_reply(id, &error, method);
             if flashing {
-                send_flash_line(state, method, session, &reply, Outcome::Refused, false);
+                let refused = Outcome::Refused;
+                send_flash_line(state, method, session, &reply, refused, false, erase_all);
             }
             return reply;
         }
@@ -699,7 +707,7 @@ pub(super) fn execute_worker_inner(
         } else {
             Outcome::Failed
         };
-        send_flash_line(state, method, session, &reply, failed, recorded);
+        send_flash_line(state, method, session, &reply, failed, recorded, erase_all);
     }
     reply
 }
@@ -721,6 +729,7 @@ fn send_flash_line(
     reply: &RpcResponse,
     failed: Outcome,
     recorded: bool,
+    erase_all: bool,
 ) {
     let event = if method == Method::FlashProgram {
         Event::FlashProgram
@@ -731,6 +740,7 @@ fn send_flash_line(
     if recorded {
         line.flash_record = Some(opi_protocol::FLASH_UNCERTAIN_FILE.to_owned());
     }
+    line.erase_all = erase_all;
     state.actions().send(line);
 }
 

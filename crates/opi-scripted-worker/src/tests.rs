@@ -433,6 +433,7 @@ fn flash_replies_say_whether_a_program_verified() {
     adapter.attached = true;
     let program = program_image;
     let erase = WorkerCommand::FlashErase {
+        erase_all: false,
         region: FlashRegion::Main,
         authorize_destructive: true,
         range: None,
@@ -470,6 +471,7 @@ fn a_wrong_image_program_is_refused_known_and_the_rest_is_attached() {
         reply => panic!("expected the gate refusal, got {reply:?}"),
     }
     let erase = WorkerCommand::FlashErase {
+        erase_all: false,
         region: FlashRegion::Main,
         authorize_destructive: true,
         range: None,
@@ -512,6 +514,7 @@ fn one_byte_image() -> PathBuf {
 // Client flash program of the one-byte image (reset and run)
 fn program_image(verify: bool) -> WorkerCommand {
     WorkerCommand::FlashProgram {
+        chip_erase: false,
         image_path: one_byte_image().to_str().unwrap().into(),
         format: ImageFormat::Raw,
         base_address: Some(0x0800_0000),
@@ -528,6 +531,7 @@ fn program_image(verify: bool) -> WorkerCommand {
 
 fn gdb_load(image_path: &str, runs: Vec<ImageRun>) -> WorkerCommand {
     WorkerCommand::FlashProgram {
+        chip_erase: false,
         image_path: image_path.into(),
         format: ImageFormat::Raw,
         base_address: None,
@@ -591,6 +595,7 @@ fn a_program_reports_the_bytes_of_its_file_or_runs() {
     let image = image.to_str().unwrap();
     let mut adapter = adapter_in(Scenario::Success);
     let client = WorkerCommand::FlashProgram {
+        chip_erase: false,
         image_path: image.into(),
         format: ImageFormat::Raw,
         base_address: Some(0x0800_0000),
@@ -670,6 +675,7 @@ fn a_gdb_load_ends_halted_and_a_client_program_runs() {
 #[test]
 fn a_flash_reply_says_restarted_only_after_a_run_reset_that_succeeded() {
     let erase = WorkerCommand::FlashErase {
+        erase_all: false,
         region: FlashRegion::Main,
         authorize_destructive: true,
         range: None,
@@ -1071,6 +1077,7 @@ fn without_the_refuse_run_flag_a_run_after_a_breakpoint_set_is_acked() {
 fn an_unauthorised_erase_before_attach_is_refused_as_ungated() {
     let mut adapter = adapter(Scenario::Success, &[]);
     let reply = adapter.execute(WorkerCommand::FlashErase {
+        erase_all: false,
         region: FlashRegion::Main,
         authorize_destructive: false,
         range: None,
@@ -1111,6 +1118,7 @@ fn a_flash_cancelled_before_its_safe_point_stops_there() {
     let flashes = [
         program_image(true),
         WorkerCommand::FlashErase {
+            erase_all: false,
             region: FlashRegion::Main,
             authorize_destructive: true,
             range: None,
@@ -1396,6 +1404,7 @@ fn a_reset_reset_halt_flash_or_erase_drops_the_scripted_rtt_handle() {
         WorkerCommand::ResetHalt { timeout_ms: 100 },
         program_image(false),
         WorkerCommand::FlashErase {
+            erase_all: false,
             region: FlashRegion::Main,
             authorize_destructive: true,
             range: None,
@@ -1441,6 +1450,7 @@ fn a_flash_cancelled_at_its_safe_point_still_drops_the_scripted_rtt_handle() {
     let flashes = [
         program_image(true),
         WorkerCommand::FlashErase {
+            erase_all: false,
             region: FlashRegion::Main,
             authorize_destructive: true,
             range: None,

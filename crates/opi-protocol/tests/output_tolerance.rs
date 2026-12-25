@@ -121,6 +121,7 @@ const INPUTS: &[(&str, Check)] = &[
     ("req_flash_program_upload", params::<FlashProgram>),
     ("req_flash_program_options", params::<FlashProgram>),
     ("req_flash_erase_range", params::<opi_protocol::FlashErase>),
+    ("req_flash_erase_all", params::<opi_protocol::FlashErase>),
     ("req_gdb_info", params::<GdbInfo>),
     ("req_gdb_info_any_port", params::<GdbInfo>),
     ("req_hub_negotiate", params::<HubNegotiate>),

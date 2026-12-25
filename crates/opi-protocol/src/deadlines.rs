@@ -307,6 +307,33 @@ pub const fn max_halt_timeout_ms() -> u64 {
     allowed.as_secs() * 1000 + allowed.subsec_millis() as u64
 }
 
+/// Longest silent flash steps a worker reported at attach
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FlashSteps {
+    step: Option<Duration>,
+    chip_erase: Option<Duration>,
+}
+
+impl FlashSteps {
+    /// Steps of an attach reply in ms
+    pub fn new(flash_step_ms: Option<u32>, chip_erase_step_ms: Option<u32>) -> Self {
+        let step = |ms: Option<u32>| ms.map(|ms| Duration::from_millis(ms.into()));
+        Self {
+            step: step(flash_step_ms),
+            chip_erase: step(chip_erase_step_ms),
+        }
+    }
+
+    /// Step that times `command` (the chip erase step when it asks for one)
+    pub fn of(&self, command: &WorkerCommand) -> Option<Duration> {
+        if command.erases_chip() {
+            self.chip_erase
+        } else {
+            self.step
+        }
+    }
+}
+
 /// Idle clock of one flash command from its start
 ///
 /// Deadline moves only on forward progress

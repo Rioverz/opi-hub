@@ -163,6 +163,39 @@ pub(crate) fn erase_reporting<E>(
     Ok(())
 }
 
+/// Full erase under one progress run of total bytes
+///
+/// First report (0 of total) before, sector progress if any during
+/// Last report (all of total) after, a failure with the algorithms done
+pub(crate) fn erase_all_reporting<E>(
+    total: u64,
+    mut report: impl FnMut(Report),
+    erase: impl FnOnce(&mut FlashProgress<'_>) -> Result<(), E>,
+) -> Result<(), (usize, E)> {
+    let mut reporter = Reporter::default();
+    let mut ended = 0;
+    report(reporter.first(FlashStage::Erase, total, Instant::now()));
+    let erased = {
+        let mut progress = FlashProgress::new(|event| {
+            match event {
+                // Total stays the summed regions
+                ProgressEvent::AddProgressBar { .. } => return,
+                ProgressEvent::Finished(ProgressOperation::Erase) => ended += 1,
+                _ => {}
+            }
+            if let Some(sent) = reporter.event(&event, Instant::now()) {
+                report(sent);
+            }
+        });
+        erase(&mut progress)
+    };
+    erased.map_err(|failure| (ended, failure))?;
+    // A chip erase routine tells no bytes
+    reporter.stage(FlashStage::Erase).done = total;
+    report(reporter.last(FlashStage::Erase, Instant::now()));
+    Ok(())
+}
+
 // probe-rs callback of one command (fresh Reporter, events timed live)
 fn callback<'a>(mut report: impl FnMut(Report) + 'a) -> FlashProgress<'a> {
     let mut reporter = Reporter::default();

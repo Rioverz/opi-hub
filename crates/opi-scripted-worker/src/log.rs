@@ -190,8 +190,12 @@ fn log_options(path: Option<&Path>, command: &WorkerCommand) -> io::Result<()> {
             preverify,
             disable_double_buffering,
             skip_sections,
+            chip_erase,
             ..
         } => {
+            if *chip_erase {
+                log(path, "chip_erase")?;
+            }
             if *preverify {
                 log(path, "preverify")?;
             }
@@ -210,6 +214,9 @@ fn log_options(path: Option<&Path>, command: &WorkerCommand) -> io::Result<()> {
             let restore = if *restore_unwritten { " restore" } else { "" };
             log(path, &format!("erase_sectors {start} {end}{restore}"))?;
         }
+        WorkerCommand::FlashErase {
+            erase_all: true, ..
+        } => log(path, "erase_all")?,
         _ => {}
     }
     Ok(())

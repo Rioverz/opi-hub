@@ -18,8 +18,8 @@ use probe_rs::rtt::{Rtt, RttTarget};
 use probe_rs::{CoreStatus, Permissions, Session};
 
 use crate::attached::{
-    describe_target, flash_erase, flash_erase_range, flash_erase_sectors, flash_program,
-    list_registers, read_register, step_instruction, target_status, write_register,
+    describe_target, flash_erase, flash_erase_all, flash_erase_range, flash_erase_sectors,
+    flash_program, list_registers, read_register, step_instruction, target_status, write_register,
 };
 use crate::core_state::{
     ResetLatch, attached_reply, note_core_reset, ram_regions, stop_reason, watch_access,
@@ -35,8 +35,8 @@ use crate::failure::{
 };
 use crate::families::TargetRegistry;
 use crate::flash::{
-    ProgramFlags, ProgramImage, erase_mark, erase_refusal, longest_flash_step, read_memory,
-    write_memory,
+    ProgramFlags, ProgramImage, chip_erase_step, erase_all_regions, erase_mark, erase_refusal,
+    longest_flash_step, read_memory, write_memory,
 };
 use crate::pin::probe_rs_version;
 use crate::probe_time::{OPEN_TIME, PROBE_SCOPES, PROBE_TIME, probed};
@@ -489,6 +489,15 @@ impl ProbeRsAdapter {
                     .session
                     .as_ref()
                     .and_then(|session| longest_flash_step(session.target()));
+                let chip_erase_step_ms = self
+                    .session
+                    .as_ref()
+                    .and_then(|session| chip_erase_step(session.target()));
+                let erase_all_regions = self
+                    .session
+                    .as_ref()
+                    .map(|session| erase_all_regions(session.target()))
+                    .unwrap_or_default();
                 // Core 0 type from target description (no core access, cannot fail)
                 let core_type = self
                     .session
@@ -506,6 +515,8 @@ impl ProbeRsAdapter {
                     hardware_breakpoint_count,
                     units,
                     flash_step_ms,
+                    chip_erase_step_ms,
+                    erase_all_regions,
                     core_type,
                     ram_regions,
                     speed_khz,
@@ -674,6 +685,7 @@ impl ProbeRsAdapter {
                 preverify,
                 disable_double_buffering,
                 skip_sections,
+                chip_erase,
             } => {
                 let image = ProgramImage {
                     path: Path::new(&image_path),
@@ -688,6 +700,7 @@ impl ProbeRsAdapter {
                     restore_unwritten,
                     preverify,
                     disable_double_buffering,
+                    chip_erase,
                 };
                 flash_program(
                     session,
@@ -706,8 +719,16 @@ impl ProbeRsAdapter {
                 restore_unwritten,
                 ..
             } => flash_erase_sectors(session, running, range, restore_unwritten),
-            WorkerCommand::FlashErase { range: None, .. } => {
-                let reply = flash_erase(session, running);
+            WorkerCommand::FlashErase {
+                range: None,
+                erase_all,
+                ..
+            } => {
+                let reply = if erase_all {
+                    flash_erase_all(session, running)
+                } else {
+                    flash_erase(session, running)
+                };
                 self.erased = erase_mark(&reply, &session.target().memory_map);
                 reply
             }

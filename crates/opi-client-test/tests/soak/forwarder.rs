@@ -1446,6 +1446,7 @@ fn flash_progress_lines_past_the_first_are_never_frozen() {
     let flash_id = PINNED_FIRST_FREEZE - 1;
     let mut commands = core_commands(flash_id - 1);
     commands.push(WorkerCommand::FlashProgram {
+        chip_erase: false,
         image_path: path_arg(&image).into(),
         format: opi_protocol::ImageFormat::Hex,
         base_address: None,

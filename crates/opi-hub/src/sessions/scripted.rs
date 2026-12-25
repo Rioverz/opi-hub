@@ -4,8 +4,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use opi_protocol::{
-    CommandDeadlines, RamRegion, RttScan, RttUpChannel, StopReason, TargetStateKnowledge,
-    TargetTransport, WorkerCommand, WorkerErrorCode, WorkerReply, WorkerRunState,
+    CommandDeadlines, EraseRegion, RamRegion, RttScan, RttUpChannel, StopReason,
+    TargetStateKnowledge, TargetTransport, WorkerCommand, WorkerErrorCode, WorkerReply,
+    WorkerRunState,
 };
 
 use super::{DiscoveryFailure, DiscoverySource, ProbeRecord, SessionWorker, SessionWorkerFactory};
@@ -126,6 +127,8 @@ pub struct WorkerScript {
     lose_commands: Mutex<bool>,
     // Attach reports no flash step (else the default step)
     no_flash_step: Mutex<bool>,
+    // Chip erase step and full erase regions an attach reports
+    chip_erase: Mutex<(Option<u32>, Vec<EraseRegion>)>,
     // Probe clock a no-ask attach reports (None reports none)
     speed_khz: Mutex<Option<u32>>,
     // Probe clock of the last attached reply (the deadlines follow it)
@@ -289,6 +292,11 @@ impl WorkerScript {
         *self.no_flash_step.lock().unwrap() = none;
     }
 
+    /// Chip erase step and full erase regions an attach reports
+    pub fn set_chip_erase(&self, step_ms: u32, regions: Vec<EraseRegion>) {
+        *self.chip_erase.lock().unwrap() = (Some(step_ms), regions);
+    }
+
     /// Target an unnamed attach or detect finds (None: not detected)
     pub fn set_detection(&self, detection: Option<&str>) {
         *self.detection.lock().unwrap() = detection.map(str::to_owned);
@@ -310,6 +318,11 @@ impl WorkerScript {
     // Flash step an attach reports
     fn flash_step(&self) -> Option<u32> {
         (!*self.no_flash_step.lock().unwrap()).then_some(DEFAULT_FLASH_STEP_MS)
+    }
+
+    // Chip erase step and full erase regions an attach reports
+    fn chip_erase(&self) -> (Option<u32>, Vec<EraseRegion>) {
+        self.chip_erase.lock().unwrap().clone()
     }
 
     pub fn lose_next_status(&self) {
@@ -651,6 +664,7 @@ impl ScriptedWorker {
         transport: Option<TargetTransport>,
         speed_khz: Option<u32>,
     ) -> Result<WorkerReply, WorkerError> {
+        let (chip_erase_step_ms, erase_all_regions) = self.script.chip_erase();
         // Unnamed: probe-rs auto selection (the scripted detection)
         let target = match target {
             Some(target) => target,
@@ -667,6 +681,8 @@ impl ScriptedWorker {
             watchpoint_count: None,
             max_memory_block_bytes: None,
             flash_step_ms: self.script.flash_step(),
+            chip_erase_step_ms,
+            erase_all_regions,
             ram_regions: self.script.ram_regions(),
             // Asked clock echoed (as CMSIS-DAP reports it), else scripted clock
             speed_khz: speed_khz.or(*self.script.speed_khz.lock().unwrap()),

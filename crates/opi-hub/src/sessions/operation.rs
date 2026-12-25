@@ -138,8 +138,7 @@ impl<W: SessionWorker> SessionHub<W> {
         let flash_step = runtime
             .facts
             .as_ref()
-            .and_then(|facts| facts.flash_step_ms)
-            .map(|ms| Duration::from_millis(u64::from(ms)));
+            .and_then(|facts| facts.flash_steps().of(command));
         Ok(PendingCommand {
             operation_id,
             generation: runtime.generation,
@@ -255,8 +254,7 @@ impl<W: SessionWorker> SessionHub<W> {
         let step = runtime
             .facts
             .as_ref()
-            .and_then(|facts| facts.flash_step_ms)
-            .map(|ms| Duration::from_millis(u64::from(ms)));
+            .and_then(|facts| facts.flash_steps().of(command));
         if runtime.worker.deadlines().flash_idle_for(step).is_none() {
             return Err(SessionError::NoFlashStep(session));
         }
@@ -948,17 +946,23 @@ impl<W: SessionWorker> SessionHub<W> {
                 })
             }
         };
-        // Match erase token to target, region, range and unverified identity
+        // Match erase token to target, region, range and unverified identity,
+        // and for a full or chip erase to the region list of this session
         let erase_token = grant.and_then(|grant| grant.erase_token.as_ref());
-        let authorized = if let WorkerCommand::FlashErase { region, range, .. } = command {
-            let expected = EraseToken {
+        let full = || {
+            let facts = runtime.facts.as_ref();
+            let regions = facts.map_or_else(Vec::new, |facts| facts.erase_all_regions.clone());
+            EraseToken::for_full_erase(target, regions)
+        };
+        let expected = match command {
+            command if command.erases_chip() => Some(full()),
+            WorkerCommand::FlashErase { region, range, .. } => Some(EraseToken {
                 range: *range,
                 ..EraseToken::for_target(target, *region)
-            };
-            erase_token == Some(&expected)
-        } else {
-            true
+            }),
+            _ => None,
         };
+        let authorized = expected.is_none() || erase_token == expected.as_ref();
         if !authorized {
             return refused(EraseTokenMismatch);
         }

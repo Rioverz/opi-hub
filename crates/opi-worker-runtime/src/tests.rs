@@ -424,6 +424,7 @@ fn a_command_that_finishes_after_the_hub_is_gone_returns_without_the_exit() {
     worker
         .lines
         .send(line(WorkerCommand::FlashErase {
+            erase_all: false,
             region: opi_protocol::FlashRegion::Option,
             authorize_destructive: true,
             range: None,
@@ -518,6 +519,7 @@ fn only_a_flash_writes_its_progress_and_before_its_reply() {
         at(
             21,
             WorkerCommand::FlashErase {
+                erase_all: false,
                 region: opi_protocol::FlashRegion::Main,
                 authorize_destructive: true,
                 range: None,
@@ -926,6 +928,7 @@ const FLASH_ID: u64 = 7;
 
 fn erase() -> WorkerCommand {
     WorkerCommand::FlashErase {
+        erase_all: false,
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
         range: None,
@@ -1345,6 +1348,7 @@ fn orphaned_flash() -> Orphan {
     });
     lines
         .send(line(WorkerCommand::FlashErase {
+            erase_all: false,
             region: opi_protocol::FlashRegion::Main,
             authorize_destructive: true,
             range: None,

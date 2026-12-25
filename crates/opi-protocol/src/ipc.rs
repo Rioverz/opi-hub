@@ -86,6 +86,19 @@ pub struct FlashRange {
     pub end: u64,
 }
 
+/// Flash region of a full erase (every one that is not an alias)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EraseRegion {
+    pub start: u64,
+    /// First address after the region
+    pub end: u64,
+    /// Name in the target description (none when it has none)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// False when no flash algorithm serves it, or it is OTP
+    pub erasable: bool,
+}
+
 /// Reset after a good flash write
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -237,6 +250,9 @@ pub enum WorkerCommand {
         /// ELF sections left out (probe-rs `skip_sections`)
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skip_sections: Vec<String>,
+        /// Erase the whole chip first (probe-rs `do_chip_erase`)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        chip_erase: bool,
     },
     FlashErase {
         region: FlashRegion,
@@ -249,6 +265,9 @@ pub enum WorkerCommand {
         /// probe-rs `restore`
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         restore_unwritten: bool,
+        /// Every flash region, not only main (probe-rs `erase_all`)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        erase_all: bool,
     },
     /// Erase boot flash sectors that meet address..address + length
     ///
@@ -344,6 +363,20 @@ impl WorkerCommand {
             Self::LoadDebugInfo { .. } => "LoadDebugInfo",
             Self::StackTrace { .. } => "StackTrace",
         }
+    }
+
+    /// Flash command that asks for a chip erase (timed by its own step)
+    pub fn erases_chip(&self) -> bool {
+        matches!(
+            self,
+            Self::FlashErase {
+                erase_all: true,
+                ..
+            } | Self::FlashProgram {
+                chip_erase: true,
+                ..
+            }
+        )
     }
 
     /// Is a flash command
@@ -606,6 +639,12 @@ pub enum WorkerReply {
         /// Longest step of the algorithms over every non-alias NVM region in ms
         #[serde(default, skip_serializing_if = "Option::is_none")]
         flash_step_ms: Option<u32>,
+        /// Longest silent time of a chip erase in ms, never below the flash step
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chip_erase_step_ms: Option<u32>,
+        /// Regions of a full erase, in address order
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        erase_all_regions: Vec<EraseRegion>,
         /// Non-alias RAM of core 0 in address order (probe-rs RAM scan)
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ram_regions: Vec<RamRegion>,

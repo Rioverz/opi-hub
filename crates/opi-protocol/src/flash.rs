@@ -5,8 +5,8 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    FlashOutcome, FlashRange, FlashRegion, ImageFormat, Lenient, ResetAfterProgram, SessionId,
-    TargetIdentity, UploadId, UserFileCheck,
+    EraseRegion, FlashOutcome, FlashRange, FlashRegion, ImageFormat, Lenient, ResetAfterProgram,
+    SessionId, TargetIdentity, UploadId, UserFileCheck,
 };
 
 /// `flash.program` params (image base64 on the wire)
@@ -48,6 +48,12 @@ pub struct FlashProgramParams {
     /// Run or halt at the reset vector after the write (run when None)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<ResetAfterProgram>,
+    /// Erase the whole chip first, not only the sectors of the image
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chip_erase: Option<bool>,
+    /// Full erase token, for `chip_erase` only
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erase_token: Option<EraseToken>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept_failed_checks: Option<UserFileAcceptance>,
 }
@@ -56,6 +62,7 @@ pub struct FlashProgramParams {
 ///
 /// `start` and `end` come together and narrow the erase to the sectors
 /// they touch, `restore_unwritten` needs them
+/// `erase_all` erases every flash region and takes neither
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FlashEraseParams {
@@ -73,12 +80,14 @@ pub struct FlashEraseParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore_unwritten: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erase_all: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub erase_token: Option<EraseToken>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept_failed_checks: Option<UserFileAcceptance>,
 }
 
-/// Erase token of `flash.erase` (closed)
+/// Erase token of `flash.erase`, and of `flash.program` with `chip_erase` (closed)
 ///
 /// Session target as status reports it, and region or range the request erases
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +101,9 @@ pub struct EraseToken {
     /// Range of a range erase (none for the whole region)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<FlashRange>,
+    /// Regions of a full erase as status lists them (none for any other)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erase_all: Option<Vec<EraseRegion>>,
 }
 
 impl EraseToken {
@@ -104,6 +116,7 @@ impl EraseToken {
             region,
             identity_unverified: target.identity_unverified(),
             range: None,
+            erase_all: None,
         }
     }
 
@@ -111,6 +124,16 @@ impl EraseToken {
     pub fn for_range(target: &TargetIdentity, range: FlashRange) -> Self {
         Self {
             range: Some(range),
+            ..Self::for_target(target, FlashRegion::Main)
+        }
+    }
+
+    /// Token for a full erase of this session target, or a chip erase
+    ///
+    ///   regions: `erase_all_regions` of the status, as the user saw them
+    pub fn for_full_erase(target: &TargetIdentity, regions: Vec<EraseRegion>) -> Self {
+        Self {
+            erase_all: Some(regions),
             ..Self::for_target(target, FlashRegion::Main)
         }
     }
@@ -142,6 +165,7 @@ pub struct FlashResult {
     pub bytes_written: Option<u64>,
     /// Warning lines of a program outside boot flash,
     /// of the sections a program skipped, of the sectors a range erase cleared,
+    /// of the regions of a full erase, of a chip erase done by sector,
     /// of a failed reset halt after a program (last line)
     /// or of an erase that could not keep the core
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -153,6 +177,26 @@ pub struct FlashResult {
 /// The target refused to keep the core, so it was reset
 pub const FALLBACK_ERASE_WARNING: &str = "erase could not keep the core on this target: it ran as plain \
     probe-rs, so the core was reset and is left halted in the flash routine";
+
+/// Prefix of the full erase line, the regions follow
+pub const ERASE_ALL_WARNING: &str = "regions handed to the erase";
+
+/// Prefix of the full erase line on regions erased sector by sector
+pub const ERASE_ALL_BY_SECTOR_WARNING: &str = "erased by sector, their algorithm has no chip erase";
+
+/// Prefix of the full erase line on one-time programmable regions
+pub const ERASE_ALL_OTP_WARNING: &str = "one-time programmable, an erase does not clear them";
+
+/// Prefix of the full erase line on regions with no flash algorithm
+pub const ERASE_ALL_SKIPPED_WARNING: &str = "not erased, no flash algorithm";
+
+/// Warning of a full erase run by the erase sequence of the target
+pub const ERASE_ALL_SEQUENCE_WARNING: &str = "the target's own erase sequence did the erase: it may clear \
+    flash not listed, or leave a listed region as it was";
+
+/// Warning of a program whose chip erase ran sector by sector
+pub const CHIP_ERASE_BY_SECTOR_WARNING: &str = "this target has no chip erase for this image: only the \
+    sectors the image touches were erased";
 
 /// Prefix of the warning of a program whose reset halt failed
 ///

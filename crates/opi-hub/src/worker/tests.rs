@@ -276,6 +276,7 @@ fn progress_is_read_past_for_a_flash_and_malformed_for_anything_else() {
         })
     };
     let erase = WorkerCommand::FlashErase {
+        erase_all: false,
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
         range: None,
@@ -378,6 +379,7 @@ fn deadline_classes_name_the_frozen_deadlines() {
             access_width: None,
         },
         WorkerCommand::FlashErase {
+            erase_all: false,
             region: opi_protocol::FlashRegion::Main,
             authorize_destructive: true,
             range: None,
@@ -842,6 +844,7 @@ fn commands_get_their_frozen_class_deadline() {
     assert_eq!(FROZEN.for_command(&read), FROZEN.memory);
     assert_eq!(FROZEN.for_command(&attach), FROZEN.attach);
     let erase = WorkerCommand::FlashErase {
+        erase_all: false,
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
         range: None,
@@ -861,6 +864,7 @@ fn the_discovery_deadline_is_its_own_five_seconds() {
 #[test]
 fn frozen_deadlines_are_the_decided_values() {
     let program = WorkerCommand::FlashProgram {
+        chip_erase: false,
         image_path: "firmware.hex".into(),
         format: opi_protocol::ImageFormat::Hex,
         base_address: None,
@@ -874,6 +878,7 @@ fn frozen_deadlines_are_the_decided_values() {
         skip_sections: Vec::new(),
     };
     let erase = WorkerCommand::FlashErase {
+        erase_all: false,
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
         range: None,
@@ -951,6 +956,7 @@ const CANCEL_LINE_ACK: Duration = Duration::from_millis(50);
 
 fn erase_command() -> WorkerCommand {
     WorkerCommand::FlashErase {
+        erase_all: false,
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
         range: None,

@@ -1,8 +1,8 @@
 //! Core state replies, stop reasons, register lookup, watchpoint units
 use opi_protocol::TargetStateKnowledge::Known;
 use opi_protocol::{
-    MAX_MEMORY_BLOCK_BYTES, RamRegion, StopReason, TargetTransport, WatchAccess, WorkerErrorCode,
-    WorkerReply, WorkerRunState,
+    EraseRegion, MAX_MEMORY_BLOCK_BYTES, RamRegion, StopReason, TargetTransport, WatchAccess,
+    WorkerErrorCode, WorkerReply, WorkerRunState,
 };
 use probe_rs::config::{MemoryRegion, Target};
 use probe_rs::{CoreStatus, CoreType, HaltReason, MemoryInterface, Session};
@@ -152,6 +152,8 @@ pub(crate) fn attached_reply(
     hardware_breakpoint_count: Option<u32>,
     watchpoint_count: u32,
     flash_step_ms: Option<u32>,
+    chip_erase_step_ms: Option<u32>,
+    erase_all_regions: Vec<EraseRegion>,
     core_type: Option<CoreType>,
     ram_regions: Vec<RamRegion>,
     speed_khz: Option<u32>,
@@ -166,6 +168,8 @@ pub(crate) fn attached_reply(
         watchpoint_count: Some(watchpoint_count),
         max_memory_block_bytes: u32::try_from(MAX_MEMORY_BLOCK_BYTES).ok(),
         flash_step_ms,
+        chip_erase_step_ms,
+        erase_all_regions,
         ram_regions,
         speed_khz,
     }

@@ -21,9 +21,9 @@ use crate::consts::{
     RTT_STALL_AFTER, RTT_TERMINAL_SIZE, SLOW_DETACH, SLOW_HELLO, SLOW_REGISTER_ROUNDS, SLOW_STATUS,
     SLOW_STEP, SLOW_WRITE, SMALL_MEMORY_BLOCK_BYTES, UNANSWERED_FOR, UNAVAILABLE_REGISTER,
 };
-use crate::description::CORE_REGISTERS;
+use crate::description::{CORE_REGISTERS, erase_all_regions, full_erase_line};
 use crate::detection::scripted_detection;
-use crate::fixture::attaches_before;
+use crate::fixture::{CHIP_ERASE_STEP_MS, attaches_before};
 use crate::log::{log, log_failed, untimed};
 use crate::scenario::Scenario;
 use crate::semihosting::ConsoleStatus;
@@ -791,6 +791,10 @@ impl ScriptedAdapter {
                 reset,
                 ..
             } => self.program(&image_path, base_address, &runs, verify, reset),
+            // Names its regions as the worker does
+            WorkerCommand::FlashErase {
+                erase_all: true, ..
+            } => WorkerReply::erased(vec![full_erase_line()]),
             WorkerCommand::FlashErase { .. } | WorkerCommand::FlashEraseRange { .. } => {
                 WorkerReply::erased(Vec::new())
             }
@@ -1139,6 +1143,8 @@ impl ScriptedAdapter {
                 .and_then(|_| u32::try_from(MAX_MEMORY_BLOCK_BYTES).ok()),
             // None keeps the hub default flash idle
             flash_step_ms: self.flash_step_ms,
+            chip_erase_step_ms: self.flash_step_ms.map(|_| CHIP_ERASE_STEP_MS),
+            erase_all_regions: erase_all_regions(),
             ram_regions: vec![SCRIPTED_RAM],
             // Echo asked clock as CMSIS-DAP does, else --report-speed-khz
             speed_khz: speed_khz.or(self.reported_speed_khz),

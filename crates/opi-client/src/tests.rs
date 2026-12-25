@@ -1460,6 +1460,7 @@ async fn the_sixteen_target_calls_send_the_name_only_on_the_mutating_ones() {
         .unwrap();
     assert_eq!(programmed.operation_id, OWN_OPERATION);
     let token = EraseToken {
+        erase_all: None,
         target: "STM32F072RB".into(),
         region: FlashRegion::Main,
         identity_unverified: false,
@@ -4806,6 +4807,7 @@ async fn erase_range_sends_its_range_and_erase_sends_none() {
         region: opi_protocol::FlashRegion::Main,
         identity_unverified: false,
         range: Some(range),
+        erase_all: None,
     };
     session
         .erase_range(range, true, Some(token), None)
@@ -4834,5 +4836,132 @@ async fn erase_range_sends_its_range_and_erase_sends_none() {
     );
     for member in ["start", "end", "restore_unwritten", "erase_token"] {
         assert_eq!(sent[1].get(member), None, "{member}: {}", sent[1]);
+    }
+}
+
+fn full_token() -> EraseToken {
+    EraseToken {
+        target: "STM32F072RB".into(),
+        region: FlashRegion::Main,
+        identity_unverified: false,
+        range: None,
+        erase_all: Some(vec![opi_protocol::EraseRegion {
+            start: 0x0800_0000,
+            end: 0x0802_0000,
+            name: Some("BANK_1".into()),
+            erasable: true,
+        }]),
+    }
+}
+
+fn chip_erase_options() -> crate::ProgramOptions {
+    crate::ProgramOptions {
+        chip_erase: Some(true),
+        erase_token: Some(full_token()),
+        ..Default::default()
+    }
+}
+
+// erase_all and chip_erase go out with the region list in the token
+// A plain erase and program send neither
+#[tokio::test]
+async fn a_full_and_a_chip_erase_send_their_token_and_plain_ones_none() {
+    let (client, mut requests) = hub(Hub::rest).await;
+    let session = attached(&client).await;
+    session.erase_all(Some(full_token()), None).await.unwrap();
+    session.erase(FlashRegion::Main, None).await.unwrap();
+    for options in [chip_erase_options(), crate::ProgramOptions::default()] {
+        session
+            .program_with_options(ImageFormat::Raw, image(), Some(0x0800_0000), options)
+            .await
+            .unwrap();
+    }
+    client.close().await;
+    let mut sent = Vec::new();
+    while let Some(request) = requests.recv().await {
+        let method = request["method"].as_str().unwrap();
+        if method == "flash.erase" || method == "flash.program" {
+            sent.push(request["params"].clone());
+        }
+    }
+    let token = json!({"target": "STM32F072RB", "region": "main", "erase_all": [
+        {"start": 0x0800_0000, "end": 0x0802_0000, "name": "BANK_1", "erasable": true}]});
+    assert_eq!(sent.len(), 4, "{sent:?}");
+    assert_eq!(sent[0]["region"], "main");
+    for (asked, plain, member) in [(0, 1, "erase_all"), (2, 3, "chip_erase")] {
+        assert_eq!(sent[asked][member], true, "{}", sent[asked]);
+        assert_eq!(sent[asked]["erase_token"], token);
+        assert_eq!(sent[plain].get(member), None, "{}", sent[plain]);
+        assert_eq!(sent[plain].get("erase_token"), None, "{}", sent[plain]);
+    }
+}
+
+// A full and a chip erase silent past the flash step wait the chip step
+// A plain erase and program as silent end at the flash step's bound
+#[tokio::test]
+async fn only_a_full_or_chip_erase_waits_the_chip_erase_step() {
+    const FLASH_STEP_MS: u32 = 1;
+    let mut budgets = budgets_of(advertised_bounds());
+    for method in ["flash.program", "flash.erase"] {
+        entry(&mut budgets, method)["flash"]["added_ms"] = 250.into();
+    }
+    let flash_step = Some(Duration::from_millis(FLASH_STEP_MS.into()));
+    let bound = ["flash.program", "flash.erase"]
+        .map(|method| {
+            let terms: MethodBudget =
+                serde_json::from_value(entry(&mut budgets, method).clone()).unwrap();
+            terms.flash_limit(flash_step).unwrap()
+        })
+        .into_iter()
+        .max()
+        .unwrap()
+        + HubBounds::transport_slack();
+    let silent = bound + Duration::from_millis(500);
+    let chip_step = silent + Duration::from_secs(1);
+    let mut negotiated = negotiate_result(true, RPC_API_VERSION);
+    negotiated["budgets"] = budgets;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let negotiated = negotiated.clone();
+            tokio::spawn(async move {
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                let negotiate = request(&mut socket).await.unwrap();
+                reply(&mut socket, &negotiate["id"], negotiated).await;
+                while let Some(request) = request(&mut socket).await {
+                    let method = request["method"].as_str().unwrap();
+                    let mut result = any_result(method);
+                    if method == "session.status" {
+                        result["flash_step_ms"] = FLASH_STEP_MS.into();
+                        result["chip_erase_step_ms"] =
+                            u64::try_from(chip_step.as_millis()).unwrap().into();
+                    }
+                    if method == "flash.program" || method == "flash.erase" {
+                        sleep(silent).await;
+                    }
+                    reply(&mut socket, &request["id"], result).await;
+                }
+            });
+        }
+    });
+    for case in ["erase_all", "chip_erase", "erase", "program"] {
+        let client = connect(&format!("ws://{address}"), options(LONG_READ_TIMEOUT))
+            .await
+            .unwrap();
+        let session = attached(&client).await;
+        let program = |options| {
+            session.program_with_options(ImageFormat::Raw, image(), Some(0x0800_0000), options)
+        };
+        let ended = match case {
+            "erase_all" => session.erase_all(Some(full_token()), None).await,
+            "chip_erase" => program(chip_erase_options()).await,
+            "erase" => session.erase(FlashRegion::Main, None).await,
+            _ => program(crate::ProgramOptions::default()).await,
+        };
+        let waits = case == "erase_all" || case == "chip_erase";
+        assert_eq!(ended.is_ok(), waits, "{case}: {ended:?}");
+        client.close().await;
     }
 }

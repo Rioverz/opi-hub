@@ -6,9 +6,9 @@ use std::str::FromStr;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
-    AccessWidth, BreakpointKind, DetachResultReason, DetachState, FlashOutcome, FlashRegion,
-    ForceApproval, ImageFormat, Method, MethodBudgets, OwnerKind, ProbeConnectionState, ProbeKind,
-    RpcErrorData, StopReason, TargetIdentity, WatchAccess,
+    AccessWidth, BreakpointKind, DetachResultReason, DetachState, EraseRegion, FlashOutcome,
+    FlashRegion, ForceApproval, ImageFormat, Method, MethodBudgets, OwnerKind,
+    ProbeConnectionState, ProbeKind, RpcErrorData, StopReason, TargetIdentity, WatchAccess,
 };
 
 const SESSION_ID_PREFIX: &str = "sess-";
@@ -244,6 +244,16 @@ pub struct SessionStatus {
     /// Absent from older hub and when none was reported, reads as null
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flash_step_ms: Option<u32>,
+    /// Longest silent time of a chip erase in ms the worker reported
+    ///
+    /// Absent from older hub and when none was reported, reads as null
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chip_erase_step_ms: Option<u32>,
+    /// Regions `flash.erase` with `erase_all` erases (its token names them)
+    ///
+    /// Empty from older hub and when none was reported
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub erase_all_regions: Vec<EraseRegion>,
     /// Probe clock in kHz the driver reported at attach
     ///
     /// Absent when the driver reported none

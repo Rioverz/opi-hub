@@ -3,7 +3,7 @@
 use std::fmt::Write;
 use std::ops::Range;
 
-use opi_protocol::{GdbRegister, GdbRegisterSource, WorkerReply};
+use opi_protocol::{ERASE_ALL_WARNING, EraseRegion, GdbRegister, GdbRegisterSource, WorkerReply};
 
 pub(crate) const CORE_REGISTERS: [&str; 17] = [
     "R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12", "R13", "R14",
@@ -45,6 +45,32 @@ pub(crate) fn with_large_flash() -> WorkerReply {
 /// Same core with main flash plus a second flash region
 pub(crate) fn with_second_region() -> WorkerReply {
     describe("", vec![], &[MAIN_FLASH, DATA_FLASH])
+}
+
+/// Regions of a full erase an attach reports: main flash, and an OTP
+pub(crate) fn erase_all_regions() -> Vec<EraseRegion> {
+    let main = u64::from(MAIN_FLASH.start);
+    vec![
+        EraseRegion {
+            start: main,
+            end: main + u64::from(MAIN_FLASH.length),
+            name: None,
+            erasable: true,
+        },
+        EraseRegion {
+            start: 0x1fff_7800,
+            end: 0x1fff_7a10,
+            name: Some("OTP".into()),
+            erasable: false,
+        },
+    ]
+}
+
+/// Result line of a full erase
+pub(crate) fn full_erase_line() -> String {
+    let main = u64::from(MAIN_FLASH.start);
+    let end = main + u64::from(MAIN_FLASH.length);
+    format!("{ERASE_ALL_WARNING}: {main:#010x}..{end:#010x}")
 }
 
 /// Address range of the second flash region
