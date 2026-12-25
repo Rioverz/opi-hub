@@ -1,0 +1,2 @@
+# Tests CI does not run on Windows, one per line: <program>::<test path>: <reason>
+gdb::a_real_gdb_prints_the_refusal_on_one_line_and_reads_pc_in_a_free_session: needs a GDB, which the runner does not have

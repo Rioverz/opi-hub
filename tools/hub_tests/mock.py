@@ -11,6 +11,9 @@ linux-inner is the Linux run itself: the same sequence plus
 the spawn-boundary proof, printed as a protocol linux_suite parses:
 `HUB CASE <name>: PASS|FAIL <count>`, `HUB IDENTITY: <line>`, and
 `HUB MOCK LINUX INNER TESTS: <n>`
+
+windows-inner is one CI group of the Windows run, printed the same way with
+WINDOWS in place of LINUX
 """
 from __future__ import annotations
 
@@ -34,9 +37,11 @@ from .guards import rust_source
 TOOLS = Path(__file__).resolve().parents[1]
 ROOT = TOOLS.parent
 sys.path.insert(0, str(TOOLS))
+sys.path.insert(0, str(ROOT / "ci"))
 
 import hub_ws  # noqa: E402
 import spawn_boundary  # noqa: E402
+import windows_skips  # noqa: E402
 
 CASE_LINE = re.compile(r"^HUB CASE ([a-z0-9-]+): (PASS|FAIL) ([0-9]+)(?: (.*))?$")
 IDENTITY_LINE = re.compile(r"^HUB IDENTITY: (.*)$")
@@ -47,6 +52,8 @@ LINUX_SUITE_HOSTS = "the Linux suite runs on a Linux host or in CI (linux-suite 
 # Focused run runs only what its assertions name (case:name, identity)
 SUITE_STEPS = frozenset({"readiness-smoke", "discovery-before-ready", "startup-failures", "identity",
                          "sigint-stop", "sigterm-stop", "state-lock", "two-shutdowns"})
+# Steps a Windows run leaves out
+POSIX_STEPS = frozenset({"sigint-stop", "sigterm-stop", "state-lock"})
 # Running hub start order (READY wait, stop wait once asked)
 READY_TIMEOUT_S = 30
 STOP_TIMEOUT_S = 10
@@ -676,7 +683,9 @@ def workspace_suite(*, linux: bool, focus: list | None = None, group: str | None
     assertions and the suite steps they require, or with group only the
     chosen test programs (rest also takes the cases and feature tests; the
     validators run in the CI checks job instead). Linux runs its tests on
-    LINUX_SUITE_THREADS threads, or one with serial"""
+    LINUX_SUITE_THREADS threads, or one with serial. A Windows group lists
+    its tests first, leaves out the ones in ci/windows-skips.txt and goes on
+    after a failed program"""
     global hub_case_root
     result = ExecutionResult()
     steps = _steps(focus) if group in (None, "rest") else frozenset()
@@ -754,12 +763,18 @@ def workspace_suite(*, linux: bool, focus: list | None = None, group: str | None
             return result
         selections = [[]] if group is None else group_cargo_args(chosen or [])
         threads = 1 if serial or not linux else LINUX_SUITE_THREADS
+        windows_group = group is not None and not linux
+        keep_going = ["--no-fail-fast"] if windows_group else []
+        skips = windows_skips.cargo_args(windows_skips.read()) if windows_group else []
         outputs = []
         result.returncode = 0
         for selection in selections:
             try:
-                outputs.append(spawn_boundary.cargo("test", "--workspace", *selection, "--frozen", "--",
-                                                    f"--test-threads={threads}", extra_env=worker))
+                if windows_group:
+                    spawn_boundary.cargo("test", "--workspace", *selection, "--frozen", "--", "--list",
+                                         extra_env=worker)
+                outputs.append(spawn_boundary.cargo("test", "--workspace", *selection, *keep_going, "--frozen", "--",
+                                                    f"--test-threads={threads}", *skips, extra_env=worker))
             except spawn_boundary.BoundaryError as failure:
                 outputs.append(failure.output)
                 result.returncode = 1
@@ -776,6 +791,20 @@ def workspace_suite(*, linux: bool, focus: list | None = None, group: str | None
     return result
 
 
+def _start_group(group: str) -> list[str]:
+    """The test programs of a CI group, named on a HUB PROGRAMS line"""
+    spawn_boundary.prepare()
+    chosen = group_programs(group, programs(spawn_boundary.controlled_env(spawn_boundary.TARGET)))
+    _print(f"HUB PROGRAMS {group}: {' '.join(chosen)}")
+    return chosen
+
+
+def windows_inner(group: str) -> int:
+    """On Windows: one CI group's test programs, on one thread"""
+    spawn_boundary.print_toolchain()
+    return _print_inner("WINDOWS", workspace_suite(linux=False, group=group, chosen=_start_group(group)))
+
+
 def linux_inner(focus: list | None = None, group: str | None = None, serial: bool = False) -> int:
     """In the container (or natively on Linux): print the parity protocol,
     or with focus only the named tests of those assertions, or with group
@@ -783,27 +812,27 @@ def linux_inner(focus: list | None = None, group: str | None = None, serial: boo
     serial the suite's tests run on one thread"""
     if focus is not None:
         _print(f"HUB MOCK LINUX INNER FOCUSED: {', '.join(a.id for a in focus)}")
-    chosen = None
-    if group is not None:
-        spawn_boundary.prepare()
-        chosen = group_programs(group, programs(spawn_boundary.controlled_env(spawn_boundary.TARGET)))
-        _print(f"HUB PROGRAMS {group}: {' '.join(chosen)}")
     # With no group the call is the whole run's, unchanged
-    grouped = {} if group is None else {"group": group, "chosen": chosen}
+    grouped = {} if group is None else {"group": group, "chosen": _start_group(group)}
     if serial:
         grouped["serial"] = True
     result = workspace_suite(linux=True, focus=focus, **grouped)
-    if result.error:
-        _print(f"HUB MOCK LINUX INNER FAILED: {result.error}")
-        return 1
     # Spawn-boundary proof belongs to Linux parity assertion
     # Focused run never decides it, a group run leaves it to the CI checks job
-    if focus is None and group is None:
+    if focus is None and group is None and not result.error:
         try:
             proof = spawn_boundary_proof()
             result.cases["spawn-boundary"] = Case(True, describe(proof), sum(proof[:3]))
         except RuntimeError as failure:
             result.cases["spawn-boundary"] = Case(False, str(failure)[:300], 0)
+    return _print_inner("LINUX", result, focus)
+
+
+def _print_inner(host: str, result: ExecutionResult, focus: list | None = None) -> int:
+    """The cases, identity, tests and verdict of an inner run; its exit code"""
+    if result.error:
+        _print(f"HUB MOCK {host} INNER FAILED: {result.error}")
+        return 1
     for name, case in result.cases.items():
         _print(f"HUB CASE {name}: {'PASS' if case.passed else 'FAIL'} {case.count} {case.detail}".rstrip())
     for line in result.identity.replace("\r", "").split("\n"):
@@ -813,7 +842,7 @@ def linux_inner(focus: list | None = None, group: str | None = None, serial: boo
         _print(f"HUB TEST {test.outcome} {test.binary} {test.path}")
     passed = ev.passed_count(result.tests)
     failed = ev.failed_tests(result.tests)
-    _print(f"HUB MOCK LINUX INNER TESTS: {passed}")
+    _print(f"HUB MOCK {host} INNER TESTS: {passed}")
     # Focused run passes only when each named assertion holds
     # Its named tests, startup cases and identity it requires
     verdicts = [(assertion.id, ev.evaluate(assertion, result)) for assertion in focus or []]
@@ -821,7 +850,7 @@ def linux_inner(focus: list | None = None, group: str | None = None, serial: boo
         _print(f"HUB PROOF {assertion_id}: {'PASS' if verdict.ok else 'FAIL ' + verdict.detail}")
     ok = (result.returncode == 0 and not failed and passed > 0 and all(c.passed for c in result.cases.values())
           and all(verdict.ok for _, verdict in verdicts))
-    _print("HUB MOCK LINUX INNER PASS" if ok else f"HUB MOCK LINUX INNER FAILED: exit {result.returncode}, failed {failed}")
+    _print(f"HUB MOCK {host} INNER PASS" if ok else f"HUB MOCK {host} INNER FAILED: exit {result.returncode}, failed {failed}")
     return 0 if ok else 1
 
 

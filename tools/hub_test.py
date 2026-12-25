@@ -66,18 +66,20 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="run exactly the assertions this check owns, or the owned assertions of this execution")
     parser.add_argument("--assertion", action="append", dest="assertions", metavar="ID",
                         help="run only what these assertions need (repeatable)")
-    parser.add_argument("--platform", choices=("windows", "linux", "linux-inner", "hardware"), default=None)
+    parser.add_argument("--platform", choices=("windows", "linux", "linux-inner", "windows-inner", "hardware"), default=None)
     parser.add_argument("--list", action="store_true", help="print the selection and exit")
     parser.add_argument("--json", type=Path, help="write per-assertion verdicts to this file")
-    parser.add_argument("--group", help="linux-inner: run only this CI group's test programs")
+    parser.add_argument("--group", help="linux-inner or windows-inner: run only this CI group's test programs")
     parser.add_argument("--build-only", action="store_true", help="linux-inner: the CI build job's build")
     parser.add_argument("--serial", action="store_true",
                         help="linux-inner: run the suite's tests on one thread (CI push runs)")
     args = parser.parse_args(argv)
     if args.group or args.build_only:
         from hub_tests import mock
-        if args.type != "mock" or args.platform != "linux-inner" or args.assertions or (args.group and args.build_only):
-            parser.error("--group or --build-only goes alone with mock --platform linux-inner")
+        inner = ("linux-inner", "windows-inner") if args.group else ("linux-inner",)
+        if args.type != "mock" or args.platform not in inner or args.assertions or (args.group and args.build_only):
+            parser.error("--group goes alone with mock --platform linux-inner or windows-inner, "
+                         "--build-only with linux-inner")
         if args.group and args.group not in mock.GROUPS:
             parser.error(f"--group is one of {', '.join(mock.GROUPS)}")
     if args.serial and (args.type != "mock" or args.platform != "linux-inner" or args.assertions or args.build_only):
@@ -88,6 +90,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         parser.error(f"{' and '.join(narrowing)} cannot be combined")
     if args.platform == "linux-inner" and (args.area or args.check):
         parser.error("linux-inner runs named assertions only; pass --assertion")
+    if args.platform == "windows-inner" and (not args.group or args.area or args.check):
+        parser.error("windows-inner runs one CI group; pass --group alone")
     return args
 
 
@@ -219,6 +223,9 @@ def main(argv: list[str]) -> int:
     if args.type == "mock" and args.platform == "linux-inner" and not args.assertions:
         from hub_tests import mock
         return mock.build_carried() if args.build_only else mock.linux_inner(group=args.group, serial=args.serial)
+    if args.platform == "windows-inner":
+        from hub_tests import mock
+        return mock.windows_inner(args.group)
     try:
         chosen = selection(args)
     except (SelectionError, RuntimeError) as failure:
