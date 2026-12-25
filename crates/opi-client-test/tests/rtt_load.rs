@@ -526,6 +526,24 @@ fn poll_stamps(log: &Path, probe: usize) -> Vec<u64> {
     stamps(log, probe, "rtt_poll")
 }
 
+// Longest wait for a poll line the worker writes after its answer
+// (slowest log write seen on a runner: 940 ms)
+const LATE_LINE_BOUND: Duration = Duration::from_secs(5);
+const LATE_LINE_POLL: Duration = Duration::from_millis(50);
+
+// Poll stamps once the log holds one past end_ms, so no line up to it is
+// still being written (lines reach the log in order); at the bound, as read
+fn poll_stamps_through(log: &Path, probe: usize, end_ms: u64) -> Vec<u64> {
+    let until = Instant::now() + LATE_LINE_BOUND;
+    loop {
+        let stamps = poll_stamps(log, probe);
+        if stamps.iter().any(|stamp| *stamp > end_ms) || Instant::now() >= until {
+            return stamps;
+        }
+        std::thread::sleep(LATE_LINE_POLL);
+    }
+}
+
 fn stamps(log: &Path, probe: usize, untimed: &str) -> Vec<u64> {
     let path = PathBuf::from(format!("{}.{probe}", log.display()));
     std::fs::read_to_string(&path)
@@ -608,7 +626,7 @@ impl Spacing {
 
 /// Tick gaps of one probe inside a window, against its bound
 fn spacing(log: &Path, probe: usize, window: (u64, u64), delay: Duration) -> Spacing {
-    let stamps: Vec<u64> = poll_stamps(log, probe)
+    let stamps: Vec<u64> = poll_stamps_through(log, probe, window.1)
         .into_iter()
         .filter(|stamp| (window.0..=window.1).contains(stamp))
         .collect();
@@ -1064,7 +1082,7 @@ fn assert_overload(seen: &[Seen], log: &Path) {
         if reader.kind == Kind::Slow {
             continue;
         }
-        let ticks = poll_stamps(log, reader.session)
+        let ticks = poll_stamps_through(log, reader.session, reader.last_ms)
             .into_iter()
             .filter(|stamp| (reader.first_ms..=reader.last_ms).contains(stamp))
             .count() as u64;
@@ -1305,9 +1323,18 @@ async fn a_plain_flood_past_a_stalled_poll_reaches_the_reader_in_order_with_no_l
     // Line 0 at offset 0 and no gap: every number up to the stop, in order
     assert_eq!(reader.base, Some(0), "{reader:?}");
     assert_eq!((reader.lost, reader.gaps), (0, 0), "{reader:?}");
-    let stalled = longest(&gaps(&poll_stamps(&log, 0)));
+    // The worker writes poll lines after it answers: wait for the stall's end line
+    let stalled_long = |gap: &Gap| u128::from(gap.length) >= RTT_STALL.as_millis();
+    let until = Instant::now() + LATE_LINE_BOUND;
+    let stalled = loop {
+        let stalled = longest(&gaps(&poll_stamps(&log, 0)));
+        if stalled.as_ref().is_some_and(stalled_long) || Instant::now() >= until {
+            break stalled;
+        }
+        tokio::time::sleep(LATE_LINE_POLL).await;
+    };
     assert!(
-        stalled.is_some_and(|gap| u128::from(gap.length) >= RTT_STALL.as_millis()),
+        stalled.as_ref().is_some_and(stalled_long),
         "no poll gap of {RTT_STALL:?}: {stalled:?}"
     );
     drop(sessions);

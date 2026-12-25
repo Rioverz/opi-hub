@@ -3,8 +3,9 @@
 use std::fmt::Write as _;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
-use std::path::Path;
-use std::sync::{Once, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{LazyLock, Once, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -40,12 +41,60 @@ fn stamp_ms() -> u128 {
     wall + start.elapsed().as_millis()
 }
 
-// Append command log line (stamped with --log-times)
+enum Entry {
+    Line(PathBuf, String),
+    // Answered once every entry before it is on disk
+    Flush(Sender<()>),
+}
+
+// One thread writes every stamped line (order kept)
+static WRITER: LazyLock<Sender<Entry>> = LazyLock::new(|| {
+    let (entries, queue) = mpsc::channel();
+    thread::spawn(move || {
+        for entry in queue {
+            match entry {
+                Entry::Line(path, line) => {
+                    append(Some(&path), &line).unwrap_or_else(|error| log_failed(&error));
+                }
+                Entry::Flush(done) => {
+                    let _ = done.send(());
+                }
+            }
+        }
+    });
+    entries
+});
+
+fn log_times() -> bool {
+    LOG_TIMES.get() == Some(&true)
+}
+
+// Append command log line (stamped with --log-times), on disk at return
 pub(crate) fn log(path: Option<&Path>, line: &str) -> io::Result<()> {
-    if LOG_TIMES.get() == Some(&true) {
-        append(path, &format!("{line} @{}", stamp_ms()))
-    } else {
-        append(path, line)
+    log_unwaited(path, line)?;
+    flush();
+    Ok(())
+}
+
+// As log, but a stamped line is written after return
+// A slow disk then holds up no answer
+fn log_unwaited(path: Option<&Path>, line: &str) -> io::Result<()> {
+    if !log_times() {
+        return append(path, line);
+    }
+    if let Some(path) = path {
+        let line = format!("{line} @{}", stamp_ms());
+        let _ = WRITER.send(Entry::Line(path.to_owned(), line));
+    }
+    Ok(())
+}
+
+// Wait until every stamped line is on disk (call before an exit)
+pub(crate) fn flush() {
+    if log_times() {
+        let (done, written) = mpsc::channel();
+        let _ = WRITER.send(Entry::Flush(done));
+        let _ = written.recv();
     }
 }
 
@@ -77,9 +126,21 @@ pub(crate) fn log_stopped(marker: Option<&Path>) {
     });
 }
 
+// Commands of a poll tick (tests measure the time between ticks)
+fn of_poll_tick(command: &WorkerCommand) -> bool {
+    matches!(
+        command,
+        WorkerCommand::Status | WorkerCommand::RttPoll { .. }
+    )
+}
+
 // Log tag plus args of attach, halt, memory, comparator and flash
 pub(crate) fn log_command(path: Option<&Path>, command: &WorkerCommand) -> io::Result<()> {
-    log(path, &command_tag(command)?)?;
+    let tag = command_tag(command)?;
+    if of_poll_tick(command) {
+        return log_unwaited(path, &tag);
+    }
+    log(path, &tag)?;
     match command {
         // Target "-" when unnamed (probe-rs picks it)
         WorkerCommand::Attach {

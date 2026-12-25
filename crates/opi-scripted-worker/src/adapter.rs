@@ -21,7 +21,7 @@ use crate::fixture::{
     DEFAULT_FLASH_STEP_MS, attached_before, command_log, option, own_probe, probe_selector,
     probe_serial,
 };
-use crate::log::{heartbeat_for, heartbeat_forever, log, log_command, log_failed};
+use crate::log::{flush, heartbeat_for, heartbeat_forever, log, log_command, log_failed};
 use crate::replies::{FLASH_BYTES, Flood, flash_stages, logged, scripted_error, unanswered};
 use crate::scenario::Scenario;
 use crate::semihosting::ScriptedConsole;
@@ -553,7 +553,10 @@ impl WorkerAdapter for ScriptedAdapter {
             {
                 Some(unanswered())
             }
-            Scenario::Crash => std::process::exit(ABRUPT_EXIT),
+            Scenario::Crash => {
+                flush();
+                std::process::exit(ABRUPT_EXIT)
+            }
             // Lost after an outside reset (rebuild follows the reset)
             Scenario::ExternalResetRunning | Scenario::ExternalResetHalted
                 if self.crash_after_reset
@@ -579,6 +582,7 @@ impl WorkerAdapter for ScriptedAdapter {
                     && self.halted.is_none()
                     && !self.replacement =>
             {
+                flush();
                 std::process::exit(ABRUPT_EXIT)
             }
             // Detach faults (each must still release the session)
@@ -601,6 +605,7 @@ impl WorkerAdapter for ScriptedAdapter {
             Scenario::RttPollLostOnce
                 if matches!(command, WorkerCommand::RttPoll { .. }) && !self.replacement =>
             {
+                flush();
                 std::process::exit(ABRUPT_EXIT)
             }
             // Detach never answers (so its client can leave)
