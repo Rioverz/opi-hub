@@ -202,9 +202,10 @@ fn the_state_lock_replaces_a_left_pid_and_empties_the_lock_file() {
     let held = lock_state(&state).unwrap().unwrap();
     let pid = fs::read_to_string(dir.path().join(STATE_PID_FILE)).unwrap();
     assert_eq!(pid, format!("{}\n", std::process::id()));
-    assert_eq!(fs::read(dir.path().join(STATE_LOCK_FILE)).unwrap(), b"");
     drop(held);
-    // The pid file is kept after the holder lets go
+    // Read once let go (Windows refuses a read of a locked file);
+    // the pid file is kept
+    assert_eq!(fs::read(dir.path().join(STATE_LOCK_FILE)).unwrap(), b"");
     let kept = fs::read_to_string(dir.path().join(STATE_PID_FILE)).unwrap();
     assert_eq!(kept, format!("{}\n", std::process::id()));
 }

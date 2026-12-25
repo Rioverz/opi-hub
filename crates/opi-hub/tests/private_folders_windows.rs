@@ -331,9 +331,18 @@ fn a_filled_open_data_folder_loses_the_inherited_open_entries_and_keeps_a_files_
     }
     let hub = started(&home, &data_args(&data_dir));
     assert!(grants_only_the_user(&data_dir));
+    let user = user_sid().unwrap();
     for path in [&file, &sub, &inner] {
         let entries = everyone_entries(path);
         assert!(entries.is_empty(), "{path:?} {entries:?}");
+        // The user's folder entry reaches files and folders alike
+        let facts = handle_facts(&look(path)).unwrap().access_list.unwrap();
+        assert!(
+            facts.iter().any(|entry| entry.kind == AceKind::Allow
+                && entry.inherited
+                && entry.sid.as_ref() == Some(&user)),
+            "{path:?} {facts:?}"
+        );
     }
     let entries = everyone_entries(&own);
     assert_eq!(entries.len(), 1, "{entries:?}");
