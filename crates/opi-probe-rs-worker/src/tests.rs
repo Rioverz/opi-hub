@@ -1347,7 +1347,7 @@ fn loaded(
         runs,
         skip_sections: &[],
     };
-    let loader = image_loader(&mut session, &image);
+    let loader = image_loader(&mut session, TargetRegistry::default().registry(), &image);
     let _ = std::fs::remove_file(&path);
     let mut data: Vec<(u64, Vec<u8>)> = loader?
         .loader
@@ -1986,14 +1986,17 @@ fn restore_unwritten_keeps_the_bytes_only_when_the_erase_runs() {
 // restore_unwritten on a flash that erases only the whole chip
 // (CC2340R5) is refused before the commit, so nothing is erased.
 // Without it, or with the erase skipped, the program goes past the
-// refusal into the chip's own flash sequence, which the fake probe
-// cannot answer: it panics at that first register access.
+// refusal into the chip's own flash sequence, which refuses a
+// download without all configuration sectors before any probe
+// access: the fake probe expects none and would panic at one.
 // On a sector-erase flash the program reaches the programmer
 // (fake core: flash_failed)
 #[test]
 fn restore_unwritten_is_refused_before_any_erase_where_the_flash_erases_only_the_whole_chip() {
     const WHOLE_CHIP: &str = "CC2340R5";
-    const FAKE_PROBE_EXHAUSTED: &str = "No more operations expected";
+    const SACI_REFUSAL: &str = "Something during the interaction with the core went wrong: \
+        CC23xx/CC27xx: flashing through SACI starts with a chip erase, which erases the \
+        configuration sectors, but the download doesn't hold them all";
     let path = image_file(&[0x5A; 16]);
     let program = |chip: &str, base: u64, skip_erase: bool, restore_unwritten: bool| {
         let mut adapter = ProbeRsAdapter {
@@ -2025,10 +2028,15 @@ fn restore_unwritten_is_refused_before_any_erase_where_the_flash_erases_only_the
     );
     for (skip_erase, restore) in [(false, false), (true, true)] {
         let row = format!("{WHOLE_CHIP} skip_erase {skip_erase} restore {restore}");
-        let reached = std::panic::catch_unwind(|| program(WHOLE_CHIP, 0, skip_erase, restore));
-        let panic = reached.expect_err(&row);
-        let text = panic.downcast_ref::<String>().map_or("", String::as_str);
-        assert!(text.contains(FAKE_PROBE_EXHAUSTED), "{row}: {text}");
+        assert_eq!(
+            program(WHOLE_CHIP, 0, skip_erase, restore),
+            (
+                WorkerErrorCode::FlashFailed,
+                TargetStateKnowledge::Uncertain,
+                SACI_REFUSAL.to_owned(),
+            ),
+            "{row}"
+        );
     }
     let (code, knowledge, message) = program("STM32F072RB", 0x0800_0000, false, true);
     assert_eq!(code, WorkerErrorCode::FlashFailed, "{message}");
@@ -4240,6 +4248,30 @@ fn a_tcp_probe_is_never_listed_or_selected() {
     );
 }
 
+// Probes the engine reaches over a Unix socket or a host device are not
+// USB probes: never listed, never selected
+#[test]
+fn a_unix_socket_or_host_device_probe_is_never_listed_or_selected() {
+    let mut unix = listed_probe(Some("U"), None);
+    unix.transport = probe_rs::probe::ProbeTransport::Unix(probe_rs::probe::UnixAddress {
+        driver: "glasgow".into(),
+        path: "/run/probe.sock".into(),
+    });
+    let mut device = listed_probe(Some("D"), None);
+    device.transport = probe_rs::probe::ProbeTransport::Device(probe_rs::probe::DeviceAddress {
+        driver: "spidev".into(),
+        address: "/dev/spidev0.0".into(),
+    });
+    for probe in [&unix, &device] {
+        assert_eq!(stable_selector(probe), None, "{probe:?}");
+    }
+    let chosen = select_one(vec![unix, device, listed_probe(Some("A"), None)], None).unwrap();
+    assert_eq!(
+        usb_probe(&chosen).unwrap().serial_number.as_deref(),
+        Some("A")
+    );
+}
+
 #[test]
 fn the_used_transport_is_the_routes_protocol_checked_against_the_one_asked() {
     use crate::adapter::{SessionRoute, used_transport};
@@ -4419,7 +4451,7 @@ fn loaded_block(bytes: &[u8], format: ImageFormat, base_address: Option<u64>) ->
         runs: &[],
         skip_sections: &[],
     };
-    let loader = image_loader(&mut session, &image);
+    let loader = image_loader(&mut session, TargetRegistry::default().registry(), &image);
     let _ = std::fs::remove_file(&path);
     match loader {
         Ok(parsed) => parsed.rtt_block,
@@ -4538,7 +4570,7 @@ fn the_attach_lists_the_cores_non_alias_ram_in_address_order() {
 }
 
 // Families file under own hash name: user and corrected families
-fn families_registry() -> TargetRegistry {
+pub(crate) fn families_registry() -> TargetRegistry {
     let bytes: &[u8] =
         include_bytes!("../../opi-target-catalog/tests/fixtures/catalog/target-families.bin");
     let unique = std::time::SystemTime::now()

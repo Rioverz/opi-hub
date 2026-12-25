@@ -644,6 +644,49 @@ fn a_load_failure_answers_its_probe_fault_or_loss_else_flash_failed() {
     assert_eq!(reply(load_refusal(&failure)).0, "probe_failed");
 }
 
+// An image built for another chip is refused before any write: flash_failed,
+// the target known, the engine's words in the message
+#[test]
+fn an_image_for_another_chip_is_refused_flash_failed_with_the_target_known() {
+    use probe_rs::config::RegistryError;
+    use probe_rs::meta::ImageChipError;
+
+    let not_found = RegistryError::ChipNotFound("NOT-A-CHIP".into());
+    let refusals = [
+        (
+            ImageChipError::Mismatch {
+                target: "STM32H743ZITx".into(),
+                image_chip: "STM32F072RBTx".into(),
+            },
+            "the image is built for STM32F072RBTx, but the target is STM32H743ZITx".to_owned(),
+        ),
+        (
+            ImageChipError::VariantMismatch {
+                target: "STM32H743ZITx".into(),
+                image_chip: "STM32H743VITx".into(),
+            },
+            "the image is built for STM32H743VITx, but the target is STM32H743ZITx; \
+             attach with target STM32H743VITx if the image is right for this chip"
+                .to_owned(),
+        ),
+        (
+            ImageChipError::Registry(RegistryError::ChipNotFound("NOT-A-CHIP".into())),
+            format!(
+                "the image's chip could not be checked against the target: {}",
+                chain_message(&not_found)
+            ),
+        ),
+    ];
+    for (refusal, expected) in refusals {
+        let failure = FileDownloadError::ImageChip(refusal);
+        let (code, uncertain, message) = reply(load_refusal(&failure));
+        assert_eq!(code, "flash_failed", "{message}");
+        assert!(!uncertain, "{message}");
+        assert_eq!(message, expected);
+        assert!(message.chars().count() <= MESSAGE_MAX_CHARS, "{message}");
+    }
+}
+
 // Attach: probe fault or loss known, timeout and others keep their code
 #[test]
 fn an_attach_failure_answers_its_probe_fault_or_loss_known() {

@@ -6,6 +6,7 @@ use opi_protocol::{
     CHIP_ERASE_BY_SECTOR_WARNING, FlashRange, ResetAfterProgram, WorkerErrorCode, WorkerReply,
 };
 use opi_worker_runtime::Running;
+use probe_rs::config::Registry;
 use probe_rs::flashing::{EraseOptions, FlashProgress, erase_all_with_options, erase_with_options};
 use probe_rs::{CoreStatus, Session};
 use probe_rs_debug::{DebugError, SteppingMode};
@@ -26,8 +27,13 @@ use crate::probe_time::probed;
 use crate::progress::reporting_options;
 use crate::semihosting::Console;
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the image is checked against the registry the session was attached with"
+)]
 pub(crate) fn flash_program(
     session: &mut Session,
+    registry: &Registry,
     running: &Running<'_>,
     image: &ProgramImage<'_>,
     mut flags: ProgramFlags,
@@ -39,7 +45,7 @@ pub(crate) fn flash_program(
         loader,
         rtt_block,
         skipped,
-    } = match image_loader(session, image) {
+    } = match image_loader(session, registry, image) {
         Ok(loaded) => loaded,
         Err(refused) => return *refused,
     };
