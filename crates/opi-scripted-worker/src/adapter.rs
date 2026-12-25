@@ -264,6 +264,8 @@ impl ScriptedAdapter {
             }
             Scenario::AttachBlockOnce
             | Scenario::BlockOnDetach
+            | Scenario::BlockOnDetachIgnoreShutdown
+            | Scenario::SlowDetach
             | Scenario::Crash
             | Scenario::CrashOnDetach
             | Scenario::CrashOnFirstFlash
@@ -602,7 +604,9 @@ impl WorkerAdapter for ScriptedAdapter {
                 std::process::exit(ABRUPT_EXIT)
             }
             // Detach never answers (so its client can leave)
-            Scenario::BlockOnDetach if matches!(command, WorkerCommand::Detach) => {
+            Scenario::BlockOnDetach | Scenario::BlockOnDetachIgnoreShutdown
+                if matches!(command, WorkerCommand::Detach) =>
+            {
                 heartbeat_forever(command_log)
             }
             // First worker lost on read, replacement blocks reattach
@@ -685,6 +689,8 @@ impl WorkerAdapter for ScriptedAdapter {
             }
             Scenario::AttachBlockOnce
             | Scenario::BlockOnDetach
+            | Scenario::BlockOnDetachIgnoreShutdown
+            | Scenario::SlowDetach
             | Scenario::CrashAfterProgress
             | Scenario::CrashOnDetach
             | Scenario::CrashOnFirstFlash
@@ -802,7 +808,10 @@ impl WorkerAdapter for ScriptedAdapter {
         log_command(command_log, &WorkerCommand::Shutdown)
             .unwrap_or_else(|error| log_failed(&error));
         // Keep running after shutdown until killed or lifetime ends
-        if self.scenario == Scenario::IgnoreShutdown {
+        if matches!(
+            self.scenario,
+            Scenario::IgnoreShutdown | Scenario::BlockOnDetachIgnoreShutdown
+        ) {
             heartbeat_for(command_log, IGNORED_SHUTDOWN_LIFETIME)
                 .unwrap_or_else(|error| log_failed(&error));
             std::process::exit(ABRUPT_EXIT)

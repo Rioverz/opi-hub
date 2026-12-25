@@ -412,9 +412,9 @@ impl Rollback {
     // Close session and stop worker
     pub(super) fn session(state: RpcState, session: SessionId) -> Self {
         Self(Box::new(move || {
-            let closed = state.lock().hub.close_session(session);
-            if let Ok(worker) = closed {
-                let _ = crate::sessions::shut_down_closing(&mut &state, &worker);
+            let closed = state.lock().hub.close_releasing(session);
+            if let Ok(closing) = closed {
+                let _ = crate::sessions::stop_closing(&mut &state, closing);
             }
         }))
     }
@@ -706,6 +706,9 @@ fn probe_refusal(id: RpcId, error: &SessionError) -> RpcResponse {
         SessionError::Discovery(failure) => discovery_error(failure, SetupCode::DetectionFailed),
         SessionError::Coordination(CoordinationError::Reserved) => {
             HubError::new(ErrorReason::ProbeHeld(ProbeHeldWord::ProbeReserved))
+        }
+        SessionError::Coordination(CoordinationError::Releasing) => {
+            HubError::new(ErrorReason::ProbeHeld(ProbeHeldWord::ProbeReleasing))
         }
         SessionError::Coordination(CoordinationError::AlreadyAttached) => {
             HubError::new(ErrorReason::ProbeHeld(ProbeHeldWord::ProbeInSession))

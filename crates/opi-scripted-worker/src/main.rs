@@ -96,7 +96,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _exit_marker = ExitMarker(exit_marker.clone());
     let mut adapter = adapter(scenario, &args);
     // Log ignore-shutdown pid (so a run can kill it)
-    if scenario == Scenario::IgnoreShutdown {
+    if matches!(
+        scenario,
+        Scenario::IgnoreShutdown | Scenario::BlockOnDetachIgnoreShutdown
+    ) {
         log(
             adapter.command_log.as_deref(),
             &format!("pid {}", std::process::id()),

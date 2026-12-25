@@ -579,7 +579,9 @@ pub(super) fn execute_worker_inner(
     keep: Option<super::flash::StagedImage>,
 ) -> RpcResponse {
     if matches!(command, WorkerCommand::Detach) {
+        let since = std::time::Instant::now();
         let reply = execute_detach(&mut { state }, credential, id, session, timing, cutoff);
+        super::session::wait_released(state, session, since);
         state
             .actions()
             .send(super::session::detach_line(session, &reply));

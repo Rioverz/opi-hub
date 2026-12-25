@@ -26,7 +26,7 @@ use crate::worker::ProbeMarks;
 use crate::{
     ClientRef, ConnectionCredential, ConnectionId, ConnectionState, CoordinationError,
     DiscoveryFailure, LeaseError, LeaseTable, ProbeCoordinator, ProbeRecord, ProbeReservation,
-    QueuedOperation, SessionId, SupervisorConfig, WorkerError, WorkerSupervisor,
+    QueuedOperation, ReleasePart, SessionId, SupervisorConfig, WorkerError, WorkerSupervisor,
 };
 use long_op::{AskedFlash, CancelAnswer};
 
@@ -72,7 +72,23 @@ pub(crate) use events::{
 pub(crate) use events::{MAX_OVERFLOW_SESSIONS, MissedInSession};
 #[cfg(test)]
 pub(crate) use flow::recover;
+
+/// Close without worker command: operation id, worker to stop, why
+pub(crate) type ClosedWithout<W> = (u64, Option<Closing<W>>, DetachResultReason);
+
+/// Worker of a session closed under a release hold
+///
+/// `stop_closing` stops it, its return ends the hold
+#[derive(Debug)]
+#[must_use = "the probe stays held until stop_closing stops the worker"]
+pub(crate) struct Closing<W> {
+    session: SessionId,
+    worker: W,
+}
+
+#[cfg(test)]
 pub(crate) use flow::shut_down_closing;
+pub(crate) use flow::stop_closing;
 pub(crate) use flow::wire_word;
 pub(crate) use flow::{
     AttachFailure, Claim, CommandTiming, FlashRestart, FlashedBlock, HubAccess, NextDrain,
@@ -714,24 +730,29 @@ impl<W: SessionWorker> SessionHub<W> {
     /// None while connected (caller sends worker its detach)
     /// A record returns no worker (stopped at its detach)
     ///   return: operation id, worker to stop, why core state is unknown
-    pub fn close_without_worker(
+    pub(crate) fn close_without_worker(
         &mut self,
         session: SessionId,
         credential: &ConnectionCredential,
-    ) -> Result<Option<(u64, Option<W>, DetachResultReason)>, SessionError> {
-        let reason = match &self.runtime(session)?.phase {
+    ) -> Result<Option<ClosedWithout<W>>, SessionError> {
+        let runtime = self.runtime(session)?;
+        let reason = match &runtime.phase {
             SessionPhase::Connected => return Ok(None),
             SessionPhase::Detached(_) => DetachResultReason::ReattachFailed,
             SessionPhase::Recovering => DetachResultReason::SessionRecovering,
         };
+        // No retry waiting while recovering: a try (and replacement) runs
+        let try_in_flight =
+            matches!(runtime.phase, SessionPhase::Recovering) && runtime.reattach_retry.is_none();
         if let WriteAccess::Refused(hold) = self.leases.write_access(session, credential) {
             return Err(self.refuse_observer(session, credential, Method::SessionDetach, hold));
         }
         let operation_id = self.next_operation_id;
         self.next_operation_id += 1;
         let record = self.is_record(session);
-        let worker = self.close_session(session)?;
-        Ok(Some((operation_id, (!record).then_some(worker), reason)))
+        let worker = self.close_holding(session, Some(try_in_flight))?;
+        let closing = Closing { session, worker };
+        Ok(Some((operation_id, (!record).then_some(closing), reason)))
     }
 
     /// Remove session from coordinator, leases and list (frees probe)
@@ -739,6 +760,35 @@ impl<W: SessionWorker> SessionHub<W> {
     /// Worker returned to stop outside opi-hub
     /// Last event (detached, no reason) tells subscribers it closed
     pub fn close_session(&mut self, session: SessionId) -> Result<W, SessionError> {
+        self.close_holding(session, None)
+    }
+
+    /// Close a session whose worker still runs (probe held until stopped)
+    ///
+    /// Claim turns into a release hold, `stop_closing` ends it
+    pub(crate) fn close_releasing(
+        &mut self,
+        session: SessionId,
+    ) -> Result<Closing<W>, SessionError> {
+        let worker = self.close_holding(session, Some(false))?;
+        Ok(Closing { session, worker })
+    }
+
+    /// One stop a closed session's release hold waits for returned
+    pub(crate) fn end_release(&mut self, session: SessionId, part: ReleasePart) {
+        if self.coordinator.end_release(session, part) {
+            crate::lifecycle::hub_log(&format!("session {session}: probe released"));
+        }
+    }
+
+    /// Release hold of a closed session still keeps its probe
+    pub(crate) fn release_held(&self, session: SessionId) -> bool {
+        self.coordinator.release_of(session).is_some()
+    }
+
+    // Close a session, its claim freed or (Some) turned into a hold
+    // Some(true): the hold also waits for the rebuild try in flight
+    fn close_holding(&mut self, session: SessionId, hold: Option<bool>) -> Result<W, SessionError> {
         let runtime = self.runtime(session)?;
         let generation = runtime.generation;
         // Build last status (detached, no reason, no stored closed phase)
@@ -749,8 +799,9 @@ impl<W: SessionWorker> SessionHub<W> {
         status.gdb_address = None;
         status.gdb_port_fallback = false;
         status.gdb_door_withheld = None;
-        // Probe stays in use only if another session or reservation holds it
-        status.probe_in_use &= !self.holds_claim(session, &status.probe_selector);
+        // Probe stays in use under a hold, or if another holder has it
+        let claimed = self.holds_claim(session, &status.probe_selector);
+        status.probe_in_use &= hold.is_some() || !claimed;
         // Record while lease still names controller
         self.record(
             session,
@@ -766,7 +817,15 @@ impl<W: SessionWorker> SessionHub<W> {
         runtime.end_feeds();
         // A record holds no claim (the probe may hold a new session)
         if self.holds_claim(session, &runtime.probe.selector) {
-            self.coordinator.remove_session(&runtime.probe.selector);
+            match hold {
+                Some(try_end) => {
+                    self.coordinator
+                        .begin_release(&runtime.probe.selector, session, try_end);
+                }
+                None => {
+                    self.coordinator.remove_session(&runtime.probe.selector);
+                }
+            }
         }
         self.leases.remove(session);
         self.gdb_endpoints.remove(&session);

@@ -154,6 +154,11 @@ pub struct WorkerScript {
     // Shutdowns from this count on wait until let go (counted first)
     shutdown_held: Mutex<Option<usize>>,
     shutdown_gate: Condvar,
+    // Detach answer waits while held (received first)
+    detach_held: Mutex<bool>,
+    detach_gate: Condvar,
+    // Detach answer error (None answers Detached)
+    detach_error: Mutex<Option<WorkerError>>,
     // Worker start count (a start through a factory clone counts too)
     starts: Mutex<u64>,
     rtt: Mutex<ScriptedRtt>,
@@ -592,6 +597,43 @@ impl WorkerScript {
         self.shutdown_gate.notify_all();
     }
 
+    /// Detach answers wait until a false lets them go
+    pub fn hold_detach(&self, held: bool) {
+        *self
+            .detach_held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = held;
+        self.detach_gate.notify_all();
+    }
+
+    /// Detach answers with error (None answers Detached)
+    pub fn set_detach_error(&self, error: Option<WorkerError>) {
+        *self
+            .detach_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = error;
+    }
+
+    // Wait while Detach is held
+    fn detach_wait(&self) {
+        let held = self
+            .detach_held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        drop(
+            self.detach_gate
+                .wait_while(held, |held| *held)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+
+    fn detach_error(&self) -> Option<WorkerError> {
+        self.detach_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     pub fn starts(&self) -> u64 {
         *self.starts.lock().unwrap()
     }
@@ -743,6 +785,10 @@ impl SessionWorker for ScriptedWorker {
             return self.script.status_reply();
         }
         if matches!(command, WorkerCommand::Detach) {
+            self.script.detach_wait();
+            if let Some(error) = self.script.detach_error() {
+                return Err(error);
+            }
             self.debug_info_loaded.store(false, Ordering::SeqCst);
             return Ok(WorkerReply::Detached {
                 initial_state: opi_protocol::DetachState::Running,

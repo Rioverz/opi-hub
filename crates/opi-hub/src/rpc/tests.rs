@@ -240,6 +240,7 @@ fn every_hub_error() -> Vec<SessionError> {
         CoordinationError::StaleReservation,
         CoordinationError::ReservationsExhausted,
         CoordinationError::SessionIdUnavailable,
+        CoordinationError::Releasing,
     ];
     for sample in &coordination {
         match sample {
@@ -248,7 +249,8 @@ fn every_hub_error() -> Vec<SessionError> {
             | CoordinationError::UnknownProbe
             | CoordinationError::StaleReservation
             | CoordinationError::ReservationsExhausted
-            | CoordinationError::SessionIdUnavailable => {}
+            | CoordinationError::SessionIdUnavailable
+            | CoordinationError::Releasing => {}
         }
     }
     let lease = [
@@ -2947,9 +2949,10 @@ fn a_record_ended_by_a_new_session_last_says_in_use() {
     );
 }
 
-// A closed session gives its probe back in its last event
+// A closed session's last event keeps its probe in use (its worker still
+// stopping); once the detach answered, probe.list shows it available
 #[test]
-fn a_closed_session_last_says_its_probe_is_available() {
+fn a_closed_session_last_says_in_use_and_the_probe_is_free_after_the_detach() {
     let (state, _) = scripted_state();
     let owner = ConnectionCredential::issue();
     let observer = ConnectionCredential::issue();
@@ -2965,7 +2968,15 @@ fn a_closed_session_last_says_its_probe_is_available() {
     assert!(detached.get("result").is_some(), "{detached}");
     assert_eq!(
         last_wire_probe_state(&state, &mut subscription, id),
-        "available"
+        "in_use"
+    );
+    let listed = listed_states(&state);
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .contains(&json!(["p", "available"])),
+        "{listed}"
     );
 }
 
@@ -3965,16 +3976,17 @@ fn every_state_refusal_has_one_place_and_a_distinct_sorted_name() {
             StateRefusal::ObserverReadInFlight => 2,
             StateRefusal::OperationInFlight => 3,
             StateRefusal::ProbeInSession => 4,
-            StateRefusal::ProbeReserved => 5,
-            StateRefusal::ReservationsExhausted => 6,
-            StateRefusal::RttChannelMissing => 7,
-            StateRefusal::RttNotSubscribed => 8,
-            StateRefusal::SessionDetached => 9,
-            StateRefusal::SessionRecovering => 10,
-            StateRefusal::StaleReservation => 11,
-            StateRefusal::StatusInFlight => 12,
-            StateRefusal::UnknownProbe => 13,
-            StateRefusal::UnknownSession => 14,
+            StateRefusal::ProbeReleasing => 5,
+            StateRefusal::ProbeReserved => 6,
+            StateRefusal::ReservationsExhausted => 7,
+            StateRefusal::RttChannelMissing => 8,
+            StateRefusal::RttNotSubscribed => 9,
+            StateRefusal::SessionDetached => 10,
+            StateRefusal::SessionRecovering => 11,
+            StateRefusal::StaleReservation => 12,
+            StateRefusal::StatusInFlight => 13,
+            StateRefusal::UnknownProbe => 14,
+            StateRefusal::UnknownSession => 15,
         };
         assert_eq!(place, index, "{reason:?}");
         let code = if reason == StateRefusal::SessionRecovering {
@@ -4567,19 +4579,21 @@ fn a_blocked_probe_is_refused_before_anything_starts() {
             ScriptedDiscoverySource::probes(vec![listed("p", connection_state)]),
         );
         state.detector = Arc::new(detector);
+        // busy_device names the probe in detail
+        let mut data =
+            json!({"code": code, "action": "fix_setup", "target_state_uncertain": false});
+        if code == "busy_device" {
+            data["detail"] = json!("p");
+        }
         let response = resolve(&state, json!({"probe": "p"}));
         assert_eq!(
             response["error"],
-            json!({"code": -32015, "message": "Target auto-detection failed.", "data": {"code": code, "action": "fix_setup", "target_state_uncertain": false}}),
+            json!({"code": -32015, "message": "Target auto-detection failed.", "data": data}),
             "{code}"
         );
         let response = attach_reply(&state, "p");
         assert_eq!(response["error"]["code"], -32010, "{code}: {response}");
-        assert_eq!(
-            response["error"]["data"],
-            json!({"code": code, "action": "fix_setup", "target_state_uncertain": false}),
-            "{code}"
-        );
+        assert_eq!(response["error"]["data"], data, "{code}");
         assert!(log.lock().unwrap().opened.is_empty(), "{code}");
         let inner = state.lock();
         assert_eq!(inner.hub.reservations(), 0, "{code}");
@@ -5907,11 +5921,7 @@ fn target_resolve_reports_each_discovery_failure_by_its_stable_code() {
             "permission",
             "udev rule",
         ),
-        (
-            DiscoveryFailure::Busy("held by pid 7".into()),
-            "busy_device",
-            "pid 7",
-        ),
+        (DiscoveryFailure::Busy("p".into()), "busy_device", "p"),
         (
             DiscoveryFailure::Backend("WinUSB error 31".into()),
             "driver",
@@ -5925,12 +5935,19 @@ fn target_resolve_reports_each_discovery_failure_by_its_stable_code() {
             discovering_state(shipped_catalog(), ScriptedDiscoverySource::failure(failure));
         state.detector = Arc::new(detector);
         let response = resolve(&state, json!({"probe": "p"}));
+        // busy_device names its probe (the selector); other details stay out
+        let mut data =
+            json!({"code": code, "action": "fix_setup", "target_state_uncertain": false});
+        if code == "busy_device" {
+            data["detail"] = json!(detail);
+        } else {
+            assert!(!response.to_string().contains(detail), "{code}");
+        }
         assert_eq!(
             response["error"],
-            json!({"code": -32015, "message": "Target auto-detection failed.", "data": {"code": code, "action": "fix_setup", "target_state_uncertain": false}}),
+            json!({"code": -32015, "message": "Target auto-detection failed.", "data": data}),
             "{code}"
         );
-        assert!(!response.to_string().contains(detail), "{code}");
         assert!(log.lock().unwrap().opened.is_empty(), "{code}");
         let inner = state.lock();
         assert_eq!(inner.hub.reservations(), 0, "{code}");
@@ -12286,6 +12303,12 @@ fn detach_with_loss_at(
         &mut crate::sessions::CommandTiming::default(),
         None,
     );
+    // begin_loss starts no rebuild try (the product always runs one), so
+    // end the try's part of the release hold here (no-op when none)
+    state
+        .lock()
+        .hub
+        .end_release(session, crate::ReleasePart::TryEnd);
     let reply = serde_json::to_value(reply).unwrap();
     // Never an error (a refusal of the race must not reach the wire)
     assert!(reply.get("error").is_none(), "{reply}");
@@ -17027,4 +17050,418 @@ fn a_poll_that_served_a_semihosting_call_is_followed_at_once() {
         let due = next <= std::time::Instant::now();
         assert_eq!(due, at_once, "{calls} calls");
     }
+}
+
+// Release hold: a closed session's probe stays held until its worker stopped
+
+// Detach as the owner on its own thread (the reply waits for the stop)
+fn detach_on_thread(
+    state: &RpcState,
+    owner: &ConnectionCredential,
+    session: &Value,
+) -> std::thread::JoinHandle<Value> {
+    let (state, owner) = (state.clone(), owner.clone());
+    let params = json!({"session_id": session});
+    std::thread::spawn(move || rpc_as(&state, &owner, "session.detach", params))
+}
+
+// Another connection's attach and resolve while the probe is held
+fn refused_as_releasing(state: &RpcState, probe: &str) {
+    let other = ConnectionCredential::issue();
+    let attach = json!({"client_id": "other", "probe": probe});
+    let refused = rpc_as(state, &other, "session.attach", attach);
+    assert_refused(&refused, -32012, "probe_releasing");
+    assert_refused(
+        &resolve(state, json!({"probe": probe})),
+        -32015,
+        "probe_releasing",
+    );
+    let listed = listed_states(state);
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .contains(&json!([probe, "in_use"])),
+        "{listed}"
+    );
+}
+
+// Row a: a detach, then an attach at once, gets the probe
+#[test]
+fn an_attach_right_after_a_detach_gets_the_probe() {
+    let (state, _) = scripted_state();
+    let owner = ConnectionCredential::issue();
+    let session = scripted_attach(&state, &owner);
+    let detached = rpc_as(
+        &state,
+        &owner,
+        "session.detach",
+        json!({"session_id": session}),
+    );
+    assert!(detached.get("result").is_some(), "{detached}");
+    let again = rpc_as(
+        &state,
+        &owner,
+        "session.attach",
+        json!({"client_id": "owner", "probe": "p"}),
+    );
+    assert!(again.get("result").is_some(), "{again}");
+}
+
+// Rows b and g: while the detached worker stops, a second connection's
+// attach and resolve are refused as releasing and the list says in use;
+// the detach answers after the stop, then the probe attaches again
+#[test]
+fn a_probe_whose_detached_worker_still_stops_is_refused_as_releasing() {
+    let (state, workers) = scripted_state();
+    let owner = ConnectionCredential::issue();
+    let session = scripted_attach(&state, &owner);
+    let script = Arc::clone(workers.script());
+    script.set_detach_error(Some(WorkerError::Timeout));
+    let before = script.shutdowns();
+    script.hold_shutdown(Some(before + 1));
+    let detach = detach_on_thread(&state, &owner, &session);
+    wait_for("the detached worker's stop", || script.shutdowns() > before);
+    refused_as_releasing(&state, "p");
+    assert!(!detach.is_finished());
+    script.hold_shutdown(None);
+    let detached = detach.join().unwrap();
+    assert!(detached.get("result").is_some(), "{detached}");
+    let listed = listed_states(&state);
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .contains(&json!(["p", "available"])),
+        "{listed}"
+    );
+    let other = ConnectionCredential::issue();
+    let attached = rpc_as(
+        &state,
+        &other,
+        "session.attach",
+        json!({"client_id": "other", "probe": "p"}),
+    );
+    assert!(attached.get("result").is_some(), "{attached}");
+}
+
+// Row a4: a rebuild runs under a held detach, so the detach's command
+// cannot complete; the probe stays held until the closing worker stopped
+#[test]
+fn a_detach_under_a_rebuild_holds_its_probe_until_its_worker_stopped() {
+    let (state, workers) = scripted_state();
+    let owner = ConnectionCredential::issue();
+    let session = scripted_attach(&state, &owner);
+    let id: SessionId = session.as_str().unwrap().parse().unwrap();
+    let script = Arc::clone(workers.script());
+    script.hold_detach(true);
+    let detach = detach_on_thread(&state, &owner, &session);
+    wait_for("the held detach", || {
+        script
+            .commands()
+            .contains(&opi_protocol::WorkerCommand::Detach)
+    });
+    let rebuild = {
+        let state = state.clone();
+        std::thread::spawn(move || {
+            test_driver::handle_loss(&state, id, crate::HubLoss::WorkerCrashed)
+        })
+    };
+    let loss = rebuild.join().unwrap();
+    let before = script.shutdowns();
+    script.hold_shutdown(Some(before + 1));
+    script.hold_detach(false);
+    wait_for("the closing worker's stop", || script.shutdowns() > before);
+    refused_as_releasing(&state, "p");
+    assert!(!detach.is_finished());
+    script.hold_shutdown(None);
+    let detached = detach.join().unwrap();
+    assert!(loss.is_ok(), "{loss:?}");
+    assert_eq!(
+        detached["result"]["reason"], "command_outcome_unknown",
+        "{detached}"
+    );
+    let other = ConnectionCredential::issue();
+    let attached = rpc_as(
+        &state,
+        &other,
+        "session.attach",
+        json!({"client_id": "other", "probe": "p"}),
+    );
+    assert!(attached.get("result").is_some(), "{attached}");
+}
+
+// Row b2: an attach whose reply cannot be sent closes its session; the
+// probe stays held as releasing until that worker stopped
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unsent_attach_holds_its_probe_until_its_worker_stopped() {
+    let (state, workers) = scripted_state();
+    let owner = ConnectionCredential::issue();
+    let params = json!({"client_id": "owner", "probe": "p"});
+    let finished = {
+        let (state, owner) = (state.clone(), owner.clone());
+        tokio::task::spawn_blocking(move || unsent_attach(&state, &owner, &params))
+            .await
+            .unwrap()
+    };
+    let script = Arc::clone(workers.script());
+    let before = script.shutdowns();
+    script.hold_shutdown(Some(before + 1));
+    let delivered = tokio::spawn(async move { deliver(&mut gone_client(), finished).await });
+    let checked = {
+        let (state, script) = (state.clone(), Arc::clone(&script));
+        tokio::task::spawn_blocking(move || {
+            wait_for("the rolled back worker's stop", || {
+                script.shutdowns() > before
+            });
+            refused_as_releasing(&state, "p");
+        })
+        .await
+    };
+    script.hold_shutdown(None);
+    assert!(!delivered.await.unwrap());
+    checked.unwrap();
+    let state2 = state.clone();
+    let attached = tokio::task::spawn_blocking(move || {
+        rpc_as(
+            &state2,
+            &ConnectionCredential::issue(),
+            "session.attach",
+            json!({"client_id": "other", "probe": "p"}),
+        )
+    })
+    .await
+    .unwrap();
+    assert!(attached.get("result").is_some(), "{attached}");
+}
+
+// Row f: a probe in a live session of this hub is refused as today
+#[test]
+fn a_probe_in_a_live_session_is_still_refused_as_in_session() {
+    let (state, _) = scripted_state();
+    let owner = ConnectionCredential::issue();
+    scripted_attach(&state, &owner);
+    let other = ConnectionCredential::issue();
+    let refused = rpc_as(
+        &state,
+        &other,
+        "session.attach",
+        json!({"client_id": "other", "probe": "p"}),
+    );
+    assert_refused(&refused, -32012, "probe_in_session");
+}
+
+// Real scripted worker in this scenario behind one fake-discovered probe
+fn scenario_state(scenario: &str) -> RpcState {
+    let config = SupervisorConfig {
+        program: WorkerProgram::scripted(scripted_worker(), &[scenario]),
+        ..scripted_worker_config()
+    };
+    RpcState::with_discovery(
+        config,
+        shipped_catalog(),
+        Box::new(ScriptedDiscoverySource::probes(vec![probe_record(
+            SCRIPTED_PROBE,
+            "SCRIPTED",
+        )])),
+    )
+}
+
+// Row c: a worker that never answers its stop is killed; the hold ends
+// with that stop, inside one stop bound, and the probe attaches again
+#[test]
+fn a_worker_that_ignores_its_stop_frees_the_probe_within_one_stop_bound() {
+    let _one_start = SCRIPTED_STARTS.blocking_lock();
+    let state = scenario_state("ignore-shutdown");
+    let owner = ConnectionCredential::issue();
+    let attached = attach_scripted(&state, &owner);
+    let session = attached["result"]["status"]["session_id"].clone();
+    assert!(session.is_string(), "{attached}");
+    let started = std::time::Instant::now();
+    let detached = rpc_as(
+        &state,
+        &owner,
+        "session.detach",
+        json!({"session_id": session}),
+    );
+    let took = started.elapsed();
+    assert!(detached.get("result").is_some(), "{detached}");
+    assert!(took < state.bounds.worker_stop(), "{took:?}");
+    assert!(
+        !state
+            .lock()
+            .hub
+            .release_held(session.as_str().unwrap().parse().unwrap())
+    );
+    let listed = listed_states(&state);
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .contains(&json!([SCRIPTED_PROBE, "available"])),
+        "{listed}"
+    );
+    let other = ConnectionCredential::issue();
+    let again = attach_scripted(&state, &other);
+    assert!(again.get("result").is_some(), "{again}");
+    let session = again["result"]["status"]["session_id"].clone();
+    let detached = rpc_as(
+        &state,
+        &other,
+        "session.detach",
+        json!({"session_id": session}),
+    );
+    assert!(detached.get("result").is_some(), "{detached}");
+}
+
+// Row h: a hub stop during a detach whose worker ignores its stop stops
+// that worker as today, inside one stop bound
+#[test]
+fn a_hub_stop_during_a_detach_stops_its_worker_within_one_stop_bound() {
+    let _one_start = SCRIPTED_STARTS.blocking_lock();
+    let state = scenario_state("ignore-shutdown");
+    let owner = ConnectionCredential::issue();
+    let attached = attach_scripted(&state, &owner);
+    let session = attached["result"]["status"]["session_id"].clone();
+    assert!(session.is_string(), "{attached}");
+    let started = std::time::Instant::now();
+    let detach = detach_on_thread(&state, &owner, &session);
+    wait_for("the detached worker's stop", || {
+        state.lock().hub.closing_workers().len() == 1
+    });
+    let stopped = call(
+        &state,
+        &mut Negotiation::Accepted,
+        "hub.stop",
+        Some(json!({"force": true})),
+    );
+    assert!(stopped.get("result").is_some(), "{stopped}");
+    let detached = detach.join().unwrap();
+    let took = started.elapsed();
+    assert!(detached.get("result").is_some(), "{detached}");
+    assert!(took < state.bounds.worker_stop(), "{took:?}");
+    assert!(state.lock().hub.closing_workers().is_empty());
+}
+
+// Row d (scripted): a session recovers and its rebuild try is in flight,
+// held in the replacement's status read for `delay`
+fn recovering_with_slow_try(
+    state: &RpcState,
+    workers: &ScriptedWorkerFactory,
+    owner: &ConnectionCredential,
+    delay: Duration,
+) -> (Value, std::thread::JoinHandle<Result<(), SessionError>>) {
+    let session = scripted_attach(state, owner);
+    let id: SessionId = session.as_str().unwrap().parse().unwrap();
+    let script = Arc::clone(workers.script());
+    script.set_status_delay(delay);
+    let before = script.starts();
+    let rebuild = {
+        let state = state.clone();
+        std::thread::spawn(move || {
+            test_driver::handle_loss(&state, id, crate::HubLoss::WorkerCrashed)
+        })
+    };
+    wait_for("the replacement's start", || script.starts() > before);
+    (session, rebuild)
+}
+
+// Row d: the recovering detach answers after the rebuild try ended
+#[test]
+fn a_recovering_detach_answers_after_the_rebuild_try_ends() {
+    let (state, workers) = scripted_state();
+    let delay = 3 * SCRIPTED_EXCHANGE;
+    assert!(delay < state.bounds.worker_stop());
+    let owner = ConnectionCredential::issue();
+    let (session, rebuild) = recovering_with_slow_try(&state, &workers, &owner, delay);
+    let detach = detach_on_thread(&state, &owner, &session);
+    wait_for("the recovering session closed", || {
+        state.lock().hub.snapshots().is_empty()
+    });
+    refused_as_releasing(&state, "p");
+    std::thread::sleep(SCRIPTED_EXCHANGE);
+    assert!(!detach.is_finished());
+    let detached = detach.join().unwrap();
+    assert_eq!(
+        detached["result"]["reason"], "session_recovering",
+        "{detached}"
+    );
+    let id = session.as_str().unwrap().parse().unwrap();
+    assert!(!state.lock().hub.release_held(id));
+    let _ = rebuild.join().unwrap();
+    workers.script().set_status_delay(Duration::ZERO);
+    let other = ConnectionCredential::issue();
+    let attached = rpc_as(
+        &state,
+        &other,
+        "session.attach",
+        json!({"client_id": "other", "probe": "p"}),
+    );
+    assert!(attached.get("result").is_some(), "{attached}");
+}
+
+// Row d past the bound: a try that outlasts one stop bound gets the
+// detach answered at that bound; the probe stays releasing until it ends
+#[test]
+fn a_recovering_detach_answers_at_one_stop_bound_and_the_probe_stays_releasing() {
+    let (mut state, workers) = scripted_state();
+    let short = Duration::from_millis(100);
+    state.bounds = opi_protocol::HubBounds {
+        deadlines: opi_protocol::CommandDeadlines::uniform(short),
+        worker_kill: short,
+        ..opi_protocol::HubBounds::FROZEN
+    };
+    let bound = state.bounds.worker_stop();
+    let owner = ConnectionCredential::issue();
+    let delay = bound + 2 * SCRIPTED_EXCHANGE;
+    let (session, rebuild) = recovering_with_slow_try(&state, &workers, &owner, delay);
+    let started = std::time::Instant::now();
+    let detached = rpc_as(
+        &state,
+        &owner,
+        "session.detach",
+        json!({"session_id": session}),
+    );
+    let took = started.elapsed();
+    assert_eq!(
+        detached["result"]["reason"], "session_recovering",
+        "{detached}"
+    );
+    assert!(took >= bound, "{took:?} < {bound:?}");
+    assert!(took < bound + SCRIPTED_EXCHANGE, "{took:?}");
+    refused_as_releasing(&state, "p");
+    let _ = rebuild.join().unwrap();
+    workers.script().set_status_delay(Duration::ZERO);
+    wait_for("the probe released", || {
+        listed_states(&state)
+            .as_array()
+            .unwrap()
+            .contains(&json!(["p", "available"]))
+    });
+    let other = ConnectionCredential::issue();
+    let attached = rpc_as(
+        &state,
+        &other,
+        "session.attach",
+        json!({"client_id": "other", "probe": "p"}),
+    );
+    assert!(attached.get("result").is_some(), "{attached}");
+}
+
+// AC3: busy_device says what holds the probe, what to do, and names it
+#[test]
+fn a_busy_probe_attach_gives_the_advice_and_names_the_probe() {
+    let state = discovering_state(
+        shipped_catalog(),
+        ScriptedDiscoverySource::probes(vec![listed("p", crate::ConnectionState::Busy)]),
+    );
+    let response = attach_reply(&state, "p");
+    assert_refused(&response, -32010, "busy_device");
+    assert_eq!(response["error"]["data"]["detail"], "p", "{response}");
+    assert_eq!(
+        response["error"]["message"],
+        "probe is busy: p: it is open in another program, or this user has no access to it; \
+         close that program or check the device's access rights, then retry",
+        "{response}"
+    );
 }

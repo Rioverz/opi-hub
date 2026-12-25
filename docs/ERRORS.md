@@ -128,7 +128,7 @@ The probe transport dropped.
 |---|---|---|---|---|---|
 | `permission` |  | `fix_setup` | false |  |  |
 | `driver` |  | `fix_setup` | false |  |  |
-| `busy_device` |  | `fix_setup` | false |  |  |
+| `busy_device` |  | `fix_setup` | false | `detail` |  |
 | `no_device` |  | `fix_setup` | false |  |  |
 | `ambiguous_probe` |  | `fix_request` | false | `candidates` (required) |  |
 | `probe_disconnected` |  | `replug_probe` | by_knowledge | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
@@ -170,6 +170,7 @@ The operation is invalid in the current session state.
 | `probe_in_session` |  | `fix_request` | false |  | hub |
 | `probe_mismatch` |  | `fix_request` | false | `detail` |  |
 | `probe_open_failed` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
+| `probe_releasing` |  | `retry_later` | false |  | hub |
 | `probe_reserved` |  | `retry_later` | false |  | hub |
 | `probe_selection_required` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
 | `read_failed` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
@@ -221,10 +222,11 @@ Target auto-detection failed.
 |---|---|---|---|---|---|
 | `permission` |  | `fix_setup` | false |  |  |
 | `driver` |  | `fix_setup` | false |  |  |
-| `busy_device` |  | `fix_setup` | false |  |  |
+| `busy_device` |  | `fix_setup` | false | `detail` |  |
 | `no_device` |  | `fix_setup` | false |  |  |
 | `ambiguous_probe` |  | `fix_request` | false | `candidates` (required) |  |
 | `probe_in_session` |  | `fix_request` | false |  |  |
+| `probe_releasing` |  | `retry_later` | false |  |  |
 | `probe_reserved` |  | `retry_later` | false |  |  |
 | `cancelled` |  | `stop` | false |  |  |
 | `access_fault` |  | `stop` | by_knowledge | `detail` |  |

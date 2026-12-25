@@ -327,6 +327,7 @@ pub(super) enum StateRefusal {
     ObserverReadInFlight,
     OperationInFlight,
     ProbeInSession,
+    ProbeReleasing,
     ProbeReserved,
     ReservationsExhausted,
     RttChannelMissing,
@@ -342,12 +343,13 @@ pub(super) enum StateRefusal {
 impl StateRefusal {
     /// Every reason in wire-name order
     #[cfg(test)]
-    pub(super) const ALL: [StateRefusal; 15] = [
+    pub(super) const ALL: [StateRefusal; 16] = [
         StateRefusal::FlashInProgress,
         StateRefusal::NoOperationInFlight,
         StateRefusal::ObserverReadInFlight,
         StateRefusal::OperationInFlight,
         StateRefusal::ProbeInSession,
+        StateRefusal::ProbeReleasing,
         StateRefusal::ProbeReserved,
         StateRefusal::ReservationsExhausted,
         StateRefusal::RttChannelMissing,
@@ -382,6 +384,7 @@ impl StateRefusal {
             StateRefusal::ObserverReadInFlight => state(HubStateReason::ObserverReadInFlight),
             StateRefusal::OperationInFlight => state(HubStateReason::OperationInFlight),
             StateRefusal::ProbeInSession => state(HubStateReason::ProbeInSession),
+            StateRefusal::ProbeReleasing => state(HubStateReason::ProbeReleasing),
             StateRefusal::ProbeReserved => state(HubStateReason::ProbeReserved),
             StateRefusal::ReservationsExhausted => state(HubStateReason::ReservationsExhausted),
             StateRefusal::RttChannelMissing => state(HubStateReason::RttChannelMissing),

@@ -944,11 +944,13 @@ WORKER_OWN_CODE = {"target_locked": -32029, "access_fault": -32030,
                    "watchpoint_units_exhausted": -32031}
 # Probe discovery faults the PC setup causes
 SETUP_FAULTS = ["permission", "driver", "busy_device", "no_device"]
+# Members of a setup fault row (a busy probe names its selector)
+SETUP_MEMBERS = {"busy_device": ("detail",)}
 # -32012 reasons the hub raises itself
 HUB_STATE_REFUSALS = [
     "breakpoint_not_set", "flash_in_progress", "no_operation_in_flight",
     "observer_read_in_flight", "operation_in_flight", "probe_in_session",
-    "probe_mismatch", "probe_reserved", "reservations_exhausted",
+    "probe_mismatch", "probe_releasing", "probe_reserved", "reservations_exhausted",
     "rtt_channel_missing", "rtt_not_subscribed", "session_detached",
     "stale_reservation", "status_in_flight", "unknown_probe", "unknown_session",
     "watchpoint_not_set",
@@ -956,7 +958,7 @@ HUB_STATE_REFUSALS = [
 # -32012 opi-hub reasons that clear when another operation ends
 HUB_BUSY_REFUSALS = [
     "flash_in_progress", "observer_read_in_flight", "operation_in_flight",
-    "probe_reserved", "status_in_flight",
+    "probe_releasing", "probe_reserved", "status_in_flight",
 ]
 # -32012 opi-hub reasons no client call reaches while the hub rules hold
 HUB_UNREACHABLE_REFUSALS = ["no_operation_in_flight", "stale_reservation"]
@@ -1020,7 +1022,8 @@ def _error_rows() -> dict[int, list[dict]]:
         -32602: standard("invalid_params"),
         -32603: [_row("internal_error", "stop", "by_knowledge")],
         -32010: [
-            *[_row(f, "fix_setup", "false") for f in SETUP_FAULTS],
+            *[_row(f, "fix_setup", "false", SETUP_MEMBERS.get(f, ()))
+              for f in SETUP_FAULTS],
             _row("ambiguous_probe", "fix_request", "false", ["candidates!"]),
             *[_row(c, "replug_probe", "by_knowledge",
                    [*WORKER_MEMBERS, *FLASH_MEMBERS])
@@ -1049,9 +1052,11 @@ def _error_rows() -> dict[int, list[dict]]:
             _row("version_incompatible", "fix_setup", "false", origin="hub"),
         ],
         -32015: [
-            *[_row(f, "fix_setup", "false") for f in SETUP_FAULTS],
+            *[_row(f, "fix_setup", "false", SETUP_MEMBERS.get(f, ()))
+              for f in SETUP_FAULTS],
             _row("ambiguous_probe", "fix_request", "false", ["candidates!"]),
             _row("probe_in_session", "fix_request", "false"),
+            _row("probe_releasing", "retry_later", "false"),
             _row("probe_reserved", "retry_later", "false"),
             _row("cancelled", "stop", "false"),
             *[_row(w, "stop",
@@ -1550,7 +1555,9 @@ METHODS: list[tuple] = [
     ("session.list", "List every open session with its status. A detached "
      "session stays listed as a read-only record until session.detach, a new "
      "session on its probe or opi-hub stop, and holds no probe once its worker is "
-     "stopped.", None,
+     "stopped. A closed session leaves the list at once; when its worker did not "
+     "confirm the release, its probe stays held until the worker has stopped, and "
+     "an attach on it meanwhile fails probe_releasing (retry later).", None,
      {"type": "object", "additionalProperties": False, "required": ["sessions"],
       "properties": {"sessions": {"type": "array",
                                   "items": sref("SessionStatus")}}}, ["InvalidParams"]),
@@ -3473,7 +3480,9 @@ _PROBE_CANDIDATES = [_SAMPLE_SELECTOR, "dap:1"]
 _TRANSPORT_LOSS_MESSAGES = {
     "no_device": "no matching probe",
     "permission": f"probe permission or udev failure: {_SAMPLE_SELECTOR}",
-    "busy_device": f"probe is busy: {_SAMPLE_SELECTOR}",
+    "busy_device": (f"probe is busy: {_SAMPLE_SELECTOR}: it is open in another "
+                    "program, or this user has no access to it; close that "
+                    "program or check the device's access rights, then retry"),
     "driver": f"probe backend or driver failure: {_SAMPLE_SELECTOR}",
     "ambiguous_probe": "selector matches multiple probes: SCRIPTED",
     **{word: (f"worker returned {word} at "
@@ -3502,6 +3511,9 @@ def _error_row_fixtures() -> dict[str, dict]:
                 data[member["name"]] = _ERROR_MEMBER_SAMPLES[member["name"]]
             if row["reason"] == "ambiguous_probe":
                 data["candidates"] = _PROBE_CANDIDATES
+            if row["reason"] == "busy_device":
+                # The hub names the busy probe in detail
+                data["detail"] = _SAMPLE_SELECTOR
             fx[name] = {"jsonrpc": "2.0", "id": 1,
                         "error": {"code": entry["code"],
                                   "message": message, "data": data}}

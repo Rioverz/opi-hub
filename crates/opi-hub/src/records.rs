@@ -51,13 +51,17 @@ impl ProbeRecord {
     }
 }
 
+// What a busy probe means and what to do (attach, target.resolve)
+const BUSY_ADVICE: &str = "it is open in another program, or this user has no access to it; \
+                           close that program or check the device's access rights, then retry";
+
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum DiscoveryFailure {
     #[error("no matching probe")]
     NoDevice,
     #[error("probe permission or udev failure: {0}")]
     Permission(String),
-    #[error("probe is busy: {0}")]
+    #[error("probe is busy: {0}: {advice}", advice = BUSY_ADVICE)]
     Busy(String),
     #[error("probe backend or driver failure: {0}")]
     Backend(String),
