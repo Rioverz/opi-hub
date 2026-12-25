@@ -886,7 +886,8 @@ pub fn create_folders(path: &Path) -> io::Result<()> {
                 return Ok(());
             }
             let error = io::Error::last_os_error();
-            if error.raw_os_error() == Some(ERROR_ALREADY_EXISTS.cast_signed()) {
+            // Another hub made the folder first (a file there is an error)
+            if error.raw_os_error() == Some(ERROR_ALREADY_EXISTS.cast_signed()) && folder.is_dir() {
                 return Ok(());
             }
             Err(error)

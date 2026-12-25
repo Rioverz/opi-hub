@@ -2852,13 +2852,14 @@ mod windows_calls {
         client.connect(&mapped_door.into()).unwrap();
         let (_accepted, seen) = listener.accept().unwrap();
         assert_eq!(select(HostOs::Windows).peer(door, seen), Peer::Same);
+        // Windows lists the client in its IPv4 table, by unmapped addresses
         let end = client.local_addr().unwrap().as_socket().unwrap();
-        let rows = tcp_rows(TcpFamily::V6).unwrap();
+        let unmapped_end = SocketAddr::from((Ipv4Addr::LOCALHOST, end.port()));
+        let rows = tcp_rows(TcpFamily::V4).unwrap();
         assert!(
             rows.iter().any(|row| {
-                (row.local.ip(), row.local.port()) == (end.ip(), end.port())
-                    && (row.remote.ip(), row.remote.port())
-                        == (mapped_door.ip(), mapped_door.port())
+                (row.local.ip(), row.local.port()) == (unmapped_end.ip(), unmapped_end.port())
+                    && (row.remote.ip(), row.remote.port()) == (door.ip(), door.port())
                     && row.pid == std::process::id()
             }),
             "{rows:?}"
