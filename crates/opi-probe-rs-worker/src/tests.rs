@@ -37,7 +37,7 @@ use super::{
     probed, program_options, select_one, skipped_selectors, stable_selector, watch_access,
     watchpoint_units,
 };
-use crate::discovery::usb_probe;
+use crate::discovery::{UsbIdentity, is_listed_probe, usb_probe};
 
 fn listed_probe(serial: Option<&str>, interface: Option<u8>) -> probe_rs::probe::DebugProbeInfo {
     probe_rs::probe::DebugProbeInfo::new(
@@ -308,8 +308,20 @@ fn the_capability_names_the_probe_protocol_probe_rs_reports() {
 fn only_an_accessible_unheld_cmsis_dap_probe_is_claimed() {
     use probe_rs::probe::list::Accessibility::{Accessible, PermissionDenied};
     let held = ["usb:held".to_owned()];
+    // CMSIS-DAP listing: bulk (v2) or HID-only, with its interface number
+    let cmsis_dap = |v2: bool, interface| {
+        probe_rs::probe::DebugProbeInfo::new(
+            "CMSIS-DAP",
+            0x0d28,
+            0x0204,
+            None,
+            &probe_rs::probe::cmsisdap::CmsisDapFactory,
+            interface,
+            !v2,
+        )
+    };
     let claimed = |host, access, v2, interface, selector| {
-        claimed_interface(host, access, v2, interface, selector, &held)
+        claimed_interface(host, access, &cmsis_dap(v2, interface), selector, &held)
     };
     assert_eq!(
         claimed(UsbHost::Windows, Accessible, true, Some(2), "usb:free"),
@@ -341,6 +353,80 @@ fn only_an_accessible_unheld_cmsis_dap_probe_is_claimed() {
         claimed(UsbHost::Other, Accessible, true, Some(2), "usb:free"),
         None
     );
+}
+
+// ST-LINK lists no interface; probe-rs opens interface 0
+// Only Windows claims it (there the driver can be wrong)
+#[test]
+fn an_stlink_is_claimed_on_interface_0_only_on_windows_when_accessible_and_unheld() {
+    use probe_rs::probe::list::Accessibility::{Accessible, PermissionDenied};
+    let held = ["usb:held".to_owned()];
+    let listed = |factory: &'static dyn probe_rs::probe::ProbeFactory| {
+        probe_rs::probe::DebugProbeInfo::new("probe", 0x0483, 0x374e, None, factory, None, false)
+    };
+    let stlink = listed(&probe_rs::probe::stlink::StLinkFactory);
+    let claimed =
+        |host, access, probe, selector| claimed_interface(host, access, probe, selector, &held);
+    assert_eq!(
+        claimed(UsbHost::Windows, Accessible, &stlink, "usb:free"),
+        Some(0)
+    );
+    // Not when held, denied, or on a host where its driver cannot be wrong
+    assert_eq!(
+        claimed(UsbHost::Windows, Accessible, &stlink, "usb:held"),
+        None
+    );
+    assert_eq!(
+        claimed(UsbHost::Windows, PermissionDenied, &stlink, "usb:free"),
+        None
+    );
+    assert_eq!(
+        claimed(UsbHost::Linux, Accessible, &stlink, "usb:free"),
+        None
+    );
+    assert_eq!(
+        claimed(UsbHost::Other, Accessible, &stlink, "usb:free"),
+        None
+    );
+    // A J-Link keeps no claim, on Windows too
+    let jlink = listed(&probe_rs::probe::jlink::JLinkFactory);
+    for host in [UsbHost::Windows, UsbHost::Linux] {
+        assert_eq!(claimed(host, Accessible, &jlink, "usb:free"), None);
+    }
+}
+
+// Location decides when the listing has one (a short serial is listed as
+// hex, so it never equals the device's own), else the serial
+#[test]
+fn a_usb_device_is_the_listed_probe_by_location_else_by_serial() {
+    let usb = |product_id, location, serial| UsbIdentity {
+        vendor_id: 0x0483,
+        product_id,
+        location,
+        serial,
+    };
+    let (here, moved, other_bus) = (Some(("1", 7)), Some(("1", 8)), Some(("2", 7)));
+    let device = usb(0x374e, here, Some("SHORT"));
+    let hex = Some("53484f5254");
+    for (listed, same) in [
+        (usb(0x374e, here, Some("SHORT")), true),
+        (usb(0x374e, here, hex), true),
+        (usb(0x374e, here, None), true),
+        (usb(0x374e, moved, Some("SHORT")), false),
+        (usb(0x374e, other_bus, Some("SHORT")), false),
+        (usb(0x374b, here, Some("SHORT")), false),
+        (usb(0x374e, None, Some("SHORT")), true),
+        (usb(0x374e, None, hex), false),
+        (usb(0x374e, None, None), false),
+        (usb(0x374b, None, Some("SHORT")), false),
+    ] {
+        assert_eq!(is_listed_probe(listed, device), same, "{listed:?}");
+    }
+    let foreign = UsbIdentity {
+        vendor_id: 0x0d28,
+        ..device
+    };
+    assert!(!is_listed_probe(foreign, device));
 }
 
 #[test]

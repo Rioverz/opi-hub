@@ -198,12 +198,12 @@ impl fmt::Display for FolderRefusal {
                 } else {
                     write!(
                         formatter,
-                        "{path}, a folder on the path to a file opi-hub reads, is {reason}, \
-                         so opi-hub will not use it. "
+                        "{path}, a folder on the path to the file, is {reason}, \
+                         so the file will not be used. "
                     )?;
                     "another path"
                 };
-                // Only open rights are fixed by rights, not a link or an owner
+                // A refused link depends on the rights of the folder holding it
                 if matches!(reason, EntryReason::Rights(_)) {
                     write!(formatter, "Fix the rights of {path}, or choose {other}.")
                 } else {

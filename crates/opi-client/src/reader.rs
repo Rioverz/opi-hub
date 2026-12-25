@@ -465,12 +465,10 @@ fn answer(response: RpcResponse) -> Reply {
     else {
         return Ok(response.result.unwrap_or(Value::Null));
     };
-    // Raw data kept when it or any member did not parse
-    let (data, raw_data) = match data.map(|raw| (RpcErrorData::read_lenient(&raw), raw)) {
+    let (data, raw_data) = match data.map(|raw| (RpcErrorData::deserialize(&raw), raw)) {
         None => (None, None),
-        Some((Some((data, false)), _)) => (Some(Box::new(data)), None),
-        Some((Some((data, true)), raw)) => (Some(Box::new(data)), Some(raw)),
-        Some((None, raw)) => (None, Some(raw)),
+        Some((Ok(data), _)) => (Some(Box::new(data)), None),
+        Some((Err(_), raw)) => (None, Some(raw)),
     };
     Err(ClientError::Hub {
         code: ErrorCode::from(code),

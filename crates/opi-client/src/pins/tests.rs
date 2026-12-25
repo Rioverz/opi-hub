@@ -1,12 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use opi_crash::private::{FolderKind, PrivateFolder};
+use opi_crash::private::{EntryReason, FolderKind, FolderRefusal, PrivateFolder};
 use opi_identity::Fingerprint;
 use opi_protocol::HostOs;
 use tempfile::TempDir;
 
 use super::{
-    CLIENT_PINS_FILE, read_store, same_key_file, save_pin, save_pin_on, saved_pin, saved_pin_on,
+    CLIENT_PINS_FILE, pin_store, read_store, refused_store, same_key_file, save_pin, save_pin_on,
+    saved_pin, saved_pin_on,
 };
 
 const KEY_FILE: &str = r"C:\Users\user\access.key";
@@ -149,4 +150,78 @@ fn a_state_folder_below_a_file_is_a_store_error_not_no_pin() {
         matches!(&saved, Err(crate::AccessError::PinStore { .. })),
         "{saved:?}"
     );
+}
+
+// The pins never move, so no text about them names another folder
+#[test]
+fn a_refused_folder_above_the_pins_is_named_with_its_reason_and_no_advice() {
+    const OTHER_OWNER: u32 = u32::MAX - 1;
+    let pins = Path::new(CLIENT_PINS_FILE);
+    let owned = format!("owned by user id {OTHER_OWNER}");
+    for (reason, shown) in [
+        (EntryReason::Rights(0o777), "open to other accounts"),
+        (EntryReason::Link, "a link"),
+        (EntryReason::Owner(OTHER_OWNER), owned.as_str()),
+    ] {
+        let refusal = FolderRefusal::Parent {
+            kind: Some(FolderKind::State),
+            path: PathBuf::from("above"),
+            reason,
+        };
+        assert_eq!(
+            refused_store(pins, refusal).to_string(),
+            format!(
+                "cannot use the saved opi-hub pins at {CLIENT_PINS_FILE}: above, a folder above \
+                 it, is {shown}; the client sent nothing."
+            )
+        );
+    }
+}
+
+// Every other refusal of the pins folder keeps the text of the refusal
+#[test]
+fn a_refused_pins_folder_keeps_the_refusal_s_own_text() {
+    let pins = Path::new(CLIENT_PINS_FILE);
+    let path = || PathBuf::from("state");
+    let refusals: [fn(PathBuf) -> FolderRefusal; 3] = [
+        |path| FolderRefusal::Entry {
+            kind: Some(FolderKind::State),
+            path,
+            reason: EntryReason::Link,
+        },
+        |path| FolderRefusal::Owner {
+            kind: FolderKind::State,
+            path,
+            owner: 1,
+            you: 2,
+        },
+        |_| FolderRefusal::Io(std::io::Error::from_raw_os_error(13)),
+    ];
+    for refusal in refusals {
+        assert_eq!(
+            refused_store(pins, refusal(path())).to_string(),
+            pin_store(pins, refusal(path()).into()).to_string()
+        );
+    }
+}
+
+// Reading and saving a pin both name the open folder above
+#[cfg(unix)]
+#[test]
+fn a_pin_below_an_open_folder_is_neither_read_nor_saved() {
+    let root = tempfile::tempdir().unwrap();
+    let open = root.path().join("open");
+    let state = open.join("state");
+    PrivateFolder::check(&state, FolderKind::State).unwrap();
+    opi_crash::test_support::set_mode(&open, 0o777).unwrap();
+    let text = format!(
+        "cannot use the saved opi-hub pins at {}: {}, a folder above it, is open to other \
+         accounts; the client sent nothing.",
+        state.join(CLIENT_PINS_FILE).display(),
+        open.display()
+    );
+    let read = saved_pin_on(HostOs::Linux, &state, Path::new(KEY_FILE)).unwrap_err();
+    assert_eq!(read.to_string(), text);
+    let saved = save_pin_on(HostOs::Linux, &state, KEY_FILE, pin("aa")).unwrap_err();
+    assert_eq!(saved.to_string(), text);
 }

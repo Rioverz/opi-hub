@@ -7902,37 +7902,3 @@ fn rtt_down_channels_may_be_absent_or_empty() {
     assert_eq!(read.down_channels, Some(Vec::new()));
     assert_eq!(serde_json::to_value(&read).unwrap(), empty);
 }
-
-// Lenient error data drops only the members that do not read alone,
-// and says a member was dropped; data that is no object reads as None
-#[test]
-fn lenient_error_data_drops_only_its_bad_members() {
-    use serde_json::json;
-    let good = json!({"code": "x", "action": "stop", "target_state_uncertain": false});
-    let whole: RpcErrorData = serde_json::from_value(good.clone()).unwrap();
-    assert_eq!(
-        RpcErrorData::read_lenient(&good),
-        Some((whole.clone(), false))
-    );
-    let mut bad = good.clone();
-    bad["address"] = json!("bad");
-    assert_eq!(
-        RpcErrorData::read_lenient(&bad),
-        Some((whole.clone(), true))
-    );
-    bad["completed_bytes"] = json!("many");
-    assert_eq!(
-        RpcErrorData::read_lenient(&bad),
-        Some((whole.clone(), true))
-    );
-    // A known member of the wrong type is dropped like any other
-    let wrong_code = json!({"code": 5, "action": "stop", "target_state_uncertain": false});
-    let (read, dropped) = RpcErrorData::read_lenient(&wrong_code).unwrap();
-    assert!(dropped);
-    assert_eq!(read.code, None);
-    assert_eq!(read.action, Some(Lenient::Known(ErrorAction::Stop)));
-    assert_eq!(read.target_state_uncertain, Some(false));
-    for not_an_object in [json!("text"), json!([1])] {
-        assert_eq!(RpcErrorData::read_lenient(&not_an_object), None);
-    }
-}

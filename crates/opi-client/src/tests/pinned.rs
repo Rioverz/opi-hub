@@ -362,6 +362,14 @@ fn unsafe_at(path: PathBuf, reason: UnsafeReason) -> String {
     whole(&ClientError::Access(AccessError::Unsafe { path, reason }))
 }
 
+#[cfg(unix)]
+fn unsafe_parent_at(path: PathBuf, reason: EntryReason) -> String {
+    whole(&ClientError::Access(AccessError::UnsafeParent {
+        path,
+        reason,
+    }))
+}
+
 // Real hub serving TLS with the access it wrote to its run folder
 pub(super) async fn tls_hub() -> (tempfile::TempDir, PrivateFolder, opi_hub::HubServerTask) {
     let dir = tempfile::tempdir().unwrap();
@@ -879,9 +887,10 @@ async fn an_open_folder_without_sticky_on_the_path_gives_unsafe_naming_it() {
     write_key(&run, TOKEN, &key.pem);
     set_mode(&open, 0o777).unwrap();
     let (error, dials) = refused_before_dial(run.path()).await;
+    // Whole mode, with the folder type bit
     assert_eq!(
         whole(&error),
-        unsafe_at(open, UnsafeReason::WritableByOther)
+        unsafe_parent_at(open, EntryReason::Rights(0o40777))
     );
     assert_eq!(dials, 0);
 }
@@ -940,7 +949,7 @@ async fn a_link_in_an_open_folder_on_the_run_path_gives_unsafe() {
     let link = sticky.join("link");
     std::os::unix::fs::symlink(&real, &link).unwrap();
     let (error, dials) = refused_before_dial(&link.join("run")).await;
-    assert_eq!(whole(&error), unsafe_at(link, UnsafeReason::Link));
+    assert_eq!(whole(&error), unsafe_parent_at(link, EntryReason::Link));
     assert_eq!(dials, 0);
 }
 
@@ -1024,11 +1033,6 @@ fn each_folder_refusal_maps_to_its_reason_or_unreadable() {
         path: key_path.clone(),
         reason,
     };
-    let parent = |reason| FolderRefusal::Parent {
-        kind: None,
-        path: key_path.clone(),
-        reason,
-    };
     let owner = FolderRefusal::Owner {
         kind: FolderKind::Run,
         path: key_path.clone(),
@@ -1053,8 +1057,6 @@ fn each_folder_refusal_maps_to_its_reason_or_unreadable() {
             entry(EntryReason::NoAccessLists),
             UnsafeReason::WritableByOther,
         ),
-        (parent(EntryReason::Link), UnsafeReason::Link),
-        (parent(EntryReason::Owner(1)), UnsafeReason::WritableByOther),
     ] {
         let mapped = refused_file(refusal, &key_path);
         assert_eq!(whole(&mapped), unsafe_at(key_path.clone(), reason));
@@ -1066,6 +1068,36 @@ fn each_folder_refusal_maps_to_its_reason_or_unreadable() {
             if *path == key_path && source.kind() == io::ErrorKind::NotFound),
         "{mapped:?}"
     );
+}
+
+// Only open rights are fixed by rights, a link or an owner is not
+#[test]
+fn a_refused_folder_above_the_run_folder_gets_the_advice_its_reason_allows() {
+    const OTHER_OWNER: u32 = u32::MAX - 1;
+    let owned = format!("owned by user id {OTHER_OWNER}");
+    for (reason, shown, step) in [
+        (EntryReason::Link, "a link", "Set"),
+        (EntryReason::Owner(OTHER_OWNER), owned.as_str(), "Set"),
+        (
+            EntryReason::Rights(0o777),
+            "open to other accounts",
+            "Fix the rights of above, or set",
+        ),
+    ] {
+        let refusal = FolderRefusal::Parent {
+            kind: Some(FolderKind::Run),
+            path: PathBuf::from("above"),
+            reason,
+        };
+        assert_eq!(
+            refused_file(refusal, Path::new(SHOWN_PATH)).to_string(),
+            format!(
+                "above, a folder above the opi-hub run folder, is {shown}, so the client will not \
+                 use the run folder. {step} OPI_HUB_DATA_DIR to another folder and start opi-hub \
+                 again."
+            )
+        );
+    }
 }
 
 // Key and record Debug hide the token

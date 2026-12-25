@@ -271,6 +271,10 @@ fn certificate_pin(path: &Path) -> Result<Fingerprint, ClientError> {
 fn named_form(error: AccessError) -> AccessError {
     match error {
         AccessError::Unsafe { path, reason } => AccessError::NamedUnsafe { path, reason },
+        AccessError::UnsafeParent { path, reason } => AccessError::NamedUnsafe {
+            path,
+            reason: unsafe_reason(reason),
+        },
         error @ (AccessError::Unreadable { .. }
         | AccessError::Refused { .. }
         | AccessError::NotTheHub { .. }
@@ -323,12 +327,11 @@ fn refused_access(refusal: FolderRefusal, key_path: &Path) -> AccessError {
             path,
             reason: UnsafeReason::WritableByOther,
         },
-        FolderRefusal::Entry { path, reason, .. } | FolderRefusal::Parent { path, reason, .. } => {
-            AccessError::Unsafe {
-                path,
-                reason: unsafe_reason(reason),
-            }
-        }
+        FolderRefusal::Entry { path, reason, .. } => AccessError::Unsafe {
+            path,
+            reason: unsafe_reason(reason),
+        },
+        FolderRefusal::Parent { path, reason, .. } => AccessError::UnsafeParent { path, reason },
     }
 }
 

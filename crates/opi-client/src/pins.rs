@@ -96,7 +96,7 @@ fn saved_pin_on(
         Err(FolderRefusal::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(None);
         }
-        Err(refusal) => return Err(pin_store(&store_path, refusal.into())),
+        Err(refusal) => return Err(refused_store(&store_path, refusal)),
     };
     let Some(store) = read_store(&folder, &store_path)? else {
         return Ok(None);
@@ -127,7 +127,7 @@ fn save_pin_on(
 ) -> Result<(), AccessError> {
     let store_path = state_dir.join(CLIENT_PINS_FILE);
     let folder = PrivateFolder::check(state_dir, FolderKind::State)
-        .map_err(|refusal| pin_store(&store_path, refusal.into()))?;
+        .map_err(|refusal| refused_store(&store_path, refusal))?;
     let lock_path = state_dir.join(CLIENT_PINS_LOCK);
     let Some(_lock) =
         lock_kept(&folder, CLIENT_PINS_LOCK).map_err(|error| pin_store(&lock_path, error))?
@@ -187,6 +187,17 @@ pub(crate) fn pin_store(path: &Path, source: io::Error) -> AccessError {
         path: path.to_path_buf(),
         source: Arc::new(source),
     }
+}
+
+// Refused pin folder, no advice to choose another (the pins never move)
+fn refused_store(path: &Path, refusal: FolderRefusal) -> AccessError {
+    let source = if let FolderRefusal::Parent { path, reason, .. } = &refusal {
+        let shown = format!("{}, a folder above it, is {reason}", path.display());
+        io::Error::new(io::ErrorKind::PermissionDenied, shown)
+    } else {
+        refusal.into()
+    };
+    pin_store(path, source)
 }
 
 #[cfg(test)]

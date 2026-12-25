@@ -163,16 +163,13 @@ pub(crate) fn mapped(facts: HandleFacts) -> io::Result<Facts> {
     } else {
         EntryKind::File
     };
-    let owner = account_of(&facts.owner, &user);
     let entries: Option<Vec<AccessEntry>> = facts.access_list.map(|list| {
         list.iter()
             .map(|ace| AccessEntry {
-                account: match &ace.sid {
-                    // Grants access to the owner and no one else
-                    Some(sid) if sid.is_owner_rights() => owner,
-                    Some(sid) => account_of(sid, &user),
-                    None => Account::Other(UNREAD_ACCOUNT),
-                },
+                account: ace
+                    .sid
+                    .as_ref()
+                    .map_or(Account::Other(UNREAD_ACCOUNT), |sid| account_of(sid, &user)),
                 access: match ace.kind {
                     AceKind::Allow => EntryAccess::Allow,
                     AceKind::Deny => EntryAccess::Deny,
@@ -184,6 +181,8 @@ pub(crate) fn mapped(facts: HandleFacts) -> io::Result<Facts> {
             })
             .collect()
     });
+    // Owner numbered after the entries
+    let owner = account_of(&facts.owner, &user);
     // Own entry of the owner is not others access
     let bits = access_bits_of(entries.as_deref(), kind == EntryKind::Folder, Some(owner));
     Ok(Facts {
@@ -245,10 +244,10 @@ pub(crate) fn rename_at(folder: &Folder, from: &OsStr, to: &OsStr) -> io::Result
     opi_os_security::rename_at(folder, from, to)
 }
 
-/// Sync the folder and say whether a sync was made
-pub(crate) fn sync_folder(folder: &Folder) -> io::Result<bool> {
-    opi_os_security::sync_folder(folder)?;
-    Ok(true)
+// No folder sync: needs MoveFileExW with MOVEFILE_REPLACE_EXISTING
+// and MOVEFILE_WRITE_THROUGH, a Windows API dependency not added
+pub(crate) fn sync_folder(_: &Folder) -> io::Result<bool> {
+    Ok(false)
 }
 
 pub(crate) fn names(folder: &Folder) -> io::Result<Vec<OsString>> {

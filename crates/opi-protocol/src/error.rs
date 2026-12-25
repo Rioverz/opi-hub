@@ -961,31 +961,6 @@ pub struct RpcErrorData {
     pub other: Map<String, Value>,
 }
 
-impl RpcErrorData {
-    /// Read error data, dropping only the members that do not parse
-    ///
-    /// The flag says a member was dropped
-    /// None when the data is not an object
-    pub fn read_lenient(raw: &Value) -> Option<(Self, bool)> {
-        if let Ok(data) = Self::deserialize(raw) {
-            return Some((data, false));
-        }
-        let members = raw.as_object()?;
-        let kept: Map<String, Value> = members
-            .iter()
-            .filter(|(name, value)| {
-                let alone = Map::from_iter([((*name).clone(), (*value).clone())]);
-                Self::deserialize(&Value::Object(alone)).is_ok()
-            })
-            .map(|(name, value)| (name.clone(), value.clone()))
-            .collect();
-        let dropped = kept.len() < members.len();
-        Self::deserialize(&Value::Object(kept))
-            .ok()
-            .map(|data| (data, dropped))
-    }
-}
-
 /// Progress last forwarded before flash ended uncertain
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlashLastProgress {

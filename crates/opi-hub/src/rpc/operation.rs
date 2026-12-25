@@ -722,7 +722,7 @@ pub(super) fn names_record(
 }
 
 // Action line of a flash call, its record file when one was kept
-pub(super) fn send_flash_line(
+fn send_flash_line(
     state: &RpcState,
     method: Method,
     session: SessionId,

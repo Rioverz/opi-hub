@@ -1,1 +1,0 @@
-A `flash.program` call, a GDB `load` or a GDB `vFlashErase` that the session refuses now writes a refused `flash_program` or `flash_erase` line to the action log, as a refused `flash.erase` call does. They used to write no line.

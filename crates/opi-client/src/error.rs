@@ -3,9 +3,10 @@
 use std::error::Error;
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use opi_crash::private::EntryReason;
 use opi_identity::Fingerprint;
 use opi_protocol::{
     ErrorAction, ErrorCode, HubStopCause, Lenient, Method, MutationRefusal, RpcErrorData,
@@ -23,7 +24,7 @@ pub enum ClientError {
         message: String,
         /// Error data (None when absent or unreadable)
         data: Option<Box<RpcErrorData>>,
-        /// Raw error data (kept when the data or any member was unreadable)
+        /// Raw error data (kept only when unreadable)
         raw_data: Option<Value>,
     },
     /// Socket failure or unreadable frame or result
@@ -78,6 +79,14 @@ pub enum AccessError {
         path.display()
     )]
     Unsafe { path: PathBuf, reason: UnsafeReason },
+    /// Folder or link above the run folder not safe
+    #[error(
+        "{}, a folder above the opi-hub run folder, is {reason}, so the client will not use the run folder. {} \
+         OPI_HUB_DATA_DIR to another folder and start opi-hub again.",
+        path.display(),
+        parent_step(path, *reason)
+    )]
+    UnsafeParent { path: PathBuf, reason: EntryReason },
     /// Token refused on both tries
     #[error(
         "opi-hub at {url} did not accept the key from {}. The key may belong to a different hub, or the \
@@ -183,6 +192,15 @@ impl fmt::Display for UnsafeReason {
             Self::Link => "a link another account could have made",
             Self::NotPlainFile => "not a plain file",
         })
+    }
+}
+
+// First step for a refused parent folder (only open rights can be fixed)
+fn parent_step(path: &Path, reason: EntryReason) -> String {
+    if matches!(reason, EntryReason::Rights(_)) {
+        format!("Fix the rights of {}, or set", path.display())
+    } else {
+        "Set".to_owned()
     }
 }
 

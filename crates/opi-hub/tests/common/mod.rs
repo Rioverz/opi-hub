@@ -162,7 +162,7 @@ pub fn entry_refusal(path: &Path, kind: Option<&str>, reason: &str) -> String {
     )
 }
 
-/// Refusal line of a link or folder above the run folder as the hub prints it
+/// Refusal line of a folder above the run folder as the hub prints it
 #[allow(dead_code, reason = "not every opi-hub test file reads a refusal")]
 pub fn parent_refusal(path: &Path, reason: &str) -> String {
     let path = path.display();

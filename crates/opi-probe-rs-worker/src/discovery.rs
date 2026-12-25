@@ -19,6 +19,9 @@ const WINDOWS_ACCESS_DENIED: u32 = 5;
 // Linux ENOENT (nusb listing on host without /sys/bus/usb/devices)
 const LINUX_NO_SUCH_FILE: u32 = 2;
 
+// Interface probe-rs opens on an ST-LINK (its listing names none)
+const STLINK_INTERFACE: u8 = 0;
+
 // Select listed probe this worker was started for (exactly one)
 pub(crate) fn select_one(
     listed: Vec<DebugProbeInfo>,
@@ -108,14 +111,7 @@ pub(crate) fn discover(held: &[String]) -> Result<(), Box<dyn std::error::Error>
             let probe = &item.info;
             let usb_info = usb_probe(probe)?;
             let selector = usb_selector(usb_info);
-            let interface = claimed_interface(
-                host,
-                item.accessibility,
-                probe.is_probe_type::<CmsisDapFactory>() && !usb_info.is_hid_interface,
-                usb_info.interface,
-                &selector,
-                held,
-            );
+            let interface = claimed_interface(host, item.accessibility, probe, &selector, held);
             let connection_state = match interface {
                 Some(interface) => claim(host, usb_info, interface, &usb),
                 None => listed_state(item.accessibility),
@@ -169,21 +165,49 @@ impl UsbHost {
     }
 }
 
-// Interface to claim for busy check: accessible, unheld CMSIS-DAP bulk
+// Interface to claim for busy and driver check (accessible, unheld probe)
+// CMSIS-DAP bulk, and ST-LINK on Windows (only there the driver can be wrong)
 // HID-only probe never opened (HID allows second opener, proves nothing)
 pub(crate) fn claimed_interface(
     host: UsbHost,
     access: Accessibility,
-    cmsis_dap_v2: bool,
-    interface: Option<u8>,
+    probe: &DebugProbeInfo,
     selector: &str,
     held: &[String],
 ) -> Option<u8> {
     let claimable = host != UsbHost::Other
         && matches!(access, Accessibility::Accessible)
-        && cmsis_dap_v2
         && !held.iter().any(|probe| probe == selector);
+    let usb = usb_probe(probe)?;
+    let interface = if probe.is_probe_type::<CmsisDapFactory>() {
+        usb.interface.filter(|_| !usb.is_hid_interface)
+    } else if host == UsbHost::Windows && probe.is_probe_type::<StLinkFactory>() {
+        Some(STLINK_INTERFACE)
+    } else {
+        None
+    };
     interface.filter(|_| claimable)
+}
+
+// What tells one USB device from another
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct UsbIdentity<'a> {
+    pub(crate) vendor_id: u16,
+    pub(crate) product_id: u16,
+    // Bus and address
+    pub(crate) location: Option<(&'a str, u8)>,
+    pub(crate) serial: Option<&'a str>,
+}
+
+// Whether device is the listed probe
+// Location first: the listing rewrites short ST-LINK serials as hex
+pub(crate) fn is_listed_probe(probe: UsbIdentity<'_>, device: UsbIdentity<'_>) -> bool {
+    probe.vendor_id == device.vendor_id
+        && probe.product_id == device.product_id
+        && match probe.location {
+            Some(_) => probe.location == device.location,
+            None => probe.serial == device.serial,
+        }
 }
 
 // Claim probe interface and release at once (no transfer, no retry)
@@ -194,10 +218,23 @@ pub(crate) fn claim(
     interface: u8,
     usb: &[nusb::DeviceInfo],
 ) -> &'static str {
+    let listed = UsbIdentity {
+        vendor_id: probe.vendor_id,
+        product_id: probe.product_id,
+        location: probe
+            .usb_location
+            .as_ref()
+            .map(|(bus_id, address)| (bus_id.as_str(), *address)),
+        serial: probe.serial_number.as_deref(),
+    };
     let mut devices = usb.iter().filter(|device| {
-        device.vendor_id() == probe.vendor_id
-            && device.product_id() == probe.product_id
-            && device.serial_number() == probe.serial_number.as_deref()
+        let device = UsbIdentity {
+            vendor_id: device.vendor_id(),
+            product_id: device.product_id(),
+            location: Some((device.bus_id(), device.device_address())),
+            serial: device.serial_number(),
+        };
+        is_listed_probe(listed, device)
     });
     let (Some(device), None) = (devices.next(), devices.next()) else {
         return listed_state(Accessibility::Accessible);
