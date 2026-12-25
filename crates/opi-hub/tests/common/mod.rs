@@ -162,21 +162,6 @@ pub fn entry_refusal(path: &Path, kind: Option<&str>, reason: &str) -> String {
     )
 }
 
-/// Refusal line of a link or folder above the run folder as the hub prints it
-#[allow(dead_code, reason = "not every opi-hub test file reads a refusal")]
-pub fn parent_refusal(path: &Path, reason: &str) -> String {
-    let path = path.display();
-    // A link has no rights to fix
-    let advice = match reason {
-        "a link" => "Choose".to_owned(),
-        _ => format!("Fix the rights of {path}, or choose"),
-    };
-    format!(
-        "opi-hub: {path}, a folder above the run folder, is {reason}, so opi-hub will not use \
-         the run folder. {advice} another folder with --data-dir.\n"
-    )
-}
-
 /// Wait for a dial to the built opi-hub to end
 #[allow(dead_code, reason = "not every opi-hub test file dials the hub")]
 pub const DIAL_WAIT: Duration = Duration::from_secs(5);

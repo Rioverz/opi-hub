@@ -666,14 +666,6 @@ class FailedFullRunTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("HUB MOCK LINUX INNER FAILED") and "failed ['b::t_fail']" in line
                             for line in self.lines), self.lines)
 
-    @staticmethod
-    def _plain_folder_mode() -> int:
-        """The mode a plain new folder gets in the temp folder"""
-        with tempfile.TemporaryDirectory() as parent:
-            plain = Path(parent, "plain")
-            plain.mkdir()
-            return plain.stat().st_mode & 0o777
-
     def _hub_case_folders(self, *, linux: bool) -> tuple[list[Path], list[int]]:
         """The folders the hub-start cases hand the hub, and each one's
         nearest existing parent's mode when it was handed"""
@@ -709,21 +701,25 @@ class FailedFullRunTests(unittest.TestCase):
             mock.workspace_suite(linux=linux)
         return folders, modes
 
-    def test_the_hub_start_folders_share_a_private_temp_root_removed_after(self) -> None:
-        for linux in (True, False):
-            with self.subTest(linux=linux):
-                folders, modes = self._hub_case_folders(linux=linux)
-                self.assertEqual(len(folders), 3)
-                roots = {folder.relative_to(tempfile.gettempdir()).parts[0] for folder in folders}
-                self.assertEqual(len(roots), 1)
-                root = Path(tempfile.gettempdir(), roots.pop())
-                self.assertEqual([folder.relative_to(root).parts[0] for folder in folders],
-                                 ["hub-smoke", "hub-sigint-stop", "hub-state-lock"])
-                self.assertEqual(modes, [0o700 if linux else self._plain_folder_mode()] * 3)
-                for folder in folders:
-                    self.assertFalse(folder.is_relative_to(mock.spawn_boundary.TARGET))
-                self.assertFalse(root.exists())
-                self.assertIsNone(mock.hub_case_root)
+    def test_on_linux_inner_the_hub_start_folders_share_a_private_temp_root_removed_after(self) -> None:
+        folders, modes = self._hub_case_folders(linux=True)
+        self.assertEqual(len(folders), 3)
+        roots = {folder.relative_to(tempfile.gettempdir()).parts[0] for folder in folders}
+        self.assertEqual(len(roots), 1)
+        root = Path(tempfile.gettempdir(), roots.pop())
+        self.assertEqual([folder.relative_to(root).parts[0] for folder in folders],
+                         ["hub-smoke", "hub-sigint-stop", "hub-state-lock"])
+        self.assertEqual(modes, [0o700] * 3)
+        for folder in folders:
+            self.assertFalse(folder.is_relative_to(mock.spawn_boundary.TARGET))
+        self.assertFalse(root.exists())
+        self.assertIsNone(mock.hub_case_root)
+
+    def test_off_linux_inner_the_hub_start_folders_stay_beside_the_build(self) -> None:
+        folders, _ = self._hub_case_folders(linux=False)
+        target = Path(os.path.abspath(mock.spawn_boundary.TARGET))
+        self.assertEqual([Path(os.path.abspath(folder)).relative_to(target).parts[0] for folder in folders],
+                         ["hub-smoke", "hub-sigint-stop", "hub-state-lock"])
 
     def test_a_failed_cargo_command_keeps_its_output_on_the_error(self) -> None:
         boundary = mock.spawn_boundary

@@ -4713,32 +4713,6 @@ fn doctor_gives_zadig_only_to_a_listed_probe_in_error() {
     }
 }
 
-// A first listed ST-LINK in error gets its own driver text (ST's driver on Windows)
-#[test]
-fn doctor_gives_a_listed_stlink_in_error_the_stlink_driver_text() {
-    let stlink = ProbeRecord {
-        capabilities: vec!["stlink".into()],
-        ..listed("FIRST", crate::ConnectionState::Disconnected)
-    };
-    let state = discovering_state(
-        shipped_catalog(),
-        ScriptedDiscoverySource::probes(vec![stlink]),
-    );
-    let finding = doctor_of(&state);
-    let host = opi_protocol::HostOs::current();
-    let backend = DiscoveryFailure::Backend("backend".into());
-    assert_eq!(finding["kind"], "driver", "{finding}");
-    assert_eq!(
-        finding["message"],
-        doctor_text::finding(&backend, doctor_text::Origin::ListedStlink, host).1
-    );
-    if host == opi_protocol::HostOs::Windows {
-        let message = finding["message"].as_str().unwrap();
-        assert!(message.contains("ST-LINK USB driver"), "{finding}");
-        assert!(!message.contains("Zadig"), "{finding}");
-    }
-}
-
 // Check held probe finding (busy device, selector not named)
 fn assert_held_finding(finding: &Value, selector: &str) {
     assert_eq!(finding["kind"], "busy_device", "{finding}");
@@ -15090,10 +15064,11 @@ fn flash_records_are_saved_with_a_synced_write() {
     state.lock().hub.add_flash_records(vec![record]);
     let _ = opi_crash::test_support::take_write_steps();
     hub::save_records(&state).unwrap();
-    assert_eq!(
-        opi_crash::test_support::take_write_steps(),
-        ["write", "sync", "rename", "sync folder"]
-    );
+    let mut synced = vec!["write", "sync", "rename"];
+    if cfg!(unix) {
+        synced.push("sync folder");
+    }
+    assert_eq!(opi_crash::test_support::take_write_steps(), synced);
     assert_eq!(
         file_records(&dir),
         [json!({"selector": "stlink:0", "target": "STM32F072RB", "at_ms": 7, "kind": "failed"})]

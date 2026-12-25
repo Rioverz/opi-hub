@@ -1,1 +1,0 @@
-When a folder above the hub's own folder is open to other accounts, owned by another account or a link, the hub now tells you to choose another folder, or to fix the rights if that helps. It used to say "Remove it and start again".

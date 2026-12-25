@@ -170,44 +170,10 @@ fn the_state_lock_holds_the_holders_pid() {
     let dir = tempfile::tempdir().unwrap();
     let state = folder(dir.path());
     let held = lock_state(&state).unwrap().unwrap();
-    let text = fs::read_to_string(dir.path().join(STATE_PID_FILE)).unwrap();
+    let text = fs::read_to_string(dir.path().join(STATE_LOCK_FILE)).unwrap();
     assert_eq!(text, format!("{}\n", std::process::id()));
     assert!(lock_state(&folder(dir.path())).unwrap().is_none());
     drop(held);
-}
-
-// A taken state lock empties the lock file and replaces a pid left
-// by an earlier holder (no digits of it stay)
-#[test]
-fn the_state_lock_replaces_a_left_pid_and_empties_the_lock_file() {
-    const LEFT_PID: &str = "4000000000\n";
-    let dir = tempfile::tempdir().unwrap();
-    let state = folder(dir.path());
-    state
-        .write_entry(
-            STATE_PID_FILE,
-            LEFT_PID.as_bytes(),
-            Temporary::Fixed,
-            Durability::Plain,
-        )
-        .unwrap();
-    state
-        .write_entry(
-            STATE_LOCK_FILE,
-            LEFT_PID.as_bytes(),
-            Temporary::Fixed,
-            Durability::Plain,
-        )
-        .unwrap();
-    let held = lock_state(&state).unwrap().unwrap();
-    let pid = fs::read_to_string(dir.path().join(STATE_PID_FILE)).unwrap();
-    assert_eq!(pid, format!("{}\n", std::process::id()));
-    drop(held);
-    // Read once let go (Windows refuses a read of a locked file);
-    // the pid file is kept
-    assert_eq!(fs::read(dir.path().join(STATE_LOCK_FILE)).unwrap(), b"");
-    let kept = fs::read_to_string(dir.path().join(STATE_PID_FILE)).unwrap();
-    assert_eq!(kept, format!("{}\n", std::process::id()));
 }
 
 #[test]

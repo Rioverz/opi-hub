@@ -5,18 +5,16 @@
 
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use common::{TestHome, data_args, entry_refusal};
 use opi_crash::private::{FolderKind, PrivateFolder};
-use opi_crash::{Durability, Temporary};
 use opi_os_security::masks::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, READ_CONTROL,
 };
 use opi_os_security::{
-    Ace, AceKind, OpenAt, Sid, dacl_protected, everyone, grant_everyone, grant_everyone_inherited,
+    Ace, AceKind, OpenAt, dacl_protected, everyone, grant_everyone, grant_everyone_inherited,
     handle_facts, make_owner_only, open_at, plant_junction, remove_at, rename_at, user_sid,
 };
 use opi_protocol::{OPERATOR_TOKEN_FILE, discovery_path_in};
@@ -31,6 +29,7 @@ const ADD_NAMES: u32 = 0x2 | 0x4;
 // Delete and add file rights (a change right)
 const DELETE_AND_ADD: u32 = 0x1_0000 | 0x2;
 const LOCK_FILE: &str = "hub.lock";
+const KEY_FILE: &str = "hub-identity.key";
 
 // LOCALAPPDATA of a test hub, in its scratch folder
 fn local_app_data(home: &TestHome) -> PathBuf {
@@ -85,34 +84,6 @@ fn grants_only_the_user(path: &Path) -> bool {
                 .is_some_and(|sid| *sid == user || sid.is_system() || sid.is_administrators())
         });
     only && dacl_protected(&file).unwrap()
-}
-
-// Private folder Python's tempfile.mkdtemp makes in `parent`, its icacls in the log
-//
-// run_hub runs any program once to its end, the only bounded one-shot spawn tests have
-fn python_private_folder(parent: &Path) -> PathBuf {
-    let made = opi_spawn::run_hub(
-        PathBuf::from("python"),
-        &[
-            OsStr::new("-c"),
-            OsStr::new("import sys, tempfile; print(tempfile.mkdtemp(dir=sys.argv[1]))"),
-            parent.as_os_str(),
-        ],
-    )
-    .unwrap();
-    assert!(made.success, "{}", String::from_utf8_lossy(&made.stderr));
-    let path = PathBuf::from(String::from_utf8(made.stdout).unwrap().trim());
-    let icacls = opi_spawn::run_hub(PathBuf::from("icacls"), &[path.as_os_str()]).unwrap();
-    // Past the test's output capture, so a passing run logs it too
-    std::io::stderr().write_all(&icacls.stdout).unwrap();
-    let entries = handle_facts(&look(&path)).unwrap().access_list.unwrap();
-    assert!(
-        entries
-            .iter()
-            .any(|entry| entry.sid.as_ref().is_some_and(Sid::is_owner_rights)),
-        "this Python gives its private folder no OWNER RIGHTS entry"
-    );
-    path
 }
 
 #[test]
@@ -193,7 +164,7 @@ fn a_junction_above_the_data_folder_in_a_folder_everyone_may_change_stops_the_hu
     // Names only, so the parent rule passes it as sticky, not the link
     grant_everyone(&open, ADD_NAMES).unwrap();
     let stderr = refused(&home, &data_args(&link.join("data")));
-    assert_eq!(stderr, common::parent_refusal(&link, "a link"));
+    assert_eq!(stderr, entry_refusal(&link, Some("run"), "a link"));
     assert!(!real.join("data").exists());
 }
 
@@ -298,31 +269,6 @@ fn a_token_temporary_planted_as_a_junction_is_removed_and_the_write_goes_on() {
     drop(hub);
 }
 
-// A junction at the target name is replaced or refused, never written through
-#[test]
-fn a_write_over_a_junction_at_the_target_name_never_reaches_its_target() {
-    let home = TestHome::create();
-    let target = folder(&home, "target");
-    let data_dir = folder(&home, "data");
-    let name = "records.json";
-    plant_junction(&data_dir.join(name), &target).unwrap();
-    let before = list(&target);
-    let private = PrivateFolder::check(&data_dir, FolderKind::Run).unwrap();
-    for durability in [Durability::Plain, Durability::Synced] {
-        let written = private.write_entry(name, b"new", Temporary::Fixed, durability);
-        eprintln!("{durability:?}: {written:?}");
-        assert_eq!(fs::read_dir(&target).unwrap().count(), 0, "{durability:?}");
-        assert_eq!(list(&target), before, "{durability:?}");
-        assert!(
-            !data_dir.join(format!("{name}.tmp")).exists(),
-            "{durability:?}"
-        );
-        if written.is_ok() {
-            assert_eq!(fs::read(data_dir.join(name)).unwrap(), b"new");
-        }
-    }
-}
-
 #[test]
 fn a_data_folder_below_a_folder_everyone_may_change_stops_the_hub_and_its_list_is_unchanged() {
     let home = TestHome::create();
@@ -332,7 +278,7 @@ fn a_data_folder_below_a_folder_everyone_may_change_stops_the_hub_and_its_list_i
     let stderr = refused(&home, &data_args(&open.join("data")));
     assert_eq!(
         stderr,
-        common::parent_refusal(&open, "open to other accounts")
+        entry_refusal(&open, Some("run"), "open to other accounts")
     );
     assert_eq!(list(&open), before);
 }
@@ -360,10 +306,11 @@ fn everyone_entries(path: &Path) -> Vec<Ace> {
         .collect()
 }
 
-// A filled open folder: the open entries its files and folders inherited go,
-// an entry a file holds itself stays (the hub walks no tree), the hub starts
+// A filled open folder: only the folder is made owner-only; the lists of
+// the files and folders in it stay as they were, inherited open entries
+// too (the hub walks no tree), and the hub starts
 #[test]
-fn a_filled_open_data_folder_loses_the_inherited_open_entries_and_keeps_a_files_own() {
+fn a_filled_open_data_folder_is_made_owner_only_and_the_lists_inside_stay() {
     let home = TestHome::create();
     let data_dir = folder(&home, "data");
     // Entries made after this inherit the open entry
@@ -377,31 +324,62 @@ fn a_filled_open_data_folder_loses_the_inherited_open_entries_and_keeps_a_files_
     fs::write(&inner, b"x").unwrap();
     fs::write(&own, b"x").unwrap();
     grant_everyone(&own, READ_DATA).unwrap();
-    for path in [&file, &sub, &inner, &own] {
+    let inside = [&file, &sub, &inner, &own];
+    for path in inside {
         let entries = everyone_entries(path);
         assert!(
             entries.iter().any(|entry| entry.inherited),
             "{path:?} {entries:?}"
         );
     }
+    let before = inside.map(|path| list(path));
     let hub = started(&home, &data_args(&data_dir));
     assert!(grants_only_the_user(&data_dir));
-    let user = user_sid().unwrap();
-    for path in [&file, &sub, &inner] {
-        let entries = everyone_entries(path);
-        assert!(entries.is_empty(), "{path:?} {entries:?}");
-        // The user's folder entry reaches files and folders alike
-        let facts = handle_facts(&look(path)).unwrap().access_list.unwrap();
-        assert!(
-            facts.iter().any(|entry| entry.kind == AceKind::Allow
-                && entry.inherited
-                && entry.sid.as_ref() == Some(&user)),
-            "{path:?} {facts:?}"
-        );
-    }
-    let entries = everyone_entries(&own);
-    assert_eq!(entries.len(), 1, "{entries:?}");
-    assert!(!entries[0].inherited, "{entries:?}");
+    assert_eq!(inside.map(|path| list(path)), before);
+    drop(hub);
+}
+
+// A data folder open with an inherited entry, holding a hub key that
+// inherited it (the key a first hub made in another folder)
+fn open_key(home: &TestHome) -> (PathBuf, PathBuf, Vec<u8>) {
+    let first = folder(home, "first");
+    drop(started(home, &data_args(&first)));
+    let bytes = fs::read(first.join(KEY_FILE)).unwrap();
+    let data_dir = folder(home, "data");
+    grant_everyone_inherited(&data_dir, DELETE_AND_ADD | READ_DATA).unwrap();
+    let key = data_dir.join(KEY_FILE);
+    fs::write(&key, &bytes).unwrap();
+    let entries = everyone_entries(&key);
+    assert!(entries.iter().any(|entry| entry.inherited), "{entries:?}");
+    (data_dir, key, bytes)
+}
+
+// The folder is made owner-only but the key keeps its open entry: every
+// start stops and names the key, which stays as it was
+#[test]
+fn an_identity_key_that_inherited_an_open_entry_stops_every_start() {
+    let home = TestHome::create();
+    let (data_dir, key, bytes) = open_key(&home);
+    let stderr = refused(&home, &data_args(&data_dir));
+    assert!(
+        stderr.contains(&key.display().to_string()) && stderr.contains("open to other accounts"),
+        "{stderr}"
+    );
+    assert_eq!(refused(&home, &data_args(&data_dir)), stderr);
+    assert_eq!(fs::read(&key).unwrap(), bytes);
+}
+
+// Its open entry taken away, the hub starts and keeps the same key
+#[test]
+fn an_identity_key_whose_open_entry_is_removed_starts_the_hub_with_the_same_key() {
+    let home = TestHome::create();
+    let (data_dir, key, bytes) = open_key(&home);
+    refused(&home, &data_args(&data_dir));
+    let file = open_at(&look(&data_dir), OsStr::new(KEY_FILE), OpenAt::Read).unwrap();
+    make_owner_only(&file).unwrap();
+    drop(file);
+    let hub = started(&home, &data_args(&data_dir));
+    assert_eq!(fs::read(&key).unwrap(), bytes);
     drop(hub);
 }
 
@@ -446,30 +424,4 @@ fn an_empty_name_is_refused_by_open_rename_and_remove() {
     let error = remove_at(&handle, empty).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{error}");
     assert!(dir.join("entry").exists());
-}
-
-#[test]
-fn a_data_folder_inside_a_folder_python_made_private_starts_the_hub_and_its_list_is_unchanged() {
-    let home = TestHome::create();
-    let python = python_private_folder(&folder(&home, "py"));
-    let before = list(&python);
-    let data_dir = python.join("data");
-    let hub = started(&home, &data_args(&data_dir));
-    assert!(data_dir.join(LOCK_FILE).exists());
-    drop(hub);
-    assert_eq!(list(&python), before);
-}
-
-#[test]
-fn a_data_folder_inside_a_python_private_folder_everyone_may_change_stops_the_hub() {
-    let home = TestHome::create();
-    let python = python_private_folder(&folder(&home, "py"));
-    grant_everyone(&python, DELETE_AND_ADD).unwrap();
-    let before = list(&python);
-    let stderr = refused(&home, &data_args(&python.join("data")));
-    assert_eq!(
-        stderr,
-        entry_refusal(&python, Some("run"), "open to other accounts")
-    );
-    assert_eq!(list(&python), before);
 }

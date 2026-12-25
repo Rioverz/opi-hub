@@ -146,12 +146,6 @@ pub enum FolderRefusal {
         path: PathBuf,
         reason: EntryReason,
     },
-    /// Folder or link above the checked folder or file
-    Parent {
-        kind: Option<FolderKind>,
-        path: PathBuf,
-        reason: EntryReason,
-    },
     OwnerOnly {
         step: OwnerOnlyStep,
         path: PathBuf,
@@ -186,30 +180,6 @@ impl fmt::Display for FolderRefusal {
                     " is {reason}, so opi-hub will not use it. Remove it and start again."
                 )
             }
-            Self::Parent { kind, path, reason } => {
-                let path = path.display();
-                let other = if let Some(kind) = kind {
-                    write!(
-                        formatter,
-                        "{path}, a folder above the {kind} folder, is {reason}, \
-                         so opi-hub will not use the {kind} folder. "
-                    )?;
-                    "another folder with --data-dir"
-                } else {
-                    write!(
-                        formatter,
-                        "{path}, a folder on the path to a file opi-hub reads, is {reason}, \
-                         so opi-hub will not use it. "
-                    )?;
-                    "another path"
-                };
-                // Only open rights are fixed by rights, not a link or an owner
-                if matches!(reason, EntryReason::Rights(_)) {
-                    write!(formatter, "Fix the rights of {path}, or choose {other}.")
-                } else {
-                    write!(formatter, "Choose {other}.")
-                }
-            }
             Self::OwnerOnly { step, path, error } => write!(
                 formatter,
                 "could not make the {step} {} owner-only: {error}",
@@ -224,7 +194,7 @@ impl std::error::Error for FolderRefusal {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) | Self::OwnerOnly { error, .. } => Some(error),
-            Self::Owner { .. } | Self::Entry { .. } | Self::Parent { .. } => None,
+            Self::Owner { .. } | Self::Entry { .. } => None,
         }
     }
 }
@@ -242,9 +212,7 @@ impl From<FolderRefusal> for io::Error {
             FolderRefusal::OwnerOnly { step, path, error } => {
                 io::Error::new(error.kind(), FolderRefusal::OwnerOnly { step, path, error })
             }
-            refusal @ (FolderRefusal::Owner { .. }
-            | FolderRefusal::Entry { .. }
-            | FolderRefusal::Parent { .. }) => {
+            refusal @ (FolderRefusal::Owner { .. } | FolderRefusal::Entry { .. }) => {
                 io::Error::new(io::ErrorKind::PermissionDenied, refusal.to_string())
             }
         }
@@ -667,7 +635,7 @@ impl PrivateFolder {
                     name,
                 });
             }
-            let refuse = |reason| FolderRefusal::Parent {
+            let refuse = |reason| FolderRefusal::Entry {
                 kind,
                 path: trail.walked.clone(),
                 reason,
@@ -850,7 +818,7 @@ impl PrivateFolder {
         } else {
             EntryReason::Owner(facts.owner)
         };
-        Err(FolderRefusal::Parent {
+        Err(FolderRefusal::Entry {
             kind,
             path: walked.to_path_buf(),
             reason,

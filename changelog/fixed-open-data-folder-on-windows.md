@@ -1,1 +1,1 @@
-On Windows, the hub now starts on a data folder that is already open to other accounts, and makes it owner-only. It used to stop with "Access is denied".
+On Windows, the hub now starts on a data folder that is already open to other accounts, and makes it owner-only. It used to stop with "Access is denied". Files already in the folder keep their rights, and a `hub-identity.key` that is open to other accounts still stops the start.

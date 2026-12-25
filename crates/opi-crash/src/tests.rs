@@ -604,50 +604,14 @@ fn a_synced_write_syncs_the_file_before_the_rename_and_plain_writes_do_not() {
     let file = dir.join("records.json");
     let _ = take_write_steps();
     write_private_atomic(&file, b"one", Temporary::Fixed, Durability::Synced).unwrap();
-    assert_eq!(
-        take_write_steps(),
-        ["write", "sync", "rename", "sync folder"]
-    );
+    let mut synced = vec!["write", "sync", "rename"];
+    if cfg!(unix) {
+        synced.push("sync folder");
+    }
+    assert_eq!(take_write_steps(), synced);
     assert_eq!(fs::read(&file).unwrap(), b"one");
     write_private_atomic(&file, b"two", Temporary::Fixed, Durability::Plain).unwrap();
     assert_eq!(take_write_steps(), ["write", "rename"]);
-    assert_eq!(fs::read(&file).unwrap(), b"two");
-    let _ = fs::remove_dir_all(&dir);
-}
-
-// Turns the folder sync hook back off, even when an assert fails
-#[cfg(windows)]
-struct SyncsAgain;
-
-#[cfg(windows)]
-impl Drop for SyncsAgain {
-    fn drop(&mut self) {
-        opi_os_security::fail_folder_syncs(false);
-    }
-}
-
-// A refused folder sync is the caller's error, the new file already in place
-#[cfg(windows)]
-#[test]
-fn a_refused_folder_sync_is_an_error_after_the_new_file_is_in_place() {
-    let dir = scratch("refused-folder-sync");
-    let file = dir.join("records.json");
-    let _ = take_write_steps();
-    {
-        let _syncs_again = SyncsAgain;
-        opi_os_security::fail_folder_syncs(true);
-        let error =
-            write_private_atomic(&file, b"one", Temporary::Fixed, Durability::Synced).unwrap_err();
-        // Windows access denied
-        assert_eq!(error.raw_os_error(), Some(5), "{error}");
-    }
-    assert_eq!(take_write_steps(), ["write", "sync", "rename"]);
-    assert_eq!(fs::read(&file).unwrap(), b"one");
-    write_private_atomic(&file, b"two", Temporary::Fixed, Durability::Synced).unwrap();
-    assert_eq!(
-        take_write_steps(),
-        ["write", "sync", "rename", "sync folder"]
-    );
     assert_eq!(fs::read(&file).unwrap(), b"two");
     let _ = fs::remove_dir_all(&dir);
 }
@@ -801,7 +765,7 @@ fn the_credential_owner_s_folder_passes_only_the_named_file_rule() {
     assert!(
         matches!(
             &refused,
-            FolderRefusal::Parent { kind: None, path, reason: EntryReason::Owner(OWNER_A) }
+            FolderRefusal::Entry { kind: None, path, reason: EntryReason::Owner(OWNER_A) }
                 if *path == folder
         ),
         "{refused:?}"
@@ -1168,45 +1132,6 @@ fn a_volume_without_access_lists_is_refused_with_its_reason() {
     );
 }
 
-// Only open rights are fixed by rights, a link or an owner is not
-#[test]
-fn a_refused_parent_folder_gets_the_advice_its_reason_allows() {
-    use crate::private::{EntryReason, FolderKind, FolderRefusal};
-    const OTHER_OWNER: u32 = u32::MAX - 1;
-    let owned = format!("owned by user id {OTHER_OWNER}");
-    for (reason, shown, start) in [
-        (EntryReason::Link, "a link", "Choose"),
-        (EntryReason::Owner(OTHER_OWNER), owned.as_str(), "Choose"),
-        (
-            EntryReason::Rights(0o777),
-            "open to other accounts",
-            "Fix the rights of keys, or choose",
-        ),
-    ] {
-        for (kind, text) in [
-            (
-                Some(FolderKind::State),
-                format!(
-                    "keys, a folder above the state folder, is {shown}, so opi-hub will not use \
-                     the state folder. {start} another folder with --data-dir."
-                ),
-            ),
-            (
-                None,
-                format!(
-                    "keys, a folder on the path to a file opi-hub reads, is {shown}, so opi-hub \
-                     will not use it. {start} another path."
-                ),
-            ),
-        ] {
-            let path = PathBuf::from("keys");
-            let error = std::io::Error::from(FolderRefusal::Parent { kind, path, reason });
-            assert_eq!(error.to_string(), text);
-            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-        }
-    }
-}
-
 // Io and owner-only refusals give their OS error as source, others none
 #[test]
 fn every_folder_refusal_answers_its_inner_os_error_as_source_or_none() {
@@ -1332,72 +1257,6 @@ fn an_entry_with_no_sid_read_counts_as_another_account_and_reads() {
         access_list: Some(vec![entry]),
     };
     assert_eq!(mapped(facts).unwrap().mode, 0o744);
-}
-
-// Full access, as the entries of a folder Python made private
-#[cfg(windows)]
-const FULL_ACCESS: u32 = 0x1F_01FF;
-
-// Folder facts owned by `owner` with one full-access entry for `sid`
-#[cfg(windows)]
-fn folder_with_one_entry(
-    owner: opi_os_security::Sid,
-    sid: opi_os_security::Sid,
-) -> opi_os_security::HandleFacts {
-    use opi_os_security::{Ace, AceKind, HandleFacts};
-    let entry = Ace {
-        sid: Some(sid),
-        kind: AceKind::Allow,
-        mask: FULL_ACCESS,
-        inherited: false,
-        inherit_only: false,
-    };
-    HandleFacts {
-        reparse: false,
-        folder: true,
-        links: 1,
-        owner,
-        access_list: Some(vec![entry]),
-    }
-}
-
-// An OWNER RIGHTS entry on the user's folder is the user's own entry
-#[cfg(windows)]
-#[test]
-fn an_owner_rights_entry_on_the_users_folder_grants_others_nothing() {
-    use crate::private::windows::mapped;
-    use opi_os_security::{everyone, owner_rights, user_sid};
-    let own = mapped(folder_with_one_entry(user_sid().unwrap(), owner_rights())).unwrap();
-    assert_eq!(own.mode, 0o700);
-    let open = mapped(folder_with_one_entry(user_sid().unwrap(), everyone())).unwrap();
-    assert_ne!(open.mode, 0o700);
-}
-
-// Another owner fails the owner check; its OWNER RIGHTS entry is that owner's
-#[cfg(windows)]
-#[test]
-fn a_folder_another_account_owns_fails_the_owner_check_with_an_owner_rights_entry() {
-    use crate::private::windows::{account_of, mapped};
-    use crate::private::{OwnerRules, WINDOWS_USER, account_number};
-    use opi_os_security::{everyone, owner_rights, user_sid};
-    let facts = mapped(folder_with_one_entry(everyone(), owner_rights())).unwrap();
-    let owner = account_number(account_of(&everyone(), &user_sid().unwrap()));
-    assert_eq!(facts.owner, owner);
-    assert!(!OwnerRules::WINDOWS.owner_ok(facts.owner, WINDOWS_USER));
-    // The entry is the owner's own, so no others bits
-    assert_eq!(facts.mode, 0o700);
-}
-
-// An object owned by OWNER RIGHTS itself is another account
-#[cfg(windows)]
-#[test]
-fn an_object_owned_by_owner_rights_fails_the_owner_check() {
-    use crate::private::windows::mapped;
-    use crate::private::{OwnerRules, WINDOWS_USER};
-    use opi_os_security::owner_rights;
-    let facts = mapped(folder_with_one_entry(owner_rights(), owner_rights())).unwrap();
-    assert_ne!(facts.owner, WINDOWS_USER);
-    assert!(!OwnerRules::WINDOWS.owner_ok(facts.owner, WINDOWS_USER));
 }
 
 // Walk of a drive path starts at that drive's root

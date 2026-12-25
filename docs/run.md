@@ -37,6 +37,8 @@ With no port or address, the hub takes the first free port of 8391 to 8399. An e
 
 On Linux and Windows the hub refuses a data folder that belongs to another account and refuses a planted link. A folder open to other accounts is made owner-only. On Windows it also refuses a folder whose parent other accounts may change, so pick one under your user profile.
 
+On Windows only the folder itself is made owner-only. The files already in it keep their rights, and the hub will not use a file it checks that is open to other accounts. An open `hub-identity.key` stops every start until you remove the file or take the other accounts' access away. Files the hub does not check stay as open as they were, and other accounts may still reach them by their full path.
+
 ## Re-attach after a link loss
 
 When the hub loses a session's probe link, it starts a new worker and repeats the session's attach once. A loose wire that comes back a second later still ends the session. To try more than once, set `recovery.reattach_tries` in `hub-config.json` in the data folder:

@@ -1024,11 +1024,6 @@ fn each_folder_refusal_maps_to_its_reason_or_unreadable() {
         path: key_path.clone(),
         reason,
     };
-    let parent = |reason| FolderRefusal::Parent {
-        kind: None,
-        path: key_path.clone(),
-        reason,
-    };
     let owner = FolderRefusal::Owner {
         kind: FolderKind::Run,
         path: key_path.clone(),
@@ -1053,8 +1048,6 @@ fn each_folder_refusal_maps_to_its_reason_or_unreadable() {
             entry(EntryReason::NoAccessLists),
             UnsafeReason::WritableByOther,
         ),
-        (parent(EntryReason::Link), UnsafeReason::Link),
-        (parent(EntryReason::Owner(1)), UnsafeReason::WritableByOther),
     ] {
         let mapped = refused_file(refusal, &key_path);
         assert_eq!(whole(&mapped), unsafe_at(key_path.clone(), reason));
