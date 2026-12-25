@@ -1,12 +1,20 @@
 """Self-tests for the hub-contracts check of the split linux-suite workflow:
 a green split passes, and each way a split can lose or double a program,
-a case, the identity or a job result reds it
+a case, the identity or a job result reds it. Also of ci/windows_skips.py,
+which holds the Windows run to its list of skipped tests
 
 Run from `opi-hub/tools`: `python3 -m unittest hub_tests.test_ci_split -v`
 """
 from __future__ import annotations
 
+import io
+import json
+import sys
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock as patch
 
 from . import ci_split, mock
 
@@ -16,31 +24,34 @@ NEEDS = {"build": {"result": "success"}, "tests": {"result": "success"}, "checks
 
 
 def log(group: str, programs: list[str], *, cases: dict[str, str] | None = None, identity: bool = False,
-        passed: bool = True) -> str:
+        passed: bool = True, host: str = "LINUX") -> str:
     lines = [f"HUB PROGRAMS {group}: {' '.join(programs)}"]
     lines += [f"HUB CASE {name}: {outcome} 1" for name, outcome in (cases or {}).items()]
     lines += ["HUB IDENTITY: worker 1"] if identity else []
     lines += [f"HUB TEST ok {program.rsplit(':', 1)[-1]} t" for program in programs]
-    lines += [f"HUB MOCK LINUX INNER TESTS: {len(programs)}"]
-    lines += ["HUB MOCK LINUX INNER PASS" if passed else "HUB MOCK LINUX INNER FAILED: exit 1, failed []"]
+    lines += [f"HUB MOCK {host} INNER TESTS: {len(programs)}"]
+    lines += [f"HUB MOCK {host} INNER PASS" if passed else f"HUB MOCK {host} INNER FAILED: exit 1, failed []"]
     return "\n".join(lines) + "\n"
 
 
-def green() -> dict[str, str]:
+def green(*, windows: bool = False) -> dict[str, str]:
     """One log per group, as the four test jobs print them"""
+    expected = ci_split.WINDOWS_CASES if windows else ci_split.EXPECTED_CASES
     logs = {}
     for group in mock.GROUPS:
         chosen = mock.group_programs(group, EVERY)
         rest = group == "rest"
-        cases = {case: "PASS" for case in ci_split.EXPECTED_CASES} if rest else None
-        logs[f"hub-{group}.log"] = log(group, chosen, cases=cases, identity=rest)
+        cases = {case: "PASS" for case in expected} if rest else None
+        logs[f"hub-{group}.log"] = log(group, chosen, cases=cases, identity=rest,
+                                     host="WINDOWS" if windows else "LINUX")
     return logs
 
 
 class CiSplitTests(unittest.TestCase):
     def assertRed(self, logs: dict[str, str], needs: dict | None = None, every: list[str] | None = None,
-                  reason: str = "") -> None:
-        found = ci_split.problems(NEEDS if needs is None else needs, EVERY if every is None else every, logs)
+                  reason: str = "", windows: bool = False) -> None:
+        found = ci_split.problems(NEEDS if needs is None else needs, EVERY if every is None else every, logs,
+                                  windows=windows)
         self.assertTrue(any(reason in problem for problem in found), found)
 
     def test_a_green_split_passes(self) -> None:
@@ -116,6 +127,123 @@ class CiSplitTests(unittest.TestCase):
 
     def test_the_counts_take_distinct_test_lines_and_sum_the_passed(self) -> None:
         self.assertEqual(ci_split.counts(green()), (len(EVERY), len(EVERY)))
+
+    def test_a_green_windows_split_passes_without_the_posix_cases(self) -> None:
+        self.assertEqual(ci_split.WINDOWS_CASES,
+                         ["discovery-before-ready", "readiness-smoke", "startup-failures", "two-shutdowns"])
+        self.assertEqual(ci_split.problems(NEEDS, EVERY, green(windows=True), windows=True), [])
+        self.assertEqual(ci_split.counts(green(windows=True)), (len(EVERY), len(EVERY)))
+
+    def test_a_windows_split_without_one_group_or_case_is_red(self) -> None:
+        for group in mock.GROUPS:
+            with self.subTest(group=group):
+                logs = green(windows=True)
+                del logs[f"hub-{group}.log"]
+                for program in mock.group_programs(group, EVERY):
+                    self.assertRed(logs, windows=True, reason=f"program {program} ran in 0 jobs")
+        for case in ci_split.WINDOWS_CASES:
+            with self.subTest(case=case):
+                logs = green(windows=True)
+                logs["hub-rest.log"] = logs["hub-rest.log"].replace(f"HUB CASE {case}: PASS 1\n", "")
+                self.assertRed(logs, windows=True, reason=f"case {case} printed []")
+
+    def test_logs_of_the_other_platform_are_red(self) -> None:
+        self.assertRed(green(), windows=True, reason="case state-lock is not expected from a test job")
+        self.assertRed(green(), windows=True, reason="has no HUB MOCK WINDOWS INNER PASS line")
+        self.assertRed(green(windows=True), reason="case state-lock printed []")
+        self.assertRed(green(windows=True), reason="has no HUB MOCK LINUX INNER PASS line")
+
+    def test_the_platform_option_picks_the_expected_logs(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            programs = Path(temp, "programs.txt")
+            programs.write_text("\n".join(EVERY), encoding="utf-8")
+            for name, text in green(windows=True).items():
+                Path(temp, name).write_text(text, encoding="utf-8")
+            logs = [str(path) for path in sorted(Path(temp).glob("*.log"))]
+            argv = ["--needs", json.dumps(NEEDS), "--programs", str(programs)]
+            for platform, code, verdict in (("windows", 0, "CI SPLIT PASS"), ("linux", 1, "CI SPLIT FAILED")):
+                with self.subTest(platform=platform), redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(ci_split.main(["--platform", platform, *argv, *logs]), code)
+                    self.assertEqual(out.getvalue().splitlines()[-1], verdict)
+
+
+class WindowsSkipsTests(unittest.TestCase):
+    """The list of skipped tests against cargo's output, as the Windows jobs print it"""
+
+    LISTED = ("     Running unittests src\\lib.rs (D:\\a\\target\\debug\\deps\\opi_x-0123456789abcdef.exe)\n"
+              "tests::a: test\ntests::b: test\n\n2 tests, 0 benchmarks\n"
+              "     Running tests\\shell.rs (D:\\a\\target\\debug\\deps\\shell-0123456789abcdef.exe)\n"
+              "tests::a: test\npanics: test\n\n2 tests, 0 benchmarks\n"
+              "   Doc-tests opi_x\nsrc\\lib.rs - f (line 3): test\n\n1 test, 0 benchmarks\n")
+    RAN = ("     Running unittests src\\lib.rs (D:\\a\\target\\debug\\deps\\opi_x-0123456789abcdef.exe)\n"
+           "test tests::a ... ok\ntest tests::b ... FAILED\n"
+           "     Running tests\\shell.rs (D:\\a\\target\\debug\\deps\\shell-0123456789abcdef.exe)\n"
+           "test tests::a ... ok\ntest panics - should panic ... ok\n"
+           "   Doc-tests opi_x\ntest src\\lib.rs - f (line 3) - compile ... ok\n")
+
+    def skips(self, text: str, *argv: str, ran: str = RAN) -> tuple[int, str]:
+        """Exit code and output of windows_skips.py with this list, on a list run and a test run"""
+        with tempfile.TemporaryDirectory() as temp:
+            listing, log = Path(temp, "windows-skips.txt"), Path(temp, "tests.log")
+            listing.write_text(text, encoding="utf-8")
+            log.write_bytes((self.LISTED + ran).replace("\n", "\r\n").encode())
+            out = io.StringIO()
+            with patch.patch.object(mock.windows_skips.read, "__defaults__", (listing,)), \
+                    redirect_stdout(out), redirect_stderr(out):
+                return mock.windows_skips.main(list(argv) or ["check", str(log)]), out.getvalue()
+
+    def assertSkipsRed(self, reason: str, text: str, ran: str = RAN) -> None:
+        code, output = self.skips(text, ran=ran)
+        self.assertEqual(code, 1, output)
+        self.assertIn(reason, output)
+
+    def test_an_honest_skip_list_passes(self) -> None:
+        self.assertEqual(self.skips("# none\n"), (0, "WINDOWS SKIPS PASS: 0 skipped\n"))
+        without = self.RAN.replace("test panics - should panic ... ok\n", "")
+        self.assertEqual(self.skips("shell::panics: needs a console\n", ran=without),
+                         (0, "WINDOWS SKIPS PASS: 1 skipped\n"))
+
+    def test_a_skip_line_without_a_reason_is_red(self) -> None:
+        for line in ("shell::panics", "shell::panics:", "shell::panics:   ", "panics: needs a console"):
+            with self.subTest(line=line):
+                self.assertSkipsRed(f"windows-skips.txt:2 is not `<program>::<test path>: <reason>`: {line}",
+                                    f"# list\n{line}\n")
+
+    def test_a_skip_line_for_a_test_that_does_not_exist_is_red(self) -> None:
+        for test in ("shell::gone", "shell::tests::b", "doc::tests::a"):
+            with self.subTest(test=test):
+                self.assertSkipsRed(f"{test} is on the list but does not exist", f"{test}: needs a console\n")
+
+    def test_a_test_that_did_not_run_and_is_not_listed_is_red(self) -> None:
+        for test, line, instead in (
+                ("shell::panics", "test panics - should panic ... ok", ""),
+                ("opi_x::tests::b", "test tests::b ... FAILED", "test tests::b ... ignored, needs a board"),
+                ("doc::src\\lib.rs - f (line 3)", "test src\\lib.rs - f (line 3) - compile ... ok", "")):
+            with self.subTest(test=test):
+                self.assertSkipsRed(f"{test} did not run and is not on the list", "", self.RAN.replace(line, instead))
+        # Skipped by path in both programs, listed for one
+        self.assertSkipsRed("opi_x::tests::a did not run and is not on the list", "shell::tests::a: needs a console\n",
+                            self.RAN.replace("test tests::a ... ok\n", ""))
+
+    def test_logs_that_list_no_test_are_red(self) -> None:
+        with patch.patch.object(self, "LISTED", ""):
+            self.assertSkipsRed("the logs list no test", "")
+
+    def test_the_skip_arguments_name_full_paths_and_have_no_carriage_return(self) -> None:
+        rows = (("", b""),
+                ("shell::tests::a: x\nopi_x::tests::a: x\nshell::panics: x\n",
+                 b"--exact\n--skip\npanics\n--skip\ntests::a\n"))
+        for text, expected in rows:
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as temp:
+                listing, raw = Path(temp, "windows-skips.txt"), io.BytesIO()
+                listing.write_text(text, encoding="utf-8")
+                # Text output as Windows Python opens it
+                out = io.TextIOWrapper(raw, encoding="utf-8", newline="\r\n")
+                with patch.patch.object(mock.windows_skips.read, "__defaults__", (listing,)), \
+                        patch.patch.object(sys, "stdout", out):
+                    self.assertEqual(mock.windows_skips.main(["args"]), 0)
+                    out.flush()
+                self.assertEqual(raw.getvalue(), expected)
 
 
 if __name__ == "__main__":

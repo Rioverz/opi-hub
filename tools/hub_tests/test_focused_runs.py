@@ -25,6 +25,7 @@ from unittest import mock as patch
 if __package__ != "hub_tests":
     raise ImportError("run from opi-hub/tools: py -3 -m unittest hub_tests.test_focused_runs")
 
+from . import ci_split
 from . import evaluators as ev
 from . import mock
 from . import registry
@@ -812,6 +813,120 @@ class SerialOptionTests(unittest.TestCase):
         for argv in (("mock", "--platform", "linux-inner", "--serial"),
                      ("mock", "--platform", "linux-inner", "--group", "shell", "--serial")):
             self.assertTrue(hub_test.parse_args(list(argv)).serial, argv)
+
+
+class WindowsInnerTests(unittest.TestCase):
+    """The Windows CI groups with cargo and the hub stubbed: what each cargo
+    test call selects, and the lines the split check reads"""
+
+    EVERY = ["bin:opi-hub", "doc", "lib:opi_hub", "lib:opi_protocol", "test:gdb", "test:hub_shell", "test:real_hub",
+             "test:rtt_load", "test:soak"]
+
+    def setUp(self) -> None:
+        self.lines: list[str] = []
+        self.calls: list[list[str]] = []
+        self.red = ""  # The program whose run fails
+        target = Path(tempfile.mkdtemp(prefix="windows-inner-"))
+        self.addCleanup(shutil.rmtree, target, ignore_errors=True)
+        boundary = mock.spawn_boundary
+        for stub in (patch.patch.object(mock, "run", lambda argv, **_: "READY"),
+                     patch.patch.object(mock, "programs", lambda env: list(self.EVERY)),
+                     patch.patch.object(mock, "clean_exit_errors", lambda folder: []),
+                     patch.patch.object(mock, "discovery_before_ready", lambda hub, env: []),
+                     patch.patch.object(mock, "two_shutdowns", lambda hub, env: []),
+                     patch.patch.object(mock, "sigint_stop", lambda hub, env: []),
+                     patch.patch.object(mock, "sigterm_stop", lambda hub, env: []),
+                     patch.patch.object(mock, "state_lock", lambda hub, env: []),
+                     patch.patch.object(mock, "catalog_startup_failures", lambda hub, env, folder: 6),
+                     patch.patch.object(mock, "feature_suite", lambda result, worker, *, linux: None),
+                     patch.patch.object(mock.windows_skips, "read", lambda: {"gdb::needs_gdb": "no GDB"}),
+                     patch.patch.object(boundary, "prepare", lambda: None),
+                     patch.patch.object(boundary, "print_toolchain", lambda: None),
+                     patch.patch.object(boundary, "_run", self._cargo),
+                     patch.patch.object(boundary, "TARGET", target),
+                     patch.patch.object(mock, "_print", self.lines.append),
+                     patch.patch("builtins.print")):
+            stub.start()
+            self.addCleanup(stub.stop)
+
+    def _selected(self, argv: list[str]) -> list[str]:
+        """The programs a cargo test call runs: all of them when it names none"""
+        flags = argv[:argv.index("--")]
+        named = {f"test:{flags[n + 1]}" for n, flag in enumerate(flags) if flag == "--test"}
+        chosen = [program for program in self.EVERY
+                  if program in named or (program.startswith("lib:") and "--lib" in flags)
+                  or (program.startswith("bin:") and "--bins" in flags) or (program == "doc" and "--doc" in flags)]
+        return chosen or list(self.EVERY)
+
+    def _cargo(self, argv, *, env, cwd, **_):
+        if argv[:2] != ["cargo", "test"]:
+            return subprocess.CompletedProcess(argv, 0, "")
+        self.calls.append(argv)
+        output, code = "", 0
+        for program in self._selected(argv):
+            red = program == self.red and "--list" not in argv
+            code = 101 if red else code
+            output += (f"     Running x ({program.rsplit(':', 1)[-1]}-0123456789abcdef)\n"
+                       f"test t ... {'FAILED' if red else 'ok'}\n")
+        return subprocess.CompletedProcess(argv, code, output)
+
+    def _run_group(self, inner, group: str, host: str) -> tuple[int, str]:
+        self.lines.clear()
+        self.calls.clear()
+        with patch.patch.object(mock, "host_os", lambda: host):
+            code = inner(group=group)
+        return code, "\n".join(self.lines)
+
+    def test_each_windows_group_lists_and_runs_its_programs_alone(self) -> None:
+        for group in mock.GROUPS:
+            with self.subTest(group=group):
+                code, _ = self._run_group(mock.windows_inner, group, "windows")
+                self.assertEqual(code, 0, self.lines)
+                listed = [argv for argv in self.calls if "--list" in argv]
+                ran = [argv for argv in self.calls if "--list" not in argv]
+                expected = mock.group_programs(group, self.EVERY)
+                self.assertLess(len(expected), len(self.EVERY))
+                for calls in (listed, ran):
+                    self.assertEqual(sorted(p for argv in calls for p in self._selected(argv)), expected)
+                for argv in ran:
+                    self.assertIn("--no-fail-fast", argv[:argv.index("--")])
+                    self.assertEqual(argv[argv.index("--") + 1:],
+                                     ["--test-threads=1", "--exact", "--skip", "needs_gdb"])
+
+    def test_the_four_windows_groups_print_what_the_split_check_reads(self) -> None:
+        logs = {f"hub-{group}.log": self._run_group(mock.windows_inner, group, "windows")[1] for group in mock.GROUPS}
+        needs = {"tests": {"result": "success"}}
+        self.assertEqual(ci_split.problems(needs, self.EVERY, logs, windows=True), [])
+
+    def test_a_red_program_reds_its_windows_group_and_the_next_call_still_runs(self) -> None:
+        self.red = "test:real_hub"
+        code, text = self._run_group(mock.windows_inner, "rest", "windows")
+        self.assertEqual(code, 1)
+        self.assertIn("HUB MOCK WINDOWS INNER FAILED: exit 1, failed ['real_hub::t']", text)
+        self.assertIn("--doc", self.calls[-1])
+
+    def test_a_linux_group_run_takes_no_windows_option(self) -> None:
+        code, text = self._run_group(mock.linux_inner, "rest", "linux")
+        self.assertEqual(code, 0, text)
+        self.assertIn("HUB MOCK LINUX INNER PASS", text)
+        for argv in self.calls:
+            self.assertFalse({"--list", "--no-fail-fast", "--exact", "--skip"} & set(argv), argv)
+
+    def test_windows_inner_takes_one_group_and_nothing_else(self) -> None:
+        inner = ("mock", "--platform", "windows-inner")
+        for argv in (inner, (*inner, "--group", "nope"), (*inner, "--build-only"),
+                     (*inner, "--group", "gdb", "--build-only"), (*inner, "--group", "gdb", "--serial"),
+                     (*inner, "--group", "gdb", "--area", "session"),
+                     (*inner, "--group", "gdb", "--check", "mock-host-windows"),
+                     (*inner, "--group", "gdb", "--assertion", "hub.catalog.search"),
+                     ("static", "--platform", "windows-inner", "--group", "gdb"),
+                     ("mock", "--platform", "windows", "--group", "gdb"),
+                     ("mock", "--platform", "linux", "--group", "gdb"), ("mock", "--group", "gdb")):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), patch.patch("sys.stderr"):
+                hub_test.parse_args(list(argv))
+        with patch.patch.object(mock, "windows_inner", side_effect=[7]) as run:
+            self.assertEqual(hub_test.main([*inner, "--group", "gdb"]), 7)
+        run.assert_called_once_with("gdb")
 
 
 class BuiltBinaryTests(unittest.TestCase):
