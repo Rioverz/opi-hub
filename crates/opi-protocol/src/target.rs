@@ -160,7 +160,7 @@ pub struct TargetIdentity {
     pub provenance: TargetProvenance,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity_confidence: Option<IdentityConfidence>,
-    /// Present only when target identity not verified
+    /// Present only when target identity not verified, or chip core differs
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity_warning: Option<IdentityWarning>,
 }
@@ -190,6 +190,8 @@ pub enum IdentityConfidence {
 pub enum IdentityWarning {
     /// Target from a user target file: nothing checks it is the chip
     IdentityUnverified,
+    /// Named target has another kind of core than the chip
+    CoreMismatch,
     /// Unknown value (newer hub may send it, this hub never writes it)
     #[serde(untagged)]
     Unknown(String),

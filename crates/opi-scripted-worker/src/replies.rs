@@ -1148,6 +1148,7 @@ impl ScriptedAdapter {
             ram_regions: vec![SCRIPTED_RAM],
             // Echo asked clock as CMSIS-DAP does, else --report-speed-khz
             speed_khz: speed_khz.or(self.reported_speed_khz),
+            core_mismatch: None,
         }
     }
 

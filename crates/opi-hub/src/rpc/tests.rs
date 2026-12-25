@@ -17482,3 +17482,109 @@ fn a_busy_probe_attach_gives_the_advice_and_names_the_probe() {
         "{response}"
     );
 }
+
+// A worker mismatch text gives a named session core_mismatch (attach
+// still succeeds); a user file target keeps identity_unverified
+#[test]
+fn a_worker_core_mismatch_warns_core_mismatch_unless_the_target_is_a_user_file() {
+    let (config, directory) = user_targets();
+    let catalog: Arc<dyn TargetCatalogService> = Arc::new(HubTargetCatalog::load(&config).unwrap());
+    std::fs::remove_dir_all(directory).unwrap();
+    for (target, attach, warning) in [
+        (
+            "STM32F072RB",
+            crate::sessions::ScriptedAttach::CoreMismatch,
+            json!("identity_unverified"),
+        ),
+        (
+            "STM32F030C8",
+            crate::sessions::ScriptedAttach::CoreMismatch,
+            json!("core_mismatch"),
+        ),
+        (
+            "STM32F030C8",
+            crate::sessions::ScriptedAttach::Echo,
+            Value::Null,
+        ),
+    ] {
+        let (state, workers, _) = scripted_on(Arc::clone(&catalog), FakeDetector::new());
+        workers.script().set_attach(attach.clone());
+        let attached = rpc_as(
+            &state,
+            &ConnectionCredential::issue(),
+            "session.attach",
+            json!({"client_id": "c", "probe": "p", "target": target}),
+        );
+        let identity = &attached["result"]["status"]["target"];
+        assert_eq!(identity["probe_rs_target"], target, "{attached}");
+        assert_eq!(identity["identity_confidence"], "explicit", "{attached}");
+        assert_eq!(
+            identity.get("identity_warning").unwrap_or(&Value::Null),
+            &warning,
+            "{target} {attach:?}: {attached}"
+        );
+        let session = attached["result"]["status"]["session_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{attached}"))
+            .to_owned();
+        let status = status_of(&state, &session);
+        assert_eq!(
+            status["target"]
+                .get("identity_warning")
+                .unwrap_or(&Value::Null),
+            &warning,
+            "{status}"
+        );
+    }
+}
+
+// A rebuild whose repeated attach reads no mismatch (failed CPUID read)
+// still rebuilds, and the session keeps its core_mismatch warning
+#[test]
+fn a_rebuild_without_the_mismatch_text_succeeds_and_keeps_core_mismatch() {
+    let (state, workers) = scripted_state();
+    workers
+        .script()
+        .set_attach(crate::sessions::ScriptedAttach::CoreMismatch);
+    let attached = rpc_as(
+        &state,
+        &ConnectionCredential::issue(),
+        "session.attach",
+        json!({"client_id": "c", "probe": "p", "target": "STM32F030C8"}),
+    );
+    let session = attached["result"]["status"]["session_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{attached}"))
+        .to_owned();
+    let id: SessionId = session.parse().unwrap();
+    workers
+        .script()
+        .set_attach(crate::sessions::ScriptedAttach::Echo);
+    test_driver::handle_loss(&state, id, crate::HubLoss::WorkerCrashed).unwrap();
+    assert!(!state.lock().hub.is_detached(id).unwrap());
+    let status = status_of(&state, &session);
+    assert!(status["detached_reason"].is_null(), "{status}");
+    assert_eq!(
+        status["target"]["identity_warning"], "core_mismatch",
+        "{status}"
+    );
+}
+
+// target.resolve opens no session: it never carries core_mismatch
+#[test]
+fn a_resolve_never_carries_core_mismatch() {
+    let (state, workers, _) = scripted_on(shipped_catalog(), FakeDetector::new());
+    workers
+        .script()
+        .set_attach(crate::sessions::ScriptedAttach::CoreMismatch);
+    for params in [
+        json!({"probe": "p"}),
+        json!({"probe": "p", "target": "STM32F030C8"}),
+    ] {
+        let response = resolve(&state, params);
+        assert!(
+            !response.to_string().contains("core_mismatch"),
+            "{response}"
+        );
+    }
+}

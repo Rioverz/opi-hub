@@ -5126,3 +5126,64 @@ fn a_debug_info_load_with_no_session_is_not_attached() {
     assert_eq!(held_bytes(&adapter), None);
     let _ = std::fs::remove_file(elf);
 }
+
+// A named Cortex-M core is compared with the chip's Arm CPUID part
+// Only another core class warns; v7-M and v7E-M are one class
+#[test]
+fn a_named_core_of_another_class_than_the_chips_cpuid_part_gives_a_mismatch_text() {
+    use crate::core_state::core_mismatch;
+    use probe_rs::CoreType;
+    // Arm implementer, variant 0, part, revision 1
+    let arm = |part: u32| 0x4100_0001 | (part << 4);
+    let text = core_mismatch(Some(CoreType::Armv6m), || Some(arm(0xC24)));
+    let text = text.expect("a Cortex-M0 name on a Cortex-M4 chip warns");
+    assert!(text.contains("Armv6m"), "{text}");
+    assert!(text.contains("0xC24"), "{text}");
+    for (named, part) in [
+        (CoreType::Armv7em, 0xC24),
+        (CoreType::Armv7em, 0xC27),
+        (CoreType::Armv7m, 0xC24),
+        (CoreType::Armv7em, 0xC23),
+        (CoreType::Armv6m, 0xC60),
+        (CoreType::Armv8m, 0xD21),
+    ] {
+        assert_eq!(
+            core_mismatch(Some(named), || Some(arm(part))),
+            None,
+            "{named:?} on part {part:#X}"
+        );
+    }
+    // A part outside the table is not compared
+    assert_eq!(
+        core_mismatch(Some(CoreType::Armv6m), || Some(arm(0x132))),
+        None
+    );
+}
+
+// No warning when the chip cannot be compared: another implementer,
+// a failed read, or no Cortex-M name (CPUID then not read at all)
+#[test]
+fn a_core_that_cannot_be_compared_gives_no_mismatch_and_a_non_cortex_m_name_reads_nothing() {
+    use crate::core_state::core_mismatch;
+    use probe_rs::CoreType;
+    // Cortex-M4 part number under an implementer that is not Arm
+    assert_eq!(
+        core_mismatch(Some(CoreType::Armv6m), || Some(0x6900_C241)),
+        None
+    );
+    assert_eq!(core_mismatch(Some(CoreType::Armv6m), || None), None);
+    for named in [
+        None,
+        Some(CoreType::Armv7a),
+        Some(CoreType::Riscv),
+        Some(CoreType::Xtensa),
+    ] {
+        let read = std::cell::Cell::new(false);
+        let text = core_mismatch(named, || {
+            read.set(true);
+            Some(0x410C_C241)
+        });
+        assert_eq!(text, None, "{named:?}");
+        assert!(!read.get(), "{named:?} read CPUID");
+    }
+}

@@ -772,7 +772,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 20
+          "const": 21
         }
       },
       "required": [
@@ -815,6 +815,9 @@
               "maximum": 4294967295,
               "minimum": 0,
               "type": "integer"
+            },
+            "core_mismatch": {
+              "type": "string"
             },
             "cortex_m": {
               "type": "boolean"
@@ -1867,7 +1870,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 20
+          "const": 21
         }
       },
       "required": [

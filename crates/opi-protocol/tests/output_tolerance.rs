@@ -65,6 +65,7 @@ const OUTPUTS: &[(&str, Check, &[&str])] = &[
     ("semihosting.read", result::<SemihostingRead>, &["res_semihosting_read"]),
     ("session.attach", result::<SessionAttach>, &[
         "res_session_attach", "res_session_attach_identity_unverified",
+        "res_session_attach_core_mismatch",
     ]),
     ("session.capabilities", result::<SessionCapabilities>, &["res_session_capabilities"]),
     ("session.detach", result::<SessionDetach>, &[

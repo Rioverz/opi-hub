@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 
 use opi_protocol::TargetStateKnowledge::{Known, Uncertain};
 use opi_protocol::{
-    DEFAULT_HALT_TIMEOUT_MS, DetachState, RESET_HALT_FAILED_WARNING, ResetAfterProgram, StopReason,
-    TargetTransport, WorkerCommand, WorkerDetachReason, WorkerErrorCode, WorkerReply,
+    DEFAULT_HALT_TIMEOUT_MS, DetachState, EraseRegion, RESET_HALT_FAILED_WARNING,
+    ResetAfterProgram, StopReason, TargetTransport, WorkerCommand, WorkerDetachReason,
+    WorkerErrorCode, WorkerReply,
 };
 use opi_worker_runtime::{OpenTime, Running, WorkerAdapter, stderr_line};
 use probe_rs::architecture::arm::{ArmDebugInterface, ArmError};
@@ -15,16 +16,16 @@ use probe_rs::config::TargetSelector;
 use probe_rs::probe::list::Lister;
 use probe_rs::probe::{CjtagActivation, Probe, WireProtocol};
 use probe_rs::rtt::{Rtt, RttTarget};
-use probe_rs::{CoreStatus, Permissions, Session};
+use probe_rs::{CoreStatus, MemoryInterface, Permissions, Session};
 
 use crate::attached::{
     describe_target, flash_erase, flash_erase_all, flash_erase_range, flash_erase_sectors,
     flash_program, list_registers, read_register, step_instruction, target_status, write_register,
 };
 use crate::core_state::{
-    ResetLatch, attached_reply, note_core_reset, ram_regions, stop_reason, watch_access,
-    watchpoint_units, with_core, with_core_read, with_core_reset_halt, with_core_settle,
-    with_core_wait,
+    CPUID, ResetLatch, attached_reply, core_mismatch, note_core_reset, ram_regions, stop_reason,
+    watch_access, watchpoint_units, with_core, with_core_read, with_core_reset_halt,
+    with_core_settle, with_core_wait,
 };
 use crate::debug_info::{self, LoadedDebugInfo};
 use crate::detach::detach;
@@ -421,6 +422,22 @@ impl ProbeRsAdapter {
         }
     }
 
+    // Flash step, chip erase step and erase-all regions of the target
+    // Read from the target description only, defaults with no session
+    fn flash_facts(&self) -> (Option<u32>, Option<u32>, Vec<EraseRegion>) {
+        self.session
+            .as_ref()
+            .map(|session| {
+                let target = session.target();
+                (
+                    longest_flash_step(target),
+                    chip_erase_step(target),
+                    erase_all_regions(target),
+                )
+            })
+            .unwrap_or_default()
+    }
+
     // Attach target, probe-rs auto selection when none named
     fn attach(
         &mut self,
@@ -485,19 +502,7 @@ impl ProbeRsAdapter {
                         .and_then(|session| session.core(0).ok())
                         .and_then(|mut core| core.available_breakpoint_units().ok())
                 });
-                let flash_step_ms = self
-                    .session
-                    .as_ref()
-                    .and_then(|session| longest_flash_step(session.target()));
-                let chip_erase_step_ms = self
-                    .session
-                    .as_ref()
-                    .and_then(|session| chip_erase_step(session.target()));
-                let erase_all_regions = self
-                    .session
-                    .as_ref()
-                    .map(|session| erase_all_regions(session.target()))
-                    .unwrap_or_default();
+                let (flash_step_ms, chip_erase_step_ms, erase_all_regions) = self.flash_facts();
                 // Core 0 type from target description (no core access, cannot fail)
                 let core_type = self
                     .session
@@ -508,7 +513,16 @@ impl ProbeRsAdapter {
                     .as_ref()
                     .map(|session| ram_regions(session.target()))
                     .unwrap_or_default();
-                attached_reply(
+                // Named target only (a detected name comes from the chip)
+                let mismatch = core_mismatch(target.and(core_type), || {
+                    probed(|| {
+                        self.session
+                            .as_mut()
+                            .and_then(|session| session.core(0).ok())
+                            .and_then(|mut core| core.read_word_32(CPUID).ok())
+                    })
+                });
+                let mut reply = attached_reply(
                     &attached,
                     used,
                     serial,
@@ -520,7 +534,11 @@ impl ProbeRsAdapter {
                     core_type,
                     ram_regions,
                     speed_khz,
-                )
+                );
+                if let WorkerReply::Attached { core_mismatch, .. } = &mut reply {
+                    *core_mismatch = mismatch;
+                }
+                reply
             }
             Err(failure) => failed_attach(target, speed_khz, &failure),
         }
