@@ -352,7 +352,11 @@ def _stopped_case(hub: str, smoke_env: dict[str, str], name: str, stop,
     try:
         if endpoint is None:
             return [f"no READY within {READY_TIMEOUT_S} s: {' | '.join(output)[-300:]}"]
-        return stop(hub_process, endpoint, data_dir) + _stopped_errors(hub_process, data_dir, name, logged)
+        errors = stop(hub_process, endpoint, data_dir) + _stopped_errors(hub_process, data_dir, name, logged)
+        # The log is deleted with the folder below
+        if errors:
+            print(f"hub.log of {name}:", *_hub_log(data_dir)[1], sep="\n")
+        return errors
     finally:
         if hub_process.poll() is None:
             hub_process.kill()
