@@ -621,8 +621,10 @@ server keeps its three error replies and writes the method, code and message to 
 
 ### 4.4 `opi-client` library
 
-- `ClientError::Hub` carries the code, message, typed `data` (or `None` when unreadable) and the raw data when
-  unreadable. Client-side failures are `Transport`, `Closed`, `HubStopped`, `Timeout`, `Incompatible` and `Access`.
+- `ClientError::Hub` carries the code, message, typed `data` and `raw_data`. `data` is `None` only when the hub sent no
+  data or data that is not an object. A member that does not read is left out of `data`, and the data as sent is then
+  in `raw_data` too, so both can be set. Client-side failures are `Transport`, `Closed`, `HubStopped`, `Timeout`,
+  `Incompatible` and `Access`.
 - In the Rust `RpcErrorData` the members stay optional, so `opi-client` reads a reply with or without them.
 - There is no shared `ErrorView`: each client builds its own view from opi-hub's `code`, `message` and `data`, and
   keeps these rules:

@@ -21,9 +21,9 @@ pub enum ClientError {
     Hub {
         code: ErrorCode,
         message: String,
-        /// Error data (None when absent or unreadable)
+        /// Error data, None when absent or not an object
         data: Option<Box<RpcErrorData>>,
-        /// Raw error data (kept only when unreadable)
+        /// Raw error data (kept when the data or any member was unreadable)
         raw_data: Option<Value>,
     },
     /// Socket failure or unreadable frame or result
