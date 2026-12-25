@@ -23,7 +23,7 @@ use fixture::{
     flash_silent, flash_step_ms, option, probe_index, probe_selector, probe_serial, rtt_lost,
     rtt_poll_ms, rtt_rate, scripted_probes, self_halt,
 };
-use log::{log, log_stopped, set_log_times};
+use log::{flush, log, log_stopped, set_log_times};
 use replies::{scenario_flood, set_core_registers_listed};
 use scenario::Scenario;
 use startup::{discover_delay, discover_hang, hello_delay, hold_hello, target_voltage};
@@ -117,6 +117,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     adapter.hello_delay = hello_delay(&args)?;
     // Marker first (stdin close past deadline exits, skips main)
     let served = opi_worker_runtime::run_with_exit(&mut adapter, move |code| {
+        flush();
         log_stopped(exit_marker.as_deref());
         std::process::exit(code)
     });

@@ -1,0 +1,147 @@
+# The opi-hub suite on Windows
+# Four jobs build and run the same test groups as linux-suite, on one thread
+# each, and windows-contracts is red unless all of them passed, every program
+# ran exactly once and ci/windows-skips.txt names every test left out
+name: windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Grouped like linux-suite: a merge never cancels the run before it
+  group: windows-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUTF8: "1"
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    # Enough for a build with no cache
+    timeout-minutes: 120
+    strategy:
+      # Every group reports its count even when one is red
+      fail-fast: false
+      matrix:
+        group: [shell, libs, gdb, rest]
+    steps:
+      - name: Cargo folders
+        # Short name, or the longest path in the probe-rs checkout passes
+        # the 259 characters Windows allows
+        run: |
+          echo "CARGO_HOME=$GITHUB_WORKSPACE\\cargo" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE\\cache\\cargo-target" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: opi-hub
+
+      - name: Files have LF line ends
+        working-directory: opi-hub
+        run: |
+          if git ls-files --eol | grep '^i/lf *w/crlf'; then
+            echo "the checkout turned LF into CRLF in the files above" >&2
+            exit 1
+          fi
+
+      - name: Toolchain
+        working-directory: opi-hub
+        run: rustup toolchain install
+
+      - name: Cargo sources cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            cargo/registry
+            cargo/git
+          key: windows-sources-${{ hashFiles('opi-hub/rust-toolchain.toml') }}-${{ hashFiles('opi-hub/Cargo.lock') }}
+          restore-keys: windows-sources-${{ hashFiles('opi-hub/rust-toolchain.toml') }}-
+
+      - name: Cargo build cache
+        id: build-cache
+        # Saved by the rest job only, which builds the most
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: cache/cargo-target
+          key: windows-build-${{ hashFiles('opi-hub/rust-toolchain.toml', 'opi-hub/Cargo.lock', 'opi-hub/Cargo.toml', 'opi-hub/.github/workflows/windows.yml') }}
+
+      - name: Fetch locked dependencies
+        working-directory: opi-hub
+        run: cargo fetch --locked
+
+      - name: Windows mock suite, ${{ matrix.group }} group
+        working-directory: opi-hub
+        # The runner starts steps below normal priority, and the tests of the
+        # worker priority need a normal parent
+        run: |
+          powershell -Command "(Get-Process -Id $(cat /proc/$$/winpid)).PriorityClass = 'Normal'"
+          python tools/hub_test.py mock --platform windows-inner --group ${{ matrix.group }} 2>&1 |
+            tee "$GITHUB_WORKSPACE/hub-${{ matrix.group }}.log"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: windows-log-${{ matrix.group }}
+          path: hub-${{ matrix.group }}.log
+          retention-days: 7
+
+      - name: Trim build cache
+        if: matrix.group == 'rest' && steps.build-cache.outputs.cache-hit != 'true'
+        run: |
+          find cache/cargo-target -type d -name incremental -prune -exec rm -rf {} +
+          du -sh cache/cargo-target
+          df -h .
+
+      - name: Save build cache
+        if: matrix.group == 'rest' && steps.build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: cache/cargo-target
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}
+
+  windows-contracts:
+    needs: tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: opi-hub
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
+        with:
+          pattern: windows-log-*
+          path: logs
+          merge-multiple: true
+
+      - name: List the test programs
+        # From the crates, not from the logs, so a missing group shows
+        working-directory: opi-hub/tools
+        run: |
+          rustup toolchain install
+          python3 -c 'import os; from hub_tests import mock; print(*mock.programs(dict(os.environ)), sep="\n")' > ../../programs.txt
+
+      - name: Every job passed and every program ran once
+        working-directory: opi-hub/tools
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -m hub_tests.ci_split --platform windows --needs "$NEEDS" --programs ../../programs.txt ../../logs/*.log
+
+      - name: The skip list matches what ran
+        if: always()
+        working-directory: opi-hub
+        run: python3 ci/windows_skips.py check ../logs/*.log

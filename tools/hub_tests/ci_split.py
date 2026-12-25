@@ -8,6 +8,9 @@ in exactly one test job, every job's run passed, every hub-start case passed
 exactly once and the rest job printed the adapter identity. Prints
 `CI SPLIT FAIL: <reason>` per problem, `CI SPLIT TESTS: <distinct HUB TEST
 lines> <summed passed>`, then `CI SPLIT PASS` or `CI SPLIT FAILED`
+
+--platform windows reads the logs of the Windows jobs, which have no
+POSIX_STEPS case
 """
 from __future__ import annotations
 
@@ -17,18 +20,21 @@ import re
 import sys
 from pathlib import Path
 
-from .mock import CASE_LINE, IDENTITY_LINE, SUITE_STEPS
+from .mock import CASE_LINE, IDENTITY_LINE, POSIX_STEPS, SUITE_STEPS
 
 PROGRAMS_LINE = re.compile(r"^HUB PROGRAMS ([a-z]+): ?(.*)$")
-PASSED_LINE = re.compile(r"^HUB MOCK LINUX INNER TESTS: ([0-9]+)$")
+PASSED_LINE = re.compile(r"^HUB MOCK (?:LINUX|WINDOWS) INNER TESTS: ([0-9]+)$")
 RUN_PASS = "HUB MOCK LINUX INNER PASS"
+WINDOWS_RUN_PASS = "HUB MOCK WINDOWS INNER PASS"
 # The identity is printed, not a case; the spawn-boundary proof runs in checks
 EXPECTED_CASES = sorted(SUITE_STEPS - {"identity"})
+WINDOWS_CASES = sorted(set(EXPECTED_CASES) - POSIX_STEPS)
 IDENTITY_GROUP = "rest"
 
 
-def problems(needs: dict, every: list[str], logs: dict[str, str]) -> list[str]:
+def problems(needs: dict, every: list[str], logs: dict[str, str], *, windows: bool = False) -> list[str]:
     """Every reason the split run is red, empty when it is green"""
+    run_pass, expected_cases = (WINDOWS_RUN_PASS, WINDOWS_CASES) if windows else (RUN_PASS, EXPECTED_CASES)
     found = [f"job {name} ended {job.get('result')}" for name, job in sorted(needs.items())
              if job.get("result") != "success"]
     if not needs:
@@ -47,8 +53,8 @@ def problems(needs: dict, every: list[str], logs: dict[str, str]) -> list[str]:
         group = groups[0].group(1)
         for program in groups[0].group(2).split():
             ran.setdefault(program, []).append(group)
-        if RUN_PASS not in lines:
-            found.append(f"{name} ({group}) has no {RUN_PASS} line")
+        if run_pass not in lines:
+            found.append(f"{name} ({group}) has no {run_pass} line")
         for match in filter(None, map(CASE_LINE.match, lines)):
             cases.setdefault(match.group(1), []).append(f"{group} {match.group(2)}")
         if any(IDENTITY_LINE.match(line) for line in lines):
@@ -58,12 +64,12 @@ def problems(needs: dict, every: list[str], logs: dict[str, str]) -> list[str]:
         if len(groups) != 1:
             found.append(f"program {program} ran in {len(groups)} jobs {groups}, not 1")
     found += [f"program {program} is not in the build's list" for program in sorted(set(ran) - set(every))]
-    for case in EXPECTED_CASES:
+    for case in expected_cases:
         outcomes = cases.get(case, [])
         if len(outcomes) != 1 or not outcomes[0].endswith(" PASS"):
             found.append(f"case {case} printed {outcomes}, not one PASS")
     found += [f"case {case} is not expected from a test job: {outcomes}"
-              for case, outcomes in sorted(cases.items()) if case not in EXPECTED_CASES]
+              for case, outcomes in sorted(cases.items()) if case not in expected_cases]
     if identity_groups != [IDENTITY_GROUP]:
         found.append(f"HUB IDENTITY printed by {identity_groups}, not by {IDENTITY_GROUP} alone")
     return found
@@ -87,11 +93,12 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--needs", required=True, help="toJSON(needs) of the hub-contracts job")
     parser.add_argument("--programs", type=Path, required=True, help="programs.txt of the build job")
+    parser.add_argument("--platform", choices=("linux", "windows"), default="linux", help="the jobs' host")
     parser.add_argument("logs", nargs="*", type=Path)
     args = parser.parse_args(argv)
     every = args.programs.read_text(encoding="utf-8").split() if args.programs.is_file() else []
     logs = {path.name: path.read_text(encoding="utf-8", errors="replace") for path in args.logs if path.is_file()}
-    found = problems(json.loads(args.needs), every, logs)
+    found = problems(json.loads(args.needs), every, logs, windows=args.platform == "windows")
     for problem in found:
         print(f"CI SPLIT FAIL: {problem}")
     tests, passed = counts(logs)
