@@ -18592,16 +18592,18 @@ async fn a_reply_the_hub_cannot_send_ends_the_connection_before_a_queued_request
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     // Delivered reads plus the one whose reply blocked, nothing else
+    // Windows can take a blocked reply's bytes whole, so it may arrive
     let commands = logged(&log);
     assert!(
         !commands.iter().any(|line| line.starts_with("halt")),
         "{commands:?}"
     );
-    assert_eq!(
-        logged_commands(&log, "read_memory"),
-        whole + 1,
-        "{commands:?}"
-    );
+    let ran = logged_commands(&log, "read_memory");
+    if cfg!(windows) {
+        assert!(ran == whole || ran == whole + 1, "{commands:?}");
+    } else {
+        assert_eq!(ran, whole + 1, "{commands:?}");
+    }
     let first = commands
         .iter()
         .position(|line| line == "read_memory")
