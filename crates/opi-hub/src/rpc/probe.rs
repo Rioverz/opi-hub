@@ -22,8 +22,6 @@ pub(super) struct DiscoveriesInFlight {
 struct DiscoveryLedger {
     next: u64,
     running: BTreeSet<u64>,
-    // Selector each running voltage child has open
-    voltage_reads: Vec<String>,
 }
 
 // Discoveries started before a reserve, as its wait found them
@@ -49,15 +47,6 @@ impl DiscoveriesInFlight {
         RunningDiscovery {
             discoveries: Arc::clone(self),
             id,
-        }
-    }
-
-    // Discoveries started from here on do not open the probe
-    fn start_voltage_read(&self, selector: &str) -> RunningVoltageRead<'_> {
-        self.ledger().voltage_reads.push(selector.to_owned());
-        RunningVoltageRead {
-            discoveries: self,
-            selector: selector.to_owned(),
         }
     }
 
@@ -112,22 +101,6 @@ impl Drop for RunningDiscovery {
     }
 }
 
-// Running voltage child (ends on drop, on every exit)
-#[derive(Debug)]
-struct RunningVoltageRead<'a> {
-    discoveries: &'a DiscoveriesInFlight,
-    selector: String,
-}
-
-impl Drop for RunningVoltageRead<'_> {
-    fn drop(&mut self) {
-        let reads = &mut self.discoveries.ledger().voltage_reads;
-        if let Some(at) = reads.iter().position(|read| *read == self.selector) {
-            reads.swap_remove(at);
-        }
-    }
-}
-
 // Read held probes and start discovery in one lock section
 // Later reserving claim waits for it until its guard drops
 pub(super) fn start_unheld(state: &RpcState) -> (Vec<String>, RunningDiscovery) {
@@ -141,18 +114,13 @@ pub(super) fn discover_unheld(state: &RpcState) -> Result<Vec<ProbeRecord>, Disc
     discover_timed(state, &held)
 }
 
-// Discover skipping held probes and those a voltage child has open
-//
-// Only held is for the reply (a probe under a voltage read is not in_use)
-// Prints the hub-discovery line if timing on
+// Discover skipping held probes, hub-discovery line if timing on
 pub(super) fn discover_timed(
     state: &RpcState,
     held: &[String],
 ) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
     let started = Instant::now();
-    let mut skipped = held.to_vec();
-    skipped.extend_from_slice(&state.discoveries.ledger().voltage_reads);
-    let result = state.discovery.discover_skipping(&skipped);
+    let result = state.discovery.discover_skipping(held);
     if opi_protocol::timing_enabled() {
         crate::lifecycle::hub_log(&discovery_line(
             opi_protocol::timing_clock_ms(),
@@ -303,7 +271,6 @@ fn probe_rs_voltage(
     if held.contains(&probe.selector) || !reads_target_voltage(probe) {
         return None;
     }
-    let _reading = state.discoveries.start_voltage_read(&probe.selector);
     or_logged(
         probe,
         "voltage from the probe",

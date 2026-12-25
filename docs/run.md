@@ -35,7 +35,9 @@ With no port or address, the hub takes the first free port of 8391 to 8399. An e
 
 ## The data folder
 
-On Linux and Windows the hub refuses a data folder that belongs to another account and refuses a planted link. A folder open to other accounts is made owner-only. On Windows it also refuses a folder whose parent other accounts may change, so pick one under your user profile.
+On Linux and Windows the hub refuses a data folder that belongs to another account and refuses a planted link. A folder open to other accounts is made owner-only. It also refuses a folder below one that other accounts may write to, or below one that belongs to an account other than yours or root (on Windows SYSTEM or Administrators), so pick one under your home folder or user profile. A shared folder like `/tmp`, where accounts can't touch each other's files, is fine.
+
+Another data folder means a new hub key and none of the old settings, GDB ports or record of an unsettled flash. Pins that clients saved for the old key no longer match. Nothing in the old folder is deleted.
 
 On Windows the hub can do that only when you may change the folder's rights. A folder that belongs to Administrators, such as one made from an elevated prompt, can still stop the hub with "Access is denied". Pick a folder of your own then.
 

@@ -3,10 +3,10 @@
 use std::error::Error;
 use std::fmt;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use opi_crash::private::EntryReason;
+use opi_crash::private::{CLOSE_PARENT, EntryReason, MAKE_OWNER_ONLY, owner_name};
 use opi_identity::Fingerprint;
 use opi_protocol::{
     ErrorAction, ErrorCode, HubStopCause, Lenient, Method, MutationRefusal, RpcErrorData,
@@ -75,16 +75,16 @@ pub enum AccessError {
     },
     /// Key file, discovery file or folder on their path not safe
     #[error(
-        "{} is {reason}, so the client will not use it. Fix its rights, or remove it and start opi-hub again.",
-        path.display()
+        "{} is {reason}, so the client will not use it. {}",
+        path.display(),
+        unsafe_step(*reason)
     )]
     Unsafe { path: PathBuf, reason: UnsafeReason },
     /// Folder or link above the run folder not safe
     #[error(
-        "{}, a folder above the opi-hub run folder, is {reason}, so the client will not use the run folder. {} \
-         OPI_HUB_DATA_DIR to another folder and start opi-hub again.",
+        "{}, a folder above the opi-hub run folder, {reason}, so the client will not use the run folder{}",
         path.display(),
-        parent_step(path, *reason)
+        parent_step(*reason)
     )]
     UnsafeParent { path: PathBuf, reason: EntryReason },
     /// Token refused on both tries
@@ -160,16 +160,28 @@ pub enum AccessError {
         presented: Fingerprint,
     },
     /// Saved pins file or its folder cannot be read or written
-    #[error("cannot use the saved opi-hub pins at {}: {source}; the client sent nothing.", path.display())]
+    #[error(
+        "cannot use the saved opi-hub pins at {}: {source}; the client sent nothing.{}",
+        path.display(),
+        after(*advice)
+    )]
     PinStore {
         path: PathBuf,
+        /// Step that ends a refusal (without its period)
+        advice: Option<&'static str>,
         #[source]
         source: Arc<io::Error>,
     },
     /// Certificate given to the trust call cannot give a key
-    #[error("cannot use the certificate at {}: {source}; the client saved nothing.", path.display())]
+    #[error(
+        "cannot use the certificate at {}: {source}; the client saved nothing.{}",
+        path.display(),
+        after(*advice)
+    )]
     CertUnusable {
         path: PathBuf,
+        /// Step that ends a refusal (without its period)
+        advice: Option<&'static str>,
         #[source]
         source: Arc<io::Error>,
     },
@@ -182,26 +194,74 @@ pub enum UnsafeReason {
     ReadableByOther,
     Link,
     NotPlainFile,
+    /// Another account (its number) owns it
+    Owner(u32),
+    NoAccessLists,
 }
 
 impl fmt::Display for UnsafeReason {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::WritableByOther => "writable by another account",
-            Self::ReadableByOther => "readable by another account",
-            Self::Link => "a link another account could have made",
-            Self::NotPlainFile => "not a plain file",
-        })
+        match self {
+            Self::WritableByOther => formatter.write_str("writable by another account"),
+            Self::ReadableByOther => formatter.write_str("readable by another account"),
+            Self::Link => formatter.write_str("a link another account could have made"),
+            Self::NotPlainFile => formatter.write_str("not a plain file"),
+            Self::Owner(owner) => write!(formatter, "owned by {}", owner_name(*owner)),
+            Self::NoAccessLists => formatter.write_str("on a drive that keeps no access lists"),
+        }
     }
 }
 
-// First step for a refused parent folder (only open rights can be fixed)
-fn parent_step(path: &Path, reason: EntryReason) -> String {
-    if matches!(reason, EntryReason::Rights(_)) {
-        format!("Fix the rights of {}, or set", path.display())
-    } else {
-        "Set".to_owned()
+// Command that ends every opi-hub of this account
+const END_HUBS: &str = if cfg!(windows) {
+    "taskkill /F /IM opi-hub.exe"
+} else {
+    "pkill -u $USER -x opi-hub"
+};
+
+// Step for a refused run folder or a file in it
+fn unsafe_step(reason: UnsafeReason) -> String {
+    match reason {
+        UnsafeReason::WritableByOther | UnsafeReason::ReadableByOther => {
+            format!("{MAKE_OWNER_ONLY} and run the command again.")
+        }
+        UnsafeReason::Link => {
+            "Remove the link itself (not what it points to); opi-hub makes it again at its next \
+             start."
+                .to_owned()
+        }
+        UnsafeReason::NotPlainFile => {
+            "Move it out of the run folder; opi-hub writes the file again at its next start."
+                .to_owned()
+        }
+        UnsafeReason::Owner(_) => {
+            "If that account started the hub, start your own: set OPI_HUB_DATA_DIR to a folder \
+             of yours, then `opi hub start`."
+                .to_owned()
+        }
+        UnsafeReason::NoAccessLists => {
+            "Set OPI_HUB_DATA_DIR to a folder on an NTFS drive and start opi-hub again.".to_owned()
+        }
     }
+}
+
+// End of the text for a refused folder above the run folder
+fn parent_step(reason: EntryReason) -> String {
+    // Another folder needs the old hub ended, and a stop cannot reach it
+    if matches!(reason, EntryReason::Rights(_)) {
+        format!(". {CLOSE_PARENT}; then run the command again.")
+    } else {
+        format!(
+            ", and `opi hub stop` cannot reach the hub either. End your opi-hub first, not while a flash runs; this \
+             ends every opi-hub you run (`{END_HUBS}`). Then set OPI_HUB_DATA_DIR to a folder of yours and start \
+             opi-hub again."
+        )
+    }
+}
+
+// Advice as a sentence after the text, nothing when there is none
+fn after(advice: Option<&str>) -> String {
+    advice.map_or_else(String::new, |advice| format!(" {advice}."))
 }
 
 impl ClientError {

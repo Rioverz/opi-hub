@@ -180,7 +180,7 @@ fn pin_store_at(error: &ClientError, path: &Path, kind: io::ErrorKind) {
     assert!(
         matches!(
             access(error),
-            AccessError::PinStore { path: at, source } if at == path && source.kind() == kind
+            AccessError::PinStore { path: at, source, .. } if at == path && source.kind() == kind
         ),
         "{error:?}"
     );
@@ -261,7 +261,7 @@ async fn a_certificate_that_is_not_one_pem_certificate_is_unusable() {
         assert!(
             matches!(
                 access(&error),
-                AccessError::CertUnusable { path, source }
+                AccessError::CertUnusable { path, source, .. }
                     if *path == cert && source.kind() == io::ErrorKind::InvalidData
             ),
             "{name}: {error:?}"
@@ -571,6 +571,7 @@ fn the_trust_and_pin_texts_are_the_design_texts() {
     let source = std::sync::Arc::new(io::Error::other(PINS_HELD));
     let store = AccessError::PinStore {
         path: path.clone(),
+        advice: None,
         source: source.clone(),
     };
     assert_eq!(
@@ -582,6 +583,7 @@ fn the_trust_and_pin_texts_are_the_design_texts() {
     );
     let cert = AccessError::CertUnusable {
         path: path.clone(),
+        advice: None,
         source,
     };
     assert_eq!(
@@ -707,6 +709,67 @@ async fn a_certificate_of_another_account_is_unusable() {
         matches!(access(&error), AccessError::CertUnusable { path, .. } if *path == cert),
         "{error:?}"
     );
+    assert_eq!(listener.connections.load(Ordering::SeqCst), 0);
+    assert!(!state.exists());
+}
+
+// The certificate is a copy of the user, so the text gives the way to a
+// usable one, never to remove it, and nothing is saved
+#[cfg(unix)]
+#[tokio::test]
+async fn a_refused_certificate_says_how_to_give_a_usable_one() {
+    let own = "Make it owner-only (`chmod go-rwx`)";
+    let copy = "Copy it to a file of your own and give that path";
+    let key = test_key(false);
+    let dir = tempfile::tempdir().unwrap();
+    let key_file = named_key(dir.path(), TOKEN, &key.pem);
+    let state = dir.path().join("state");
+    let listener = serving(&key, Upgrade::Never).await;
+    let folder = |name: &str| {
+        let path = dir.path().join(name);
+        fs::create_dir(&path).unwrap();
+        path
+    };
+    let given = |name| private_file(&folder(name), CERT_FILE, key.pem.as_bytes());
+    let (loose, target, second) = (given("loose"), given("target"), given("second"));
+    set_mode(&loose, LOOSE_FILE).unwrap();
+    let link = folder("link").join(CERT_FILE);
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    fs::hard_link(&second, dir.path().join("other.crt")).unwrap();
+    let below = given("open");
+    let open = below.parent().unwrap().to_path_buf();
+    set_mode(&open, 0o777).unwrap();
+    let above = format!(
+        "{}, a folder above it, is writable by other accounts",
+        open.display()
+    );
+    for (cert, shown, step) in [
+        (loose, "it is readable by other accounts", own),
+        (link, "it is a link", "Give the path of the file itself"),
+        (second, "it has another hard link", copy),
+        (
+            folder("folder"),
+            "it is not a plain file",
+            "Give the path of a plain file",
+        ),
+        (
+            below,
+            above.as_str(),
+            "Copy the certificate to a folder of yours and give that path",
+        ),
+    ] {
+        let source = TrustSource::Certificate(cert.clone());
+        let error = trust(&listener.url(), &key_file, source, &state)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "cannot use the certificate at {}: {shown}; the client saved nothing. {step}.",
+                cert.display()
+            )
+        );
+    }
     assert_eq!(listener.connections.load(Ordering::SeqCst), 0);
     assert!(!state.exists());
 }

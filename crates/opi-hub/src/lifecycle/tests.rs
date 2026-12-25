@@ -4184,7 +4184,7 @@ fn a_session_file_link_is_left_alone() {
     let name = session_file(NOW_MS, a);
     for (row, reason) in [
         ("link", "is a link"),
-        ("loose", "is open to other accounts"),
+        ("loose", "is writable by other accounts"),
     ] {
         WARNINGS.lock().unwrap().clear();
         let dir = temporary_dir(&format!("session-file-{row}"));

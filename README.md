@@ -52,7 +52,7 @@ The [install page](https://github.com/Rioverz/opi/blob/main/install/README.md) h
 
 On Linux a probe needs a udev rule before a normal user can open it. When a probe cannot be opened, `opi doctor` prints the rule and the commands that install it. The rule covers ST-LINK probes and the Raspberry Pi Debug Probe only; any other probe needs a rule of your own.
 
-`probe.list` claims each CMSIS-DAP probe's interface, and on Windows each ST-LINK's too, and at once releases it, with no command or transfer sent. If this hub already holds the probe for a session, or is taking it, the probe is listed `in_use` and is not opened.
+`probe.list` claims each CMSIS-DAP probe's interface and at once releases it, with no command or transfer sent. If this hub already holds the probe for a session, or is taking it, the probe is listed `in_use` and is not opened.
 
 Probes with no bulk interface (HID only) are never opened. They are listed `available` (or `permission_denied` when this user cannot open them), or `in_use` while this hub holds them.
 
@@ -64,7 +64,7 @@ A probe that opens without trouble is listed `available`. On Linux, a probe that
 
 A probe in state `error` is refused by `session.attach` with `driver` before a worker starts.
 
-A `probe.list` made just as another client starts a session on a probe can show that probe `busy` once, for the moment its worker opens it. On Windows two calls that open the same ST-LINK at the same moment can also meet: a `probe.list` then shows it `busy` once, or `probe.vtref` gives no voltage once.
+A `probe.list` made just as another client starts a session on a probe can show that probe `busy` once, for the moment its worker opens it.
 
 ## Quick start
 

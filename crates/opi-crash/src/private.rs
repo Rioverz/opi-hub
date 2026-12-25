@@ -47,6 +47,20 @@ const OTHER_WRITE: u32 = 0o002;
 const GROUP_WRITE: u32 = 0o020;
 const STICKY: u32 = 0o1000;
 const ROOT: u32 = 0;
+// Hub settings that move its folders
+const DATA_SETTING: &str = "--data-dir or OPI_HUB_DATA_DIR";
+/// Step for a file or folder of the user that must be owner-only
+pub const MAKE_OWNER_ONLY: &str = if cfg!(windows) {
+    "Make it owner-only (`icacls <path> /reset`)"
+} else {
+    "Make it owner-only (`chmod go-rwx`)"
+};
+/// Step for a parent folder others may write (its owner may be root)
+pub const CLOSE_PARENT: &str = if cfg!(windows) {
+    "Its owner can take that away (`icacls <path> /reset`)"
+} else {
+    "Its owner can take that away (`chmod go-w`)"
+};
 // Links one walk may follow before it is refused (Linux's limit)
 const MAX_LINKS: usize = 40;
 
@@ -117,17 +131,32 @@ pub enum EntryReason {
     NoAccessLists,
 }
 
+impl EntryReason {
+    /// Step that ends the refusal (names no setting)
+    pub fn advice(self) -> &'static str {
+        match self {
+            Self::Link => "Put the file or folder itself there",
+            Self::Other => "Move it out of the folder",
+            Self::Owner(_) => "Give it back to your account (an administrator can)",
+            Self::Links(_) => "Make it a file of its own: copy it, then move the copy over it",
+            Self::Rights(_) => MAKE_OWNER_ONLY,
+            Self::NoAccessLists => "It needs a drive that keeps access lists (NTFS)",
+        }
+    }
+}
+
 impl fmt::Display for EntryReason {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Link => formatter.write_str("a link"),
-            Self::Other => formatter.write_str("not a plain file"),
-            Self::Owner(uid) => write!(formatter, "owned by {}", owner_name(*uid)),
-            Self::Links(_) => formatter.write_str("a file with another hard link"),
-            Self::Rights(_) => formatter.write_str("open to other accounts"),
-            Self::NoAccessLists => {
-                formatter.write_str("on a file system that keeps no access lists")
+            Self::Link => formatter.write_str("is a link"),
+            Self::Other => formatter.write_str("is not a plain file"),
+            Self::Owner(uid) => write!(formatter, "belongs to {}", owner_name(*uid)),
+            Self::Links(_) => formatter.write_str("has another hard link"),
+            Self::Rights(mode) if lets_others_write(*mode) => {
+                formatter.write_str("is writable by other accounts")
             }
+            Self::Rights(_) => formatter.write_str("is readable by other accounts"),
+            Self::NoAccessLists => formatter.write_str("is on a drive that keeps no access lists"),
         }
     }
 }
@@ -141,6 +170,13 @@ pub enum FolderRefusal {
         owner: u32,
         you: u32,
     },
+    /// The checked folder itself
+    Folder {
+        kind: Option<FolderKind>,
+        path: PathBuf,
+        reason: EntryReason,
+    },
+    /// Entry in the checked folder, or a file named by path
     Entry {
         kind: Option<FolderKind>,
         path: PathBuf,
@@ -170,44 +206,72 @@ impl fmt::Display for FolderRefusal {
                 you,
             } => write!(
                 formatter,
-                "the {kind} folder {} belongs to {}, not to {}. \
-                 Remove it, or choose another folder with --data-dir.",
-                path.display(),
+                "opi-hub will not use the {kind} folder: it belongs to {}, not to {}. \
+                 Start opi-hub with {DATA_SETTING} set to a folder of yours. Folder: {}",
                 owner_name(*owner),
-                owner_name(*you)
+                owner_name(*you),
+                path.display()
             ),
-            Self::Entry { kind, path, reason } => {
-                write!(formatter, "{}", path.display())?;
-                if let Some(kind) = kind {
-                    write!(formatter, " in the {kind} folder")?;
-                }
+            Self::Folder {
+                kind: Some(kind),
+                path,
+                reason,
+            } => {
+                let advice = if matches!(reason, EntryReason::Rights(_)) {
+                    format!("{}, or use {DATA_SETTING}", reason.advice())
+                } else {
+                    hub_advice(*reason)
+                };
                 write!(
                     formatter,
-                    " is {reason}, so opi-hub will not use it. Remove it and start again."
+                    "opi-hub will not use the {kind} folder: it {reason}. {advice}. {}: {}",
+                    label(*reason, "Folder"),
+                    path.display()
                 )
             }
-            Self::Parent { kind, path, reason } => {
-                let path = path.display();
-                let other = if let Some(kind) = kind {
-                    write!(
-                        formatter,
-                        "{path}, a folder above the {kind} folder, is {reason}, \
-                         so opi-hub will not use the {kind} folder. "
-                    )?;
-                    "another folder with --data-dir"
-                } else {
-                    write!(
-                        formatter,
-                        "{path}, a folder on the path to the file, is {reason}, \
-                         so the file will not be used. "
-                    )?;
-                    "another path"
-                };
+            Self::Entry {
+                kind: Some(kind),
+                path,
+                reason,
+            } => write!(
+                formatter,
+                "opi-hub will not use {} in the {kind} folder: it {reason}. {}. {}: {}",
+                last_name(path),
+                hub_advice(*reason),
+                label(*reason, "File"),
+                path.display()
+            ),
+            // A client may print these, so no program or setting is named
+            Self::Folder {
+                kind: None,
+                path,
+                reason,
+            } => write_unnamed(formatter, path, *reason, "Folder"),
+            Self::Entry {
+                kind: None,
+                path,
+                reason,
+            } => write_unnamed(formatter, path, *reason, "File"),
+            Self::Parent {
+                kind: Some(kind),
+                path,
+                reason,
+            } => write_parent(formatter, *kind, path, *reason),
+            Self::Parent {
+                kind: None,
+                path,
+                reason,
+            } => {
+                write!(
+                    formatter,
+                    "{}, a folder on the path to the file, {reason}, so the file will not be used. ",
+                    path.display()
+                )?;
                 // A refused link depends on the rights of the folder holding it
                 if matches!(reason, EntryReason::Rights(_)) {
-                    write!(formatter, "Fix the rights of {path}, or choose {other}.")
+                    write!(formatter, "{CLOSE_PARENT}, or choose another path.")
                 } else {
-                    write!(formatter, "Choose {other}.")
+                    formatter.write_str("Choose another path.")
                 }
             }
             Self::OwnerOnly { step, path, error } => write!(
@@ -220,11 +284,97 @@ impl fmt::Display for FolderRefusal {
     }
 }
 
+// Refusal of a folder above one opi-hub keeps
+fn write_parent(
+    formatter: &mut fmt::Formatter<'_>,
+    kind: FolderKind,
+    path: &Path,
+    reason: EntryReason,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "opi-hub will not use the {kind} folder: a folder above it {reason}"
+    )?;
+    let path = path.display();
+    match reason {
+        EntryReason::Rights(_) => write!(
+            formatter,
+            ". {CLOSE_PARENT}, or use {DATA_SETTING}. \
+             Folder above: {path}"
+        ),
+        EntryReason::Link => write!(
+            formatter,
+            " opi-hub will not follow. Use {DATA_SETTING} with a path without it. \
+             Link: {path}"
+        ),
+        EntryReason::Other
+        | EntryReason::Owner(_)
+        | EntryReason::Links(_)
+        | EntryReason::NoAccessLists => write!(
+            formatter,
+            ". Use {DATA_SETTING} for a folder outside it. Folder above: {path}"
+        ),
+    }
+}
+
+// Refusal of a folder or entry whose caller gave no folder kind
+fn write_unnamed(
+    formatter: &mut fmt::Formatter<'_>,
+    path: &Path,
+    reason: EntryReason,
+    shown: &str,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "{} {reason}. {}. {}: {}",
+        last_name(path),
+        reason.advice(),
+        label(reason, shown),
+        path.display()
+    )
+}
+
+// Advice for the folders of opi-hub, with its setting where it helps
+fn hub_advice(reason: EntryReason) -> String {
+    match reason {
+        EntryReason::NoAccessLists => format!("Use {DATA_SETTING} for a folder on an NTFS drive"),
+        EntryReason::Owner(_) => {
+            format!(
+                "{}, or use {DATA_SETTING} for a folder of yours",
+                reason.advice()
+            )
+        }
+        EntryReason::Link | EntryReason::Other => {
+            format!("{}, or use {DATA_SETTING}", reason.advice())
+        }
+        EntryReason::Links(_) | EntryReason::Rights(_) => reason.advice().to_owned(),
+    }
+}
+
+// Word before the path that ends a refusal
+fn label(reason: EntryReason, shown: &str) -> &str {
+    match reason {
+        EntryReason::Link => "Link",
+        EntryReason::Other => "Path",
+        EntryReason::Owner(_)
+        | EntryReason::Links(_)
+        | EntryReason::Rights(_)
+        | EntryReason::NoAccessLists => shown,
+    }
+}
+
+// Last name of a path, the path when it has none
+fn last_name(path: &Path) -> std::path::Display<'_> {
+    path.file_name().map_or(path, Path::new).display()
+}
+
 impl std::error::Error for FolderRefusal {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) | Self::OwnerOnly { error, .. } => Some(error),
-            Self::Owner { .. } | Self::Entry { .. } | Self::Parent { .. } => None,
+            Self::Owner { .. } | Self::Folder { .. } | Self::Entry { .. } | Self::Parent { .. } => {
+                None
+            }
         }
     }
 }
@@ -243,9 +393,10 @@ impl From<FolderRefusal> for io::Error {
                 io::Error::new(error.kind(), FolderRefusal::OwnerOnly { step, path, error })
             }
             refusal @ (FolderRefusal::Owner { .. }
+            | FolderRefusal::Folder { .. }
             | FolderRefusal::Entry { .. }
             | FolderRefusal::Parent { .. }) => {
-                io::Error::new(io::ErrorKind::PermissionDenied, refusal.to_string())
+                io::Error::new(io::ErrorKind::PermissionDenied, refusal)
             }
         }
     }
@@ -529,7 +680,7 @@ fn others_write(own_group: bool) -> u32 {
 }
 
 /// Account name, or `user id <n>` when the system has none
-pub(crate) fn owner_name(uid: u32) -> String {
+pub fn owner_name(uid: u32) -> String {
     os::user_name(uid).unwrap_or_else(|| format!("user id {uid}"))
 }
 
@@ -597,7 +748,7 @@ impl PrivateFolder {
         };
         let shown = os::stat_at(&folder, &name)?;
         if shown.is_some_and(|facts| facts.kind == EntryKind::Link) {
-            return Err(FolderRefusal::Entry {
+            return Err(FolderRefusal::Folder {
                 kind: Some(kind),
                 path: walked,
                 reason: EntryReason::Link,
@@ -730,7 +881,7 @@ impl PrivateFolder {
         let user = os::user().ok_or_else(not_checked)?;
         os::make_path(path)?;
         if os::stat_path(path)?.is_some_and(|facts| facts.kind == EntryKind::Link) {
-            return Err(FolderRefusal::Entry {
+            return Err(FolderRefusal::Folder {
                 kind,
                 path: path.to_path_buf(),
                 reason: EntryReason::Link,
@@ -774,7 +925,7 @@ impl PrivateFolder {
         mode: CheckMode,
     ) -> Result<Self, FolderRefusal> {
         if let Some(reason) = volume_verdict(os::keeps_access_lists(&handle)?) {
-            return Err(FolderRefusal::Entry { kind, path, reason });
+            return Err(FolderRefusal::Folder { kind, path, reason });
         }
         let facts = os::facts(&handle)?.ok_or_else(not_checked)?;
         if !OWNER_RULES.owner_ok(facts.owner, user) {
@@ -785,7 +936,7 @@ impl PrivateFolder {
                     owner: facts.owner,
                     you: user,
                 },
-                _ => FolderRefusal::Entry {
+                _ => FolderRefusal::Folder {
                     kind,
                     path,
                     reason: EntryReason::Owner(facts.owner),
@@ -796,7 +947,7 @@ impl PrivateFolder {
             FolderFound::Private
         } else {
             if mode == CheckMode::ReadOnly {
-                return Err(FolderRefusal::Entry {
+                return Err(FolderRefusal::Folder {
                     kind,
                     path,
                     reason: EntryReason::Rights(facts.mode),
@@ -805,7 +956,7 @@ impl PrivateFolder {
             owner_only(&handle, OwnerOnlyStep::Folder, &path)?;
             let again = os::facts(&handle)?.ok_or_else(not_checked)?;
             if again.mode & LOOSE_BITS != 0 {
-                return Err(FolderRefusal::Entry {
+                return Err(FolderRefusal::Folder {
                     kind,
                     path,
                     reason: EntryReason::Rights(again.mode),

@@ -604,14 +604,50 @@ fn a_synced_write_syncs_the_file_before_the_rename_and_plain_writes_do_not() {
     let file = dir.join("records.json");
     let _ = take_write_steps();
     write_private_atomic(&file, b"one", Temporary::Fixed, Durability::Synced).unwrap();
-    let mut synced = vec!["write", "sync", "rename"];
-    if cfg!(unix) {
-        synced.push("sync folder");
-    }
-    assert_eq!(take_write_steps(), synced);
+    assert_eq!(
+        take_write_steps(),
+        ["write", "sync", "rename", "sync folder"]
+    );
     assert_eq!(fs::read(&file).unwrap(), b"one");
     write_private_atomic(&file, b"two", Temporary::Fixed, Durability::Plain).unwrap();
     assert_eq!(take_write_steps(), ["write", "rename"]);
+    assert_eq!(fs::read(&file).unwrap(), b"two");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Turns the folder sync hook back off, even when an assert fails
+#[cfg(windows)]
+struct SyncsAgain;
+
+#[cfg(windows)]
+impl Drop for SyncsAgain {
+    fn drop(&mut self) {
+        opi_os_security::fail_folder_syncs(false);
+    }
+}
+
+// A refused folder sync is the caller's error, the new file already in place
+#[cfg(windows)]
+#[test]
+fn a_refused_folder_sync_is_an_error_after_the_new_file_is_in_place() {
+    let dir = scratch("refused-folder-sync");
+    let file = dir.join("records.json");
+    let _ = take_write_steps();
+    {
+        let _syncs_again = SyncsAgain;
+        opi_os_security::fail_folder_syncs(true);
+        let error =
+            write_private_atomic(&file, b"one", Temporary::Fixed, Durability::Synced).unwrap_err();
+        // Windows access denied
+        assert_eq!(error.raw_os_error(), Some(5), "{error}");
+    }
+    assert_eq!(take_write_steps(), ["write", "sync", "rename"]);
+    assert_eq!(fs::read(&file).unwrap(), b"one");
+    write_private_atomic(&file, b"two", Temporary::Fixed, Durability::Synced).unwrap();
+    assert_eq!(
+        take_write_steps(),
+        ["write", "sync", "rename", "sync folder"]
+    );
     assert_eq!(fs::read(&file).unwrap(), b"two");
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1120,16 +1156,145 @@ fn a_volume_without_access_lists_is_refused_with_its_reason() {
     assert_eq!(volume_verdict(true), None);
     let reason = volume_verdict(false).unwrap();
     assert_eq!(reason, EntryReason::NoAccessLists);
-    let refusal = FolderRefusal::Entry {
+    let refusal = FolderRefusal::Folder {
         kind: Some(FolderKind::Run),
         path: PathBuf::from("hub"),
         reason,
     };
     assert_eq!(
         refusal.to_string(),
-        "hub in the run folder is on a file system that keeps no access lists, \
-         so opi-hub will not use it. Remove it and start again."
+        "opi-hub will not use the run folder: it is on a drive that keeps no access lists. \
+         Use --data-dir or OPI_HUB_DATA_DIR for a folder on an NTFS drive. Folder: hub"
     );
+}
+
+// Each reason has its own step, no text says to remove anything, and a
+// text without a folder kind names no program and no setting
+#[test]
+fn a_refused_folder_or_entry_names_its_step_and_ends_with_the_path() {
+    use crate::private::{EntryReason, FolderKind, FolderRefusal};
+    const OTHER_OWNER: u32 = u32::MAX - 1;
+    const SETTING: &str = "--data-dir or OPI_HUB_DATA_DIR";
+    let rights = if cfg!(windows) {
+        "Make it owner-only (`icacls <path> /reset`)"
+    } else {
+        "Make it owner-only (`chmod go-rwx`)"
+    };
+    let back = "Give it back to your account (an administrator can)";
+    let there = "Put the file or folder itself there";
+    let away = "Move it out of the folder";
+    let copy = "Make it a file of its own: copy it, then move the copy over it";
+    let or_setting = format!(", or use {SETTING}");
+    let or_yours = format!("{or_setting} for a folder of yours");
+    let owned = format!("belongs to user id {OTHER_OWNER}");
+    let ntfs = format!("Use {SETTING} for a folder on an NTFS drive");
+    let open = format!("{rights}{or_setting}");
+    for (reason, shown, unnamed, entry, folder, label) in [
+        (
+            EntryReason::Link,
+            "is a link",
+            there,
+            format!("{there}{or_setting}"),
+            format!("{there}{or_setting}"),
+            Some("Link"),
+        ),
+        (
+            EntryReason::Other,
+            "is not a plain file",
+            away,
+            format!("{away}{or_setting}"),
+            format!("{away}{or_setting}"),
+            Some("Path"),
+        ),
+        (
+            EntryReason::Owner(OTHER_OWNER),
+            owned.as_str(),
+            back,
+            format!("{back}{or_yours}"),
+            format!("{back}{or_yours}"),
+            None,
+        ),
+        (
+            EntryReason::Links(2),
+            "has another hard link",
+            copy,
+            copy.to_owned(),
+            copy.to_owned(),
+            None,
+        ),
+        (
+            EntryReason::Rights(0o640),
+            "is readable by other accounts",
+            rights,
+            rights.to_owned(),
+            open.clone(),
+            None,
+        ),
+        (
+            EntryReason::Rights(0o620),
+            "is writable by other accounts",
+            rights,
+            rights.to_owned(),
+            open.clone(),
+            None,
+        ),
+        (
+            EntryReason::NoAccessLists,
+            "is on a drive that keeps no access lists",
+            "It needs a drive that keeps access lists (NTFS)",
+            ntfs.clone(),
+            ntfs.clone(),
+            None,
+        ),
+    ] {
+        let path = || PathBuf::from("above/keys");
+        let kind = Some(FolderKind::State);
+        let (at_file, at_folder) = (label.unwrap_or("File"), label.unwrap_or("Folder"));
+        for (refusal, text) in [
+            (
+                FolderRefusal::Entry {
+                    kind,
+                    path: path(),
+                    reason,
+                },
+                format!(
+                    "opi-hub will not use keys in the state folder: it {shown}. {entry}. \
+                     {at_file}: above/keys"
+                ),
+            ),
+            (
+                FolderRefusal::Folder {
+                    kind,
+                    path: path(),
+                    reason,
+                },
+                format!(
+                    "opi-hub will not use the state folder: it {shown}. {folder}. \
+                     {at_folder}: above/keys"
+                ),
+            ),
+            (
+                FolderRefusal::Entry {
+                    kind: None,
+                    path: path(),
+                    reason,
+                },
+                format!("keys {shown}. {unnamed}. {at_file}: above/keys"),
+            ),
+            (
+                FolderRefusal::Folder {
+                    kind: None,
+                    path: path(),
+                    reason,
+                },
+                format!("keys {shown}. {unnamed}. {at_folder}: above/keys"),
+            ),
+        ] {
+            let error = std::io::Error::from(refusal);
+            assert_eq!(error.to_string(), text);
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        }
+    }
 }
 
 // Only open rights are fixed by rights, a link or an owner is not
@@ -1137,29 +1302,46 @@ fn a_volume_without_access_lists_is_refused_with_its_reason() {
 fn a_refused_parent_folder_gets_the_advice_its_reason_allows() {
     use crate::private::{EntryReason, FolderKind, FolderRefusal};
     const OTHER_OWNER: u32 = u32::MAX - 1;
-    let owned = format!("owned by user id {OTHER_OWNER}");
-    for (reason, shown, start) in [
-        (EntryReason::Link, "a link", "Choose"),
-        (EntryReason::Owner(OTHER_OWNER), owned.as_str(), "Choose"),
+    const SETTING: &str = "--data-dir or OPI_HUB_DATA_DIR";
+    let close = if cfg!(windows) {
+        "Its owner can take that away (`icacls <path> /reset`)"
+    } else {
+        "Its owner can take that away (`chmod go-w`)"
+    };
+    let owned = format!("belongs to user id {OTHER_OWNER}");
+    for (reason, shown, hub_step, file_step) in [
+        (
+            EntryReason::Link,
+            "is a link",
+            format!(" opi-hub will not follow. Use {SETTING} with a path without it. Link"),
+            "Choose another path.".to_owned(),
+        ),
+        (
+            EntryReason::Owner(OTHER_OWNER),
+            owned.as_str(),
+            format!(". Use {SETTING} for a folder outside it. Folder above"),
+            "Choose another path.".to_owned(),
+        ),
         (
             EntryReason::Rights(0o777),
-            "open to other accounts",
-            "Fix the rights of keys, or choose",
+            "is writable by other accounts",
+            format!(". {close}, or use {SETTING}. Folder above"),
+            format!("{close}, or choose another path."),
         ),
     ] {
         for (kind, text) in [
             (
                 Some(FolderKind::State),
                 format!(
-                    "keys, a folder above the state folder, is {shown}, so opi-hub will not use \
-                     the state folder. {start} another folder with --data-dir."
+                    "opi-hub will not use the state folder: a folder above it {shown}{hub_step}: \
+                     keys"
                 ),
             ),
             (
                 None,
                 format!(
-                    "keys, a folder on the path to the file, is {shown}, so the file will not be \
-                     used. {start} another path."
+                    "keys, a folder on the path to the file, {shown}, so the file will not be \
+                     used. {file_step}"
                 ),
             ),
         ] {
@@ -1298,6 +1480,72 @@ fn an_entry_with_no_sid_read_counts_as_another_account_and_reads() {
     assert_eq!(mapped(facts).unwrap().mode, 0o744);
 }
 
+// Full access, as the entries of a folder Python made private
+#[cfg(windows)]
+const FULL_ACCESS: u32 = 0x1F_01FF;
+
+// Folder facts owned by `owner` with one full-access entry for `sid`
+#[cfg(windows)]
+fn folder_with_one_entry(
+    owner: opi_os_security::Sid,
+    sid: opi_os_security::Sid,
+) -> opi_os_security::HandleFacts {
+    use opi_os_security::{Ace, AceKind, HandleFacts};
+    let entry = Ace {
+        sid: Some(sid),
+        kind: AceKind::Allow,
+        mask: FULL_ACCESS,
+        inherited: false,
+        inherit_only: false,
+    };
+    HandleFacts {
+        reparse: false,
+        folder: true,
+        links: 1,
+        owner,
+        access_list: Some(vec![entry]),
+    }
+}
+
+// An OWNER RIGHTS entry on the user's folder is the user's own entry
+#[cfg(windows)]
+#[test]
+fn an_owner_rights_entry_on_the_users_folder_grants_others_nothing() {
+    use crate::private::windows::mapped;
+    use opi_os_security::{everyone, owner_rights, user_sid};
+    let own = mapped(folder_with_one_entry(user_sid().unwrap(), owner_rights())).unwrap();
+    assert_eq!(own.mode, 0o700);
+    let open = mapped(folder_with_one_entry(user_sid().unwrap(), everyone())).unwrap();
+    assert_ne!(open.mode, 0o700);
+}
+
+// Another owner fails the owner check; its OWNER RIGHTS entry is that owner's
+#[cfg(windows)]
+#[test]
+fn a_folder_another_account_owns_fails_the_owner_check_with_an_owner_rights_entry() {
+    use crate::private::windows::{account_of, mapped};
+    use crate::private::{OwnerRules, WINDOWS_USER, account_number};
+    use opi_os_security::{everyone, owner_rights, user_sid};
+    let facts = mapped(folder_with_one_entry(everyone(), owner_rights())).unwrap();
+    let owner = account_number(account_of(&everyone(), &user_sid().unwrap()));
+    assert_eq!(facts.owner, owner);
+    assert!(!OwnerRules::WINDOWS.owner_ok(facts.owner, WINDOWS_USER));
+    // The entry is the owner's own, so no others bits
+    assert_eq!(facts.mode, 0o700);
+}
+
+// An object owned by OWNER RIGHTS itself is another account
+#[cfg(windows)]
+#[test]
+fn an_object_owned_by_owner_rights_fails_the_owner_check() {
+    use crate::private::windows::mapped;
+    use crate::private::{OwnerRules, WINDOWS_USER};
+    use opi_os_security::owner_rights;
+    let facts = mapped(folder_with_one_entry(owner_rights(), owner_rights())).unwrap();
+    assert_ne!(facts.owner, WINDOWS_USER);
+    assert!(!OwnerRules::WINDOWS.owner_ok(facts.owner, WINDOWS_USER));
+}
+
 // Walk of a drive path starts at that drive's root
 #[cfg(windows)]
 #[test]
@@ -1408,7 +1656,7 @@ fn a_read_only_check_refuses_a_loose_last_folder_and_keeps_its_mode() {
     assert!(
         matches!(
             &refusal,
-            FolderRefusal::Entry { path, reason: EntryReason::Rights(_), .. } if *path == dir
+            FolderRefusal::Folder { path, reason: EntryReason::Rights(_), .. } if *path == dir
         ),
         "{refusal:?}"
     );
@@ -1755,7 +2003,7 @@ fn an_inner_folder_of_another_account_is_refused_by_owner() {
     assert!(
         matches!(
             &refused,
-            FolderRefusal::Entry { reason: EntryReason::Owner(found), .. } if *found == owner
+            FolderRefusal::Folder { reason: EntryReason::Owner(found), .. } if *found == owner
         ),
         "{refused:?}"
     );

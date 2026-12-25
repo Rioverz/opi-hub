@@ -6,8 +6,8 @@ use opi_protocol::HostOs;
 use tempfile::TempDir;
 
 use super::{
-    CLIENT_PINS_FILE, pin_store, read_store, refused_store, same_key_file, save_pin, save_pin_on,
-    saved_pin, saved_pin_on,
+    CLIENT_PINS_FILE, read_store, refused_store, same_key_file, save_pin, save_pin_on, saved_pin,
+    saved_pin_on,
 };
 
 const KEY_FILE: &str = r"C:\Users\user\access.key";
@@ -152,55 +152,85 @@ fn a_state_folder_below_a_file_is_a_store_error_not_no_pin() {
     );
 }
 
-// The pins never move, so no text about them names another folder
+// No hub setting moves the pins, so no text about them names one
 #[test]
-fn a_refused_folder_above_the_pins_is_named_with_its_reason_and_no_advice() {
+fn a_refused_pins_file_or_folder_names_its_step_and_no_hub_setting() {
     const OTHER_OWNER: u32 = u32::MAX - 1;
-    let pins = Path::new(CLIENT_PINS_FILE);
-    let owned = format!("owned by user id {OTHER_OWNER}");
-    for (reason, shown) in [
-        (EntryReason::Rights(0o777), "open to other accounts"),
-        (EntryReason::Link, "a link"),
-        (EntryReason::Owner(OTHER_OWNER), owned.as_str()),
-    ] {
-        let refusal = FolderRefusal::Parent {
-            kind: Some(FolderKind::State),
-            path: PathBuf::from("above"),
-            reason,
-        };
-        assert_eq!(
-            refused_store(pins, refusal).to_string(),
-            format!(
-                "cannot use the saved opi-hub pins at {CLIENT_PINS_FILE}: above, a folder above \
-                 it, is {shown}; the client sent nothing."
-            )
-        );
-    }
-}
-
-// Every other refusal of the pins folder keeps the text of the refusal
-#[test]
-fn a_refused_pins_folder_keeps_the_refusal_s_own_text() {
-    let pins = Path::new(CLIENT_PINS_FILE);
+    let (own, close) = if cfg!(windows) {
+        (
+            " Make it owner-only (`icacls <path> /reset`).",
+            " Its owner can take that away (`icacls <path> /reset`).",
+        )
+    } else {
+        (
+            " Make it owner-only (`chmod go-rwx`).",
+            " Its owner can take that away (`chmod go-w`).",
+        )
+    };
+    let back = " Give it back to your account (an administrator can).";
+    let kind = Some(FolderKind::State);
     let path = || PathBuf::from("state");
-    let refusals: [fn(PathBuf) -> FolderRefusal; 3] = [
-        |path| FolderRefusal::Entry {
-            kind: Some(FolderKind::State),
-            path,
-            reason: EntryReason::Link,
-        },
-        |path| FolderRefusal::Owner {
-            kind: FolderKind::State,
-            path,
-            owner: 1,
-            you: 2,
-        },
-        |_| FolderRefusal::Io(std::io::Error::from_raw_os_error(13)),
-    ];
-    for refusal in refusals {
+    let folder = |reason| FolderRefusal::Folder {
+        kind,
+        path: path(),
+        reason,
+    };
+    let entry = |reason| FolderRefusal::Entry {
+        kind,
+        path: path(),
+        reason,
+    };
+    let parent = |reason| FolderRefusal::Parent {
+        kind,
+        path: path(),
+        reason,
+    };
+    let owner = FolderRefusal::Owner {
+        kind: FolderKind::State,
+        path: path(),
+        owner: OTHER_OWNER,
+        you: 1,
+    };
+    let theirs = format!("belongs to user id {OTHER_OWNER}");
+    for (refusal, shown, step) in [
+        (
+            folder(EntryReason::Rights(0o755)),
+            "the folder state is readable by other accounts".to_owned(),
+            own,
+        ),
+        (
+            folder(EntryReason::Link),
+            "the folder state is a link".to_owned(),
+            " Put the file or folder itself there.",
+        ),
+        (owner, format!("the folder state {theirs}"), back),
+        (
+            entry(EntryReason::Rights(0o620)),
+            "it is writable by other accounts".to_owned(),
+            own,
+        ),
+        (
+            parent(EntryReason::Rights(0o777)),
+            "state, a folder above it, is writable by other accounts".to_owned(),
+            close,
+        ),
+        (
+            parent(EntryReason::Link),
+            "state, a folder above it, is a link".to_owned(),
+            "",
+        ),
+        (
+            parent(EntryReason::Owner(OTHER_OWNER)),
+            format!("state, a folder above it, {theirs}"),
+            "",
+        ),
+    ] {
         assert_eq!(
-            refused_store(pins, refusal(path())).to_string(),
-            pin_store(pins, refusal(path()).into()).to_string()
+            refused_store(Path::new(CLIENT_PINS_FILE), refusal).to_string(),
+            format!(
+                "cannot use the saved opi-hub pins at {CLIENT_PINS_FILE}: {shown}; the client sent \
+                 nothing.{step}"
+            )
         );
     }
 }
@@ -215,8 +245,8 @@ fn a_pin_below_an_open_folder_is_neither_read_nor_saved() {
     PrivateFolder::check(&state, FolderKind::State).unwrap();
     opi_crash::test_support::set_mode(&open, 0o777).unwrap();
     let text = format!(
-        "cannot use the saved opi-hub pins at {}: {}, a folder above it, is open to other \
-         accounts; the client sent nothing.",
+        "cannot use the saved opi-hub pins at {}: {}, a folder above it, is writable by other \
+         accounts; the client sent nothing. Its owner can take that away (`chmod go-w`).",
         state.join(CLIENT_PINS_FILE).display(),
         open.display()
     );
@@ -224,4 +254,27 @@ fn a_pin_below_an_open_folder_is_neither_read_nor_saved() {
     assert_eq!(read.to_string(), text);
     let saved = save_pin_on(HostOs::Linux, &state, KEY_FILE, pin("aa")).unwrap_err();
     assert_eq!(saved.to_string(), text);
+}
+
+// A linked lock is refused by its own name, its target left alone
+#[cfg(unix)]
+#[test]
+fn a_linked_pins_lock_is_refused_with_its_step() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    PrivateFolder::check(&state, FolderKind::State).unwrap();
+    let target = root.path().join("target");
+    std::fs::write(&target, b"kept").unwrap();
+    let lock = state.join(super::CLIENT_PINS_LOCK);
+    std::os::unix::fs::symlink(&target, &lock).unwrap();
+    let saved = save_pin_on(HostOs::Linux, &state, KEY_FILE, pin("aa")).unwrap_err();
+    assert_eq!(
+        saved.to_string(),
+        format!(
+            "cannot use the saved opi-hub pins at {}: it is a link; the client sent nothing. \
+             Put the file or folder itself there.",
+            lock.display()
+        )
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"kept");
 }

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::Duration;
 
-use opi_crash::private::{FolderKind, PrivateFolder};
+use opi_crash::private::{FolderKind, FolderRefusal, PrivateFolder};
 use opi_identity::Fingerprint;
 use opi_protocol::{
     CONNECT_BOUND, Call, CallBound, ErrorReason, GetSessionStatus, HubBounds, HubNegotiate,
@@ -420,10 +420,12 @@ pub fn read_operator_token(run_dir: &Path) -> Result<String, TokenUnread> {
         .and_then(|folder| folder.read_existing(OPERATOR_TOKEN_FILE));
     let bytes = match read {
         Ok(bytes) => bytes,
+        Err(FolderRefusal::Io(source)) => return Err(TokenUnread { path, source }),
         Err(refusal) => {
+            let refused = pinned::refused_access(refusal, &path);
             return Err(TokenUnread {
                 path,
-                source: refusal.into(),
+                source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, refused),
             });
         }
     };

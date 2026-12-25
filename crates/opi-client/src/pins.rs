@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use opi_crash::private::{FolderKind, FolderRefusal, PrivateFolder};
+use opi_crash::private::{CLOSE_PARENT, EntryReason, FolderKind, FolderRefusal, PrivateFolder};
 use opi_crash::{Durability, Temporary};
 use opi_identity::{Fingerprint, lock_kept};
 use opi_protocol::HostOs;
@@ -129,8 +129,11 @@ fn save_pin_on(
     let folder = PrivateFolder::check(state_dir, FolderKind::State)
         .map_err(|refusal| refused_store(&store_path, refusal))?;
     let lock_path = state_dir.join(CLIENT_PINS_LOCK);
-    let Some(_lock) =
-        lock_kept(&folder, CLIENT_PINS_LOCK).map_err(|error| pin_store(&lock_path, error))?
+    let Some(_lock) = lock_kept(&folder, CLIENT_PINS_LOCK).map_err(|error| {
+        // A refused lock file comes back inside the I/O error
+        let refusal = error.downcast().unwrap_or_else(FolderRefusal::Io);
+        refused_store(&lock_path, refusal)
+    })?
     else {
         let held = io::Error::new(io::ErrorKind::WouldBlock, PINS_HELD);
         return Err(pin_store(&lock_path, held));
@@ -162,7 +165,7 @@ fn save_pin_on(
 fn read_store(folder: &PrivateFolder, store_path: &Path) -> Result<Option<Store>, AccessError> {
     let read = folder
         .read_entry(CLIENT_PINS_FILE)
-        .map_err(|refusal| pin_store(store_path, refusal.into()))?;
+        .map_err(|refusal| refused_store(store_path, refusal))?;
     read.map(|bytes| parse_store(&bytes, store_path))
         .transpose()
 }
@@ -185,19 +188,36 @@ pub(crate) fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>
 pub(crate) fn pin_store(path: &Path, source: io::Error) -> AccessError {
     AccessError::PinStore {
         path: path.to_path_buf(),
+        advice: None,
         source: Arc::new(source),
     }
 }
 
-// Refused pin folder, no advice to choose another (the pins never move)
+// Refused pins file or folder (no hub setting moves the pins)
 fn refused_store(path: &Path, refusal: FolderRefusal) -> AccessError {
-    let source = if let FolderRefusal::Parent { path, reason, .. } = &refusal {
-        let shown = format!("{}, a folder above it, is {reason}", path.display());
-        io::Error::new(io::ErrorKind::PermissionDenied, shown)
-    } else {
-        refusal.into()
+    let folder = |path: &Path, reason| format!("the folder {} {reason}", path.display());
+    let (shown, advice) = match &refusal {
+        FolderRefusal::Owner { path, owner, .. } => {
+            let reason = EntryReason::Owner(*owner);
+            (folder(path, reason), Some(reason.advice()))
+        }
+        FolderRefusal::Folder { path, reason, .. } => {
+            (folder(path, *reason), Some(reason.advice()))
+        }
+        FolderRefusal::Entry { reason, .. } => (format!("it {reason}"), Some(reason.advice())),
+        FolderRefusal::Parent { path, reason, .. } => (
+            format!("{}, a folder above it, {reason}", path.display()),
+            matches!(reason, EntryReason::Rights(_)).then_some(CLOSE_PARENT),
+        ),
+        FolderRefusal::OwnerOnly { .. } | FolderRefusal::Io(_) => {
+            return pin_store(path, refusal.into());
+        }
     };
-    pin_store(path, source)
+    AccessError::PinStore {
+        path: path.to_path_buf(),
+        advice,
+        source: Arc::new(io::Error::new(io::ErrorKind::PermissionDenied, shown)),
+    }
 }
 
 #[cfg(test)]

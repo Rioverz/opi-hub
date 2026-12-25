@@ -1,1 +1,1 @@
-When a folder above the hub's own folder is open to other accounts, owned by another account or a link, the hub and its clients now tell you to choose another folder, or to fix the rights if that helps. They used to say "Remove it and start again".
+When the hub or a client refuses a file or folder that is open to other accounts, owned by another account or a link, the text now says why and gives a step that fits. It used to say "Remove it", also for a shared folder above the hub's own folder, the hub key and saved pins.

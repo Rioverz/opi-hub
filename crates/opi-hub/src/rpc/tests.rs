@@ -4713,32 +4713,6 @@ fn doctor_gives_zadig_only_to_a_listed_probe_in_error() {
     }
 }
 
-// A first listed ST-LINK in error gets its own driver text (ST's driver on Windows)
-#[test]
-fn doctor_gives_a_listed_stlink_in_error_the_stlink_driver_text() {
-    let stlink = ProbeRecord {
-        capabilities: vec!["stlink".into()],
-        ..listed("FIRST", crate::ConnectionState::Disconnected)
-    };
-    let state = discovering_state(
-        shipped_catalog(),
-        ScriptedDiscoverySource::probes(vec![stlink]),
-    );
-    let finding = doctor_of(&state);
-    let host = opi_protocol::HostOs::current();
-    let backend = DiscoveryFailure::Backend("backend".into());
-    assert_eq!(finding["kind"], "driver", "{finding}");
-    assert_eq!(
-        finding["message"],
-        doctor_text::finding(&backend, doctor_text::Origin::ListedStlink, host).1
-    );
-    if host == opi_protocol::HostOs::Windows {
-        let message = finding["message"].as_str().unwrap();
-        assert!(message.contains("ST-LINK USB driver"), "{finding}");
-        assert!(!message.contains("Zadig"), "{finding}");
-    }
-}
-
 // Check held probe finding (busy device, selector not named)
 fn assert_held_finding(finding: &Value, selector: &str) {
     assert_eq!(finding["kind"], "busy_device", "{finding}");
@@ -13413,179 +13387,6 @@ fn a_claim_waits_for_a_vtref_voltage_read_started_before_it() {
     assert_eq!(vtref.join().unwrap(), 3300);
 }
 
-type VoltageAnswer = Result<Option<u64>, crate::worker::VoltageFailure>;
-
-// Voltage read of each named probe, waiting for its next answer
-#[derive(Debug)]
-struct VoltageAnswers(std::collections::BTreeMap<String, Mutex<mpsc::Receiver<VoltageAnswer>>>);
-
-impl DiscoverySource for VoltageAnswers {
-    fn discover(&self) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
-        Err(DiscoveryFailure::NoDevice)
-    }
-
-    fn target_voltage(&self, probe: &ProbeRecord, _since: std::time::Instant) -> VoltageAnswer {
-        self.0[&probe.selector].lock().unwrap().recv().unwrap()
-    }
-}
-
-// Lists probes and keeps the skip list of each listing, reads from voltage
-#[derive(Debug)]
-struct SkipsKept {
-    probes: ScriptedDiscoverySource,
-    voltage: Box<dyn DiscoverySource>,
-    reads: std::sync::atomic::AtomicUsize,
-    skips: Mutex<Vec<Vec<String>>>,
-}
-
-impl DiscoverySource for SkipsKept {
-    fn discover(&self) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
-        self.probes.discover()
-    }
-
-    fn discover_skipping(&self, held: &[String]) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
-        self.skips.lock().unwrap().push(held.to_vec());
-        self.discover()
-    }
-
-    fn target_voltage(&self, probe: &ProbeRecord, _since: std::time::Instant) -> VoltageAnswer {
-        self.reads.fetch_add(1, Ordering::SeqCst);
-        // Deadline counted from the read, not from the listing before it
-        self.voltage
-            .target_voltage(probe, std::time::Instant::now())
-    }
-}
-
-// State listing the stlink probes v and w and the cmsis-dap probe q
-fn skips_state(voltage: Box<dyn DiscoverySource>) -> (RpcState, Arc<SkipsKept>) {
-    let source = Arc::new(SkipsKept {
-        probes: ScriptedDiscoverySource::probes(vec![
-            kind_record("v", "SER-V", &["stlink"]),
-            kind_record("w", "SER-W", &["stlink"]),
-            kind_record("q", "SER-Q", &["cmsis-dap"]),
-        ]),
-        voltage,
-        reads: std::sync::atomic::AtomicUsize::new(0),
-        skips: Mutex::default(),
-    });
-    let state = RpcState::with_discovery(
-        worker_config(),
-        shipped_catalog(),
-        Box::new(Arc::clone(&source)),
-    );
-    (state, source)
-}
-
-// As skips_state, each voltage read waits for an answer
-//   return: state, source, answers to v, answers to w
-fn answered_state() -> (
-    RpcState,
-    Arc<SkipsKept>,
-    mpsc::Sender<VoltageAnswer>,
-    mpsc::Sender<VoltageAnswer>,
-) {
-    let (to_v, from_v) = mpsc::channel();
-    let (to_w, from_w) = mpsc::channel();
-    let answers = [("v", from_v), ("w", from_w)]
-        .map(|(probe, answer)| (probe.to_owned(), Mutex::new(answer)));
-    let (state, source) = skips_state(Box::new(VoltageAnswers(answers.into())));
-    (state, source, to_v, to_w)
-}
-
-// Voltage read of probe, begun once this returns
-fn begun_vtref(
-    state: &RpcState,
-    source: &SkipsKept,
-    probe: &'static str,
-) -> std::thread::JoinHandle<Value> {
-    let before = source.reads.load(Ordering::SeqCst);
-    let state = state.clone();
-    let vtref = std::thread::spawn(move || vtref_mv(&state, probe));
-    wait_for("the voltage read never started", || {
-        source.reads.load(Ordering::SeqCst) > before
-    });
-    vtref
-}
-
-// Probes a listing started now does not open
-fn skipped_now(state: &RpcState, source: &SkipsKept) -> Vec<String> {
-    listed_states(state);
-    source.skips.lock().unwrap().last().unwrap().clone()
-}
-
-// The probe under a voltage read is not opened and not called in_use
-#[test]
-fn a_listing_during_a_voltage_read_skips_its_probe_and_lists_it_available() {
-    let (state, source, to_v, _to_w) = answered_state();
-    let _reservation = test_driver::reserve_probe(&state, "q").unwrap();
-    let vtref = begun_vtref(&state, &source, "v");
-    assert_eq!(
-        listed_states(&state),
-        json!([["v", "available"], ["w", "available"], ["q", "in_use"]])
-    );
-    doctor_of(&state);
-    let skips = source.skips.lock().unwrap().clone();
-    let during = ["q".to_owned(), "v".to_owned()];
-    // The read's own listing came before it had the probe open
-    assert_eq!(skips[skips.len() - 3..], [&during[..1], &during, &during]);
-    to_v.send(Ok(Some(3300))).unwrap();
-    assert_eq!(vtref.join().unwrap(), 3300);
-}
-
-#[test]
-fn a_listing_after_a_voltage_read_ended_opens_its_probe_again() {
-    use crate::worker::VoltageFailure;
-    let (state, source, to_v, _to_w) = answered_state();
-    for answer in [
-        Ok(Some(3300)),
-        Ok(None),
-        Err(VoltageFailure::Exited { code: Some(1) }),
-        Err(VoltageFailure::NoTimeLeft),
-    ] {
-        let vtref = begun_vtref(&state, &source, "v");
-        assert_eq!(skipped_now(&state, &source), ["v"], "{answer:?}");
-        to_v.send(answer.clone()).unwrap();
-        vtref.join().unwrap();
-        assert!(skipped_now(&state, &source).is_empty(), "{answer:?}");
-    }
-}
-
-#[test]
-fn a_listing_after_a_voltage_child_was_killed_at_its_deadline_opens_its_probe_again() {
-    let _one_start = SCRIPTED_STARTS.blocking_lock();
-    let overruns =
-        scripted_voltage_source(&["--voltage-delay-ms", "60000"], Duration::from_secs(2));
-    let (state, source) = skips_state(Box::new(overruns));
-    let vtref = begun_vtref(&state, &source, "v");
-    assert_eq!(skipped_now(&state, &source), ["v"]);
-    assert!(vtref.join().unwrap().is_null());
-    assert!(skipped_now(&state, &source).is_empty());
-}
-
-// One read's end drops only its own entry
-#[test]
-fn a_probe_under_two_voltage_reads_is_skipped_until_both_end() {
-    let (state, source, to_v, to_w) = answered_state();
-    let first = begun_vtref(&state, &source, "v");
-    let other = begun_vtref(&state, &source, "w");
-    let reads = [first, begun_vtref(&state, &source, "v")];
-    assert_eq!(skipped_now(&state, &source).len(), 3);
-    // Neither the oldest nor the newest entry
-    to_w.send(Ok(None)).unwrap();
-    assert!(other.join().unwrap().is_null());
-    assert_eq!(skipped_now(&state, &source), ["v", "v"]);
-    to_v.send(Ok(Some(3300))).unwrap();
-    wait_for("no read of v ended", || {
-        reads.iter().any(std::thread::JoinHandle::is_finished)
-    });
-    assert_eq!(skipped_now(&state, &source), ["v"]);
-    to_v.send(Ok(Some(3300))).unwrap();
-    for read in reads {
-        assert_eq!(read.join().unwrap(), 3300);
-    }
-    assert!(skipped_now(&state, &source).is_empty());
-}
-
 // Voltage read by the scripted worker as the voltage child
 fn scripted_voltage_source(args: &[&str], deadline: Duration) -> WorkerDiscoverySource {
     WorkerDiscoverySource::new(WorkerProgram::scripted(scripted_worker(), args), deadline)
@@ -15263,11 +15064,10 @@ fn flash_records_are_saved_with_a_synced_write() {
     state.lock().hub.add_flash_records(vec![record]);
     let _ = opi_crash::test_support::take_write_steps();
     hub::save_records(&state).unwrap();
-    let mut synced = vec!["write", "sync", "rename"];
-    if cfg!(unix) {
-        synced.push("sync folder");
-    }
-    assert_eq!(opi_crash::test_support::take_write_steps(), synced);
+    assert_eq!(
+        opi_crash::test_support::take_write_steps(),
+        ["write", "sync", "rename", "sync folder"]
+    );
     assert_eq!(
         file_records(&dir),
         [json!({"selector": "stlink:0", "target": "STM32F072RB", "at_ms": 7, "kind": "failed"})]

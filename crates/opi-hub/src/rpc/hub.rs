@@ -899,6 +899,7 @@ pub(super) fn doctor(state: &RpcState, id: RpcId, params: Option<&Value>) -> Rpc
     }
     let (held, _running) = start_unheld(state);
     let host = HostOs::current();
+    let listed_finding = |error| doctor_text::finding(&error, Origin::Listed, host);
     let (kind, message) = match discover_timed(state, &held) {
         Ok(probes) if probes.is_empty() => ("no_device", doctor_text::NO_DEVICE_ADVICE.to_owned()),
         Ok(probes) => {
@@ -915,8 +916,6 @@ pub(super) fn doctor(state: &RpcState, id: RpcId, params: Option<&Value>) -> Rpc
             if selectors.is_empty() {
                 // None usable (first listed probe says why)
                 let selector = probes[0].selector.clone();
-                let origin = Origin::listed(probes[0].protocol());
-                let listed_finding = |error| doctor_text::finding(&error, origin, host);
                 match listed[0] {
                     ProbeConnectionState::InUse => {
                         ("busy_device", doctor_text::HELD_ADVICE.to_owned())

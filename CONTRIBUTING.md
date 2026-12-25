@@ -86,7 +86,7 @@ Linux on x86_64 is the supported platform. These notes are for contributors who 
 
 On Windows use `py -3` in place of `python3`.
 
-On Windows, a CMSIS-DAP probe needs WinUSB bound to its bulk interface unless its own descriptors (MS OS 2.0) bind it. An ST-LINK needs ST's ST-LINK USB driver, which already uses WinUSB. J-Link and other probes are not claimed at listing, so they are listed `available` even with a wrong driver.
+On Windows, a CMSIS-DAP probe needs WinUSB bound to its bulk interface unless its own descriptors (MS OS 2.0) bind it.
 
 When a probe claim fails, `probe.list` shows on Windows:
 
@@ -94,7 +94,7 @@ When a probe claim fails, `probe.list` shows on Windows:
 | --- | --- |
 | Claim refused, no access | `busy`. Windows gives the same error to a user without access to the device. The hub assumes Windows grants USB probes to every user, so its advice names both causes. |
 | Claim refused, another process holds the interface | `busy` |
-| Any other claim failure, such as no WinUSB driver bound or no ST-LINK driver installed | `error` |
+| Any other claim failure, such as no WinUSB driver bound | `error` |
 
 On Windows, build with `cargo build --release --locked` instead. Cargo leaves `<crate>.pdb` (`opi_hub.pdb`) beside each exe, and the `opi-crash-resolve` command is the same.
 

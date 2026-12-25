@@ -252,7 +252,7 @@ fn a_linked_run_folder_inside_the_state_folder_is_refused() {
     assert!(
         matches!(
             refused,
-            FolderRefusal::Entry {
+            FolderRefusal::Folder {
                 reason: opi_crash::private::EntryReason::Link,
                 ..
             }

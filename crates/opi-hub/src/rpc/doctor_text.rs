@@ -1,6 +1,6 @@
 //! hub.doctor finding texts, per host OS
 
-use opi_protocol::{HostOs, ProbeProtocol};
+use opi_protocol::HostOs;
 
 use super::*;
 
@@ -18,9 +18,6 @@ const ZADIG_ADVICE: &str = "A probe is connected but its USB interface is probab
                             it with Zadig (https://zadig.akeo.ie): Options, List All Devices, pick the probe's \
                             debug interface, choose WinUSB, Install Driver. Rebinding can stop other debug tools \
                             that use the vendor's driver. Then reconnect the probe and run opi doctor again.";
-const STLINK_DRIVER_ADVICE: &str = "An ST-LINK is connected but Windows cannot use its debug interface: install or \
-                                    reinstall ST's ST-LINK USB driver. That driver already uses WinUSB, so nothing \
-                                    else is needed. Then reconnect the probe and run opi doctor again.";
 
 // OPI udev rule (packaging/linux), printed by the Linux permission text
 const UDEV_RULES: &str = include_str!("../../../../packaging/linux/60-opi.rules");
@@ -30,20 +27,8 @@ const UDEV_RULES: &str = include_str!("../../../../packaging/linux/60-opi.rules"
 pub(super) enum Origin {
     /// First listed probe's state
     Listed,
-    /// First listed probe's state, an ST-LINK
-    ListedStlink,
     /// Discovery itself failed (worker start, deadline or exit included)
     Discovery,
-}
-
-impl Origin {
-    /// Origin for a first listed probe of this protocol
-    pub(super) fn listed(protocol: Option<ProbeProtocol>) -> Self {
-        match protocol {
-            Some(ProbeProtocol::Stlink) => Self::ListedStlink,
-            Some(ProbeProtocol::CmsisDap | ProbeProtocol::Jlink) | None => Self::Listed,
-        }
-    }
 }
 
 /// Finding kind and message for a blocked doctor outcome on `host`
@@ -92,12 +77,12 @@ fn permission_advice(host: HostOs) -> String {
     }
 }
 
-// Zadig or ST's driver only for listed Windows probe in error, not a worker fault
+// Zadig only for listed Windows probe in error, not a worker fault
 fn driver_advice(origin: Origin, host: HostOs) -> &'static str {
     match (origin, host) {
         (Origin::Listed, HostOs::Windows) => ZADIG_ADVICE,
-        (Origin::ListedStlink, HostOs::Windows) => STLINK_DRIVER_ADVICE,
-        (Origin::Discovery, HostOs::Windows) | (_, HostOs::Linux | HostOs::Unsupported) => {
+        (Origin::Discovery, HostOs::Windows)
+        | (Origin::Listed | Origin::Discovery, HostOs::Linux | HostOs::Unsupported) => {
             BACKEND_ADVICE
         }
     }

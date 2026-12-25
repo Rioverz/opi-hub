@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use opi_crash::private::{
-    EntryReason, FolderKind, FolderRefusal, NamedEntry, NamedFile, NamedPath, OtherFile,
-    PrivateFolder, check_named_file, check_named_path, lets_others_write,
+    EntryReason, FolderKind, FolderRefusal, MAKE_OWNER_ONLY, NamedEntry, NamedFile, NamedPath,
+    OtherFile, PrivateFolder, check_named_file, check_named_path, lets_others_write,
 };
 use opi_identity::{Fingerprint, PinnedKey, pin_of_pem, pinned_config};
 use opi_protocol::{
@@ -247,13 +247,8 @@ pub(crate) async fn trust_key_file(
 
 // Key of the one PEM certificate in a file this account owns
 fn certificate_pin(path: &Path) -> Result<Fingerprint, ClientError> {
-    let unusable = |source: io::Error| {
-        ClientError::Access(AccessError::CertUnusable {
-            path: path.to_path_buf(),
-            source: Arc::new(source),
-        })
-    };
-    let mut file = match check_named_file(path).map_err(|refusal| unusable(refusal.into()))? {
+    let unusable = |source: io::Error| cert_unusable(path, source, None);
+    let mut file = match check_named_file(path).map_err(|refusal| refused_cert(path, refusal))? {
         NamedFile::Own(file) => file,
         NamedFile::OtherOwner(owner) => {
             return Err(unusable(io::Error::new(
@@ -265,6 +260,48 @@ fn certificate_pin(path: &Path) -> Result<Fingerprint, ClientError> {
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(unusable)?;
     pin_of_pem(&bytes).ok_or_else(|| unusable(pins::invalid("not exactly one PEM certificate")))
+}
+
+fn cert_unusable(path: &Path, source: io::Error, advice: Option<&'static str>) -> ClientError {
+    ClientError::Access(AccessError::CertUnusable {
+        path: path.to_path_buf(),
+        advice,
+        source: Arc::new(source),
+    })
+}
+
+// Refused certificate, a copy of the user (never one to remove)
+fn refused_cert(path: &Path, refusal: FolderRefusal) -> ClientError {
+    let (shown, advice) = match refusal {
+        FolderRefusal::Folder { reason, .. } | FolderRefusal::Entry { reason, .. } => {
+            (format!("it {reason}"), cert_step(reason))
+        }
+        FolderRefusal::Owner { owner, .. } => {
+            let reason = EntryReason::Owner(owner);
+            (format!("it {reason}"), cert_step(reason))
+        }
+        FolderRefusal::Parent { path, reason, .. } => (
+            format!("{}, a folder above it, {reason}", path.display()),
+            "Copy the certificate to a folder of yours and give that path",
+        ),
+        refusal @ (FolderRefusal::OwnerOnly { .. } | FolderRefusal::Io(_)) => {
+            return cert_unusable(path, refusal.into(), None);
+        }
+    };
+    let source = io::Error::new(io::ErrorKind::PermissionDenied, shown);
+    cert_unusable(path, source, Some(advice))
+}
+
+fn cert_step(reason: EntryReason) -> &'static str {
+    match reason {
+        EntryReason::Rights(_) => MAKE_OWNER_ONLY,
+        EntryReason::Link => "Give the path of the file itself",
+        EntryReason::Other => "Give the path of a plain file",
+        EntryReason::Owner(_) | EntryReason::Links(_) => {
+            "Copy it to a file of your own and give that path"
+        }
+        EntryReason::NoAccessLists => "Copy it to an NTFS drive and give that path",
+    }
 }
 
 // Named-file form of a key refusal (the unsafe one has its own)
@@ -312,7 +349,7 @@ pub(crate) fn refused_file(refusal: FolderRefusal, key_path: &Path) -> ClientErr
 }
 
 // Access error for a private folder refusal
-fn refused_access(refusal: FolderRefusal, key_path: &Path) -> AccessError {
+pub(crate) fn refused_access(refusal: FolderRefusal, key_path: &Path) -> AccessError {
     match refusal {
         FolderRefusal::Io(source) => AccessError::Unreadable {
             path: key_path.to_path_buf(),
@@ -323,14 +360,16 @@ fn refused_access(refusal: FolderRefusal, key_path: &Path) -> AccessError {
             path,
             source: Arc::new(error),
         },
-        FolderRefusal::Owner { path, .. } => AccessError::Unsafe {
+        FolderRefusal::Owner { path, owner, .. } => AccessError::Unsafe {
             path,
-            reason: UnsafeReason::WritableByOther,
+            reason: UnsafeReason::Owner(owner),
         },
-        FolderRefusal::Entry { path, reason, .. } => AccessError::Unsafe {
-            path,
-            reason: unsafe_reason(reason),
-        },
+        FolderRefusal::Folder { path, reason, .. } | FolderRefusal::Entry { path, reason, .. } => {
+            AccessError::Unsafe {
+                path,
+                reason: unsafe_reason(reason),
+            }
+        }
         FolderRefusal::Parent { path, reason, .. } => AccessError::UnsafeParent { path, reason },
     }
 }
@@ -341,9 +380,9 @@ fn unsafe_reason(reason: EntryReason) -> UnsafeReason {
         EntryReason::Link | EntryReason::Links(_) => UnsafeReason::Link,
         EntryReason::Other => UnsafeReason::NotPlainFile,
         EntryReason::Rights(mode) if !lets_others_write(mode) => UnsafeReason::ReadableByOther,
-        EntryReason::Owner(_) | EntryReason::Rights(_) | EntryReason::NoAccessLists => {
-            UnsafeReason::WritableByOther
-        }
+        EntryReason::Rights(_) => UnsafeReason::WritableByOther,
+        EntryReason::Owner(owner) => UnsafeReason::Owner(owner),
+        EntryReason::NoAccessLists => UnsafeReason::NoAccessLists,
     }
 }
 
