@@ -1,6 +1,7 @@
 //! Main flash, program replies, erase refusal, chunked reads and writes
 use std::ops::Range;
 use std::path::Path;
+use std::time::Duration;
 
 use object::LittleEndian;
 use object::elf::{
@@ -11,13 +12,14 @@ use object::read::elf::{AttributesSection, FileHeader, SectionHeader};
 use object::{Object, ObjectSection};
 use opi_protocol::TargetStateKnowledge::{Known, Uncertain};
 use opi_protocol::{
-    AccessWidth, FALLBACK_ERASE_WARNING, FLASH_BLANK_CHECK_STEP, FLASH_FIXED_STEP, FlashOutcome,
-    FlashRegion, ImageFormat, ImageRun, WorkerCommand, WorkerErrorCode, WorkerReply,
-    outside_boot_warnings,
+    AccessWidth, ERASE_ALL_BY_SECTOR_WARNING, ERASE_ALL_OTP_WARNING, ERASE_ALL_SEQUENCE_WARNING,
+    ERASE_ALL_SKIPPED_WARNING, ERASE_ALL_WARNING, EraseRegion, FALLBACK_ERASE_WARNING,
+    FLASH_BLANK_CHECK_STEP, FLASH_FIXED_STEP, FlashOutcome, FlashRegion, ImageFormat, ImageRun,
+    WorkerCommand, WorkerErrorCode, WorkerReply, outside_boot_warnings,
 };
 use opi_target_catalog::algorithm_covers_region;
 use opi_worker_runtime::stderr_line;
-use probe_rs::config::{MemoryRegion, NvmRegion, RawFlashAlgorithm, Target};
+use probe_rs::config::{FlashProperties, MemoryRegion, NvmRegion, RawFlashAlgorithm, Target};
 use probe_rs::flashing::{
     BinLoader, BinOptions, DownloadOptions, ElfLoader, ElfOptions, EraseOptions, FileDownloadError,
     FlashError, FlashLoader, FlashProgress, HexLoader, build_loader,
@@ -29,7 +31,7 @@ use crate::failure::{
     non_arm_refusal, stlink_access_fault,
 };
 use crate::probe_time::probed;
-use crate::progress::{Report, erase_reporting};
+use crate::progress::{Report, erase_all_reporting, erase_reporting};
 
 pub(crate) use opi_protocol::WRITE_CHUNK_BYTES;
 
@@ -128,24 +130,30 @@ pub(crate) fn erase_range_of(
     }
 }
 
+// Algorithm probe-rs picks for a region: its only one or its default
+fn algorithm_of<'a>(target: &'a Target, region: &NvmRegion) -> Option<&'a RawFlashAlgorithm> {
+    let mut covering = target
+        .flash_algorithms
+        .iter()
+        .filter(|algorithm| algorithm_covers_region(algorithm, region));
+    covering
+        .clone()
+        .find(|algorithm| algorithm.default)
+        .or_else(|| covering.next())
+}
+
 /// Whole sectors of main flash that `range` meets
 ///
-/// By the algorithm probe-rs picks: a region's only one or its default
+/// By the algorithm probe-rs picks for the region
 /// An end no algorithm covers stays as asked
 pub(crate) fn sectors_of(target: &Target, range: &Range<u64>) -> Range<u64> {
     let sector_at = |address: u64| {
         let region = boot_regions(&target.memory_map)
             .into_iter()
             .find(|region| region.range.contains(&address))?;
-        let mut covering = target
-            .flash_algorithms
-            .iter()
-            .filter(|algorithm| algorithm_covers_region(algorithm, region));
-        let algorithm = covering
-            .clone()
-            .find(|algorithm| algorithm.default)
-            .or_else(|| covering.next())?;
-        algorithm.flash_properties.sector_info(address)
+        algorithm_of(target, region)?
+            .flash_properties
+            .sector_info(address)
     };
     let start = sector_at(range.start).map_or(range.start, |sector| sector.base_address);
     let end = range
@@ -160,7 +168,17 @@ pub(crate) fn sectors_of(target: &Target, range: &Range<u64>) -> Range<u64> {
 ///
 /// Sector erase, page program, and the fixed probe-rs step of a verify
 /// or read when the algorithm has its own, and of its own blank check
+/// The chip erase step where probe-rs starts every program with one
 pub(crate) fn longest_flash_step(target: &Target) -> Option<u32> {
+    if erases_sectors(target) {
+        longest_sector_step(target)
+    } else {
+        chip_erase_step(target)
+    }
+}
+
+// Longest step in ms of a flash that erases by sector
+fn longest_sector_step(target: &Target) -> Option<u32> {
     let mut regions = boot_regions(&target.memory_map);
     regions.extend(outside_boot(&target.memory_map));
     let fixed = u32::try_from(FLASH_FIXED_STEP.as_millis()).unwrap_or(u32::MAX);
@@ -184,6 +202,205 @@ pub(crate) fn longest_flash_step(target: &Target) -> Option<u32> {
                 .max(if blank_check { blank } else { 0 })
         })
         .max()
+}
+
+// Least time probe-rs gives one chip erase routine
+const CHIP_ERASE_FLOOR: Duration = Duration::from_mins(5);
+
+/// Longest silent time in ms of a chip or full erase (none with no algorithm)
+///
+/// probe-rs allows one routine the sector erase timeout for each sector of
+/// its algorithm, at least 300 s (its `ActiveFlasher::erase_all`, flashing
+/// flasher.rs:1443-1446), and tells nothing until it ends
+/// A full erase runs one routine per algorithm, so they add up
+/// An erase sequence of the target runs once and names no bound, so it gets
+/// the sum too (more than one routine needs)
+pub(crate) fn chip_erase_step(target: &Target) -> Option<u32> {
+    let steps = FullErase::of(target, false).algorithms;
+    let erase = steps
+        .iter()
+        .map(|step| chip_erase_bound(&step.algorithm.flash_properties))
+        .reduce(Duration::saturating_add)?;
+    let erase = u32::try_from(erase.as_millis()).unwrap_or(u32::MAX);
+    Some(erase.max(longest_sector_step(target).unwrap_or(0)))
+}
+
+// probe-rs timeout of one chip erase routine
+// Sectors counted from the list (its iterator panics on a malformed one)
+pub(crate) fn chip_erase_bound(properties: &FlashProperties) -> Duration {
+    let length = properties.address_range.end - properties.address_range.start;
+    let starts = properties.sectors.iter().map(|sector| sector.address);
+    let ends = starts.skip(1).chain([length]);
+    let sectors: u64 = properties
+        .sectors
+        .iter()
+        .zip(ends)
+        .map(|(sector, end)| {
+            end.saturating_sub(sector.address)
+                .div_ceil(sector.size.max(1))
+        })
+        .sum();
+    let timeout = u64::from(properties.erase_sector_timeout).saturating_mul(sectors);
+    Duration::from_millis(timeout).max(CHIP_ERASE_FLOOR)
+}
+
+/// One algorithm of a full erase and the regions it serves
+pub(crate) struct EraseAlgorithm<'a> {
+    pub(crate) algorithm: &'a RawFlashAlgorithm,
+    core: Option<&'a String>,
+    pub(crate) regions: Vec<EraseRegion>,
+}
+
+/// What a probe-rs full erase does on a target
+pub(crate) struct FullErase<'a> {
+    /// In the order probe-rs runs them
+    pub(crate) algorithms: Vec<EraseAlgorithm<'a>>,
+    /// Regions with no algorithm, left as they are
+    pub(crate) skipped: Vec<EraseRegion>,
+    /// The target's own erase sequence runs in place of the algorithms
+    pub(crate) sequence: bool,
+}
+
+impl<'a> FullErase<'a> {
+    /// Same grouping as probe-rs `erase_all` (algorithm and first core)
+    pub(crate) fn of(target: &'a Target, sequence: bool) -> Self {
+        let mut algorithms: Vec<EraseAlgorithm<'a>> = Vec::new();
+        let mut skipped = Vec::new();
+        for region in full_erase_regions(target) {
+            let algorithm = algorithm_of(target, region);
+            let listed = EraseRegion {
+                start: region.range.start,
+                end: region.range.end,
+                name: region.name.clone(),
+                erasable: algorithm.is_some() && !is_otp(region),
+            };
+            let Some(algorithm) = algorithm else {
+                skipped.push(listed);
+                continue;
+            };
+            let core = region.cores.first();
+            match algorithms
+                .iter_mut()
+                .find(|entry| entry.algorithm.name == algorithm.name && entry.core == core)
+            {
+                Some(entry) => entry.regions.push(listed),
+                None => algorithms.push(EraseAlgorithm {
+                    algorithm,
+                    core,
+                    regions: vec![listed],
+                }),
+            }
+        }
+        Self {
+            algorithms,
+            skipped,
+            sequence,
+        }
+    }
+
+    // Regions with an algorithm, in the order they are erased
+    fn handed(&self) -> impl Iterator<Item = &EraseRegion> {
+        self.algorithms.iter().flat_map(|entry| &entry.regions)
+    }
+
+    // Result lines of an erase that ended
+    fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "{ERASE_ALL_WARNING}: {}",
+            region_list(self.handed())
+        )];
+        let by_sector = self
+            .algorithms
+            .iter()
+            .filter(|entry| !self.sequence && entry.algorithm.pc_erase_all.is_none())
+            .flat_map(|entry| &entry.regions);
+        let otp = self.handed().filter(|region| !region.erasable);
+        for (prefix, regions) in [
+            (ERASE_ALL_BY_SECTOR_WARNING, region_list(by_sector)),
+            (ERASE_ALL_OTP_WARNING, region_list(otp)),
+            (ERASE_ALL_SKIPPED_WARNING, region_list(self.skipped.iter())),
+        ] {
+            if !regions.is_empty() {
+                lines.push(format!("{prefix}: {regions}"));
+            }
+        }
+        if self.sequence {
+            lines.push(ERASE_ALL_SEQUENCE_WARNING.to_owned());
+        }
+        lines
+    }
+
+    // Regions done and those of the algorithm that failed
+    //   ended: algorithms that finished
+    fn failed(&self, ended: usize) -> String {
+        if self.sequence {
+            return "the target's own erase sequence failed, any flash may be erased".to_owned();
+        }
+        let done = self.algorithms.iter().take(ended);
+        let done = region_list(done.flat_map(|entry| &entry.regions));
+        let failed = self.algorithms.get(ended);
+        let failed = region_list(failed.iter().flat_map(|entry| &entry.regions));
+        let done = if done.is_empty() { "nothing" } else { &done };
+        format!("full erase: done {done}; failed in {failed}")
+    }
+}
+
+// One-time programmable by its name (probe-rs data has no other mark)
+fn is_otp(region: &NvmRegion) -> bool {
+    region
+        .name
+        .as_ref()
+        .is_some_and(|name| name.to_ascii_uppercase().contains("OTP"))
+}
+
+// Regions as start..end with their names, comma separated
+fn region_list<'r>(regions: impl Iterator<Item = &'r EraseRegion>) -> String {
+    let texts: Vec<String> = regions
+        .map(|region| {
+            let range = format!("{:#010x}..{:#010x}", region.start, region.end);
+            match &region.name {
+                Some(name) => format!("{range} ({name})"),
+                None => range,
+            }
+        })
+        .collect();
+    texts.join(", ")
+}
+
+/// Regions a full erase looks at, aliases skipped as probe-rs does
+fn full_erase_regions(target: &Target) -> impl Iterator<Item = &NvmRegion> {
+    target
+        .memory_map
+        .iter()
+        .filter_map(MemoryRegion::as_nvm_region)
+        .filter(|region| !region.is_alias)
+}
+
+/// Regions of a full erase by address, those it cannot erase included
+pub(crate) fn erase_all_regions(target: &Target) -> Vec<EraseRegion> {
+    let erase = FullErase::of(target, false);
+    let mut regions: Vec<_> = erase.handed().chain(&erase.skipped).cloned().collect();
+    regions.sort_by_key(|region| region.start);
+    regions
+}
+
+/// Whether probe-rs runs the chip erase a program of these chunks asks for
+///
+/// False when it erases by sector instead: an algorithm the image needs has
+/// no chip erase (its `FlashLoader::initialize`)
+pub(crate) fn erases_whole_chip(target: &Target, sequence: bool, chunks: &[Range<u64>]) -> bool {
+    if let Some(flash) = target.debug_sequence.debug_flash_sequence() {
+        return flash.supports_chip_erase();
+    }
+    sequence
+        || full_erase_regions(target)
+            .filter(|region| {
+                chunks
+                    .iter()
+                    .any(|chunk| chunk.start < region.range.end && region.range.start < chunk.end)
+            })
+            .filter_map(|region| algorithm_of(target, region))
+            .all(|algorithm| algorithm.pc_erase_all.is_some())
 }
 
 // First chunk outside main flash and algorithm-covered NVM, or None
@@ -288,6 +505,7 @@ pub(crate) struct ProgramFlags {
     pub(crate) restore_unwritten: bool,
     pub(crate) preverify: bool,
     pub(crate) disable_double_buffering: bool,
+    pub(crate) chip_erase: bool,
 }
 
 // Program options, verify when asked
@@ -299,11 +517,13 @@ pub(crate) fn program_options(flags: ProgramFlags) -> DownloadOptions<'static> {
         restore_unwritten,
         preverify,
         disable_double_buffering,
+        chip_erase,
     } = flags;
     let mut options = DownloadOptions::default();
     options.verify = verify;
     options.preverify = preverify;
     options.disable_double_buffering = disable_double_buffering;
+    options.do_chip_erase = chip_erase;
     // A GDB load that erased its sectors first erases and keeps nothing
     options.skip_erase = skip_erase;
     options.keep_unwritten_bytes = restore_unwritten && !skip_erase;
@@ -361,6 +581,13 @@ pub(crate) fn erase_options(keep_core: bool) -> EraseOptions {
     options
 }
 
+// Log line of an erase that goes on as plain probe-rs
+fn keep_core_refused(reason: &impl std::fmt::Display) {
+    stderr_line(&format!(
+        "opi-probe-rs-worker: erase cannot keep the core, erasing as plain probe-rs: {reason}"
+    ));
+}
+
 /// Erase each range keeping the core, then the reply for the whole erase
 ///
 /// A refusal turns keeping off for that range and every later one
@@ -377,9 +604,7 @@ pub(crate) fn erase_kept(
         }
         match erase(progress, range, erase_options(true)) {
             Err(FlashError::KeepCoreRefused { reason }) => {
-                stderr_line(&format!(
-                    "opi-probe-rs-worker: erase cannot keep the core, erasing as plain probe-rs: {reason}"
-                ));
+                keep_core_refused(&reason);
                 fell_back = true;
                 erase(progress, range, erase_options(false))
             }
@@ -387,6 +612,43 @@ pub(crate) fn erase_kept(
         }
     });
     erased_reply(ranges, erased, fell_back)
+}
+
+/// Full erase keeping the core, then the reply that names its regions
+///
+/// As `erase_kept`, in one probe-rs call
+pub(crate) fn erase_all_kept(
+    target: &FullErase<'_>,
+    report: impl FnMut(Report),
+    mut erase: impl FnMut(&mut FlashProgress<'_>, EraseOptions) -> Result<(), FlashError>,
+) -> WorkerReply {
+    let total = target.handed().map(|region| region.end - region.start);
+    let mut fell_back = false;
+    let erased = erase_all_reporting(total.sum(), report, |progress| {
+        match erase(progress, erase_options(true)) {
+            Err(FlashError::KeepCoreRefused { reason }) => {
+                keep_core_refused(&reason);
+                fell_back = true;
+                erase(progress, erase_options(false))
+            }
+            other => other,
+        }
+    });
+    match erased {
+        Ok(()) => {
+            let mut lines = target.lines();
+            if fell_back {
+                lines.push(FALLBACK_ERASE_WARNING.to_owned());
+            }
+            WorkerReply::erased(lines)
+        }
+        Err((ended, failure)) => error_or_loss_after(
+            WorkerErrorCode::FlashEraseFailed,
+            &with_restore_note(target.failed(ended), &failure),
+            &failure,
+            Uncertain,
+        ),
+    }
 }
 
 // Reply to erase of ranges, fallback carries its warning
@@ -401,27 +663,26 @@ pub(crate) fn erased_reply(
         Ok(()) => erase_reply(),
         Err((index, failure)) => error_or_loss_after(
             WorkerErrorCode::FlashEraseFailed,
-            &erase_failed_ahead(ranges, index, &failure),
+            &with_restore_note(erase_banks(ranges, index), &failure),
             &failure,
             Uncertain,
         ),
     }
 }
 
-// Banks text, then for a failed restore the reset the user must do
+// Erase text, then for a failed restore the reset the user must do
 // The erase error of a failed restore is not in the source chain
-fn erase_failed_ahead(ranges: &[Range<u64>], index: usize, failure: &FlashError) -> String {
-    let banks = erase_banks(ranges, index);
+fn with_restore_note(erased: String, failure: &FlashError) -> String {
     match failure {
         FlashError::KeepCoreRestoreFailed { run_error, .. } => {
-            let mut ahead = format!("{banks}; the core was not restored, reset the target");
+            let mut ahead = format!("{erased}; the core was not restored, reset the target");
             if let Some(run_error) = run_error {
                 ahead.push_str("; the erase failed too: ");
                 ahead.push_str(&chain_message(run_error.as_ref()));
             }
             ahead
         }
-        _ => banks,
+        _ => erased,
     }
 }
 

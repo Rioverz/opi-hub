@@ -7,9 +7,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use opi_protocol::{
-    CommandDeadlines, CommandEnvelope, EnvelopeHeader, FlashStage, IPC_LINE_READ_LIMIT, IdleClock,
-    ReplyEnvelope, TargetStateKnowledge, WORKER_IPC_VERSION, WorkerCommand, WorkerErrorCode,
-    WorkerReply, ipc_line,
+    CommandDeadlines, CommandEnvelope, EnvelopeHeader, FlashStage, FlashSteps, IPC_LINE_READ_LIMIT,
+    IdleClock, ReplyEnvelope, TargetStateKnowledge, WORKER_IPC_VERSION, WorkerCommand,
+    WorkerErrorCode, WorkerReply, ipc_line,
 };
 
 // opi-hub gone exit code (nothing reads it)
@@ -483,8 +483,8 @@ fn no_flash_step() -> WorkerReply {
 #[derive(Debug)]
 struct InFlight {
     deadlines: CommandDeadlines,
-    // Non-alias NVM flash step reported at attach (flash idle base)
-    flash_step: Mutex<Option<Duration>>,
+    // Flash steps reported at attach (flash idle base)
+    flash_steps: Mutex<FlashSteps>,
     phase: Mutex<Phase>,
     changed: Condvar,
 }
@@ -499,7 +499,7 @@ impl InFlight {
     fn new(deadlines: CommandDeadlines) -> Self {
         Self {
             deadlines,
-            flash_step: Mutex::new(None),
+            flash_steps: Mutex::new(FlashSteps::default()),
             phase: Mutex::new(Phase::Idle),
             changed: Condvar::new(),
         }
@@ -510,19 +510,24 @@ impl InFlight {
         self.changed.notify_all();
     }
 
-    // Keep flash step of an attach reply (a detach clears it)
+    // Keep flash steps of an attach reply (a detach clears them)
     fn record(&self, reply: &WorkerReply) {
-        let step = if let WorkerReply::Attached { flash_step_ms, .. } = reply {
-            flash_step_ms.map(|ms| Duration::from_millis(u64::from(ms)))
+        let steps = if let WorkerReply::Attached {
+            flash_step_ms,
+            chip_erase_step_ms,
+            ..
+        } = reply
+        {
+            FlashSteps::new(*flash_step_ms, *chip_erase_step_ms)
         } else if matches!(reply, WorkerReply::Detached { .. }) {
-            None
+            FlashSteps::default()
         } else {
             return;
         };
         *self
-            .flash_step
+            .flash_steps
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = step;
+            .unwrap_or_else(PoisonError::into_inner) = steps;
     }
 
     // Start command clock (flash idle clock, else class deadline)
@@ -530,10 +535,11 @@ impl InFlight {
     #[must_use]
     fn start(&self, command: &WorkerCommand, taken: Instant) -> bool {
         let phase = if command.is_flash() {
-            let step = *self
-                .flash_step
+            let step = self
+                .flash_steps
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+                .unwrap_or_else(PoisonError::into_inner)
+                .of(command);
             let Some(idle) = self.deadlines.flash_idle_for(step) else {
                 return false;
             };

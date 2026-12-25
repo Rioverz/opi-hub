@@ -380,6 +380,9 @@
                 }
               ]
             },
+            "chip_erase": {
+              "type": "boolean"
+            },
             "command": {
               "const": "flash_program"
             },
@@ -461,6 +464,9 @@
             },
             "command": {
               "const": "flash_erase"
+            },
+            "erase_all": {
+              "type": "boolean"
             },
             "range": {
               "additionalProperties": false,
@@ -805,8 +811,41 @@
             "capabilities": {
               "$ref": "#/$defs/WorkerCapabilities"
             },
+            "chip_erase_step_ms": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
             "cortex_m": {
               "type": "boolean"
+            },
+            "erase_all_regions": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "end": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "erasable": {
+                    "type": "boolean"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "start": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "start",
+                  "end",
+                  "erasable"
+                ],
+                "type": "object"
+              },
+              "type": "array"
             },
             "flash_step_ms": {
               "maximum": 4294967295,

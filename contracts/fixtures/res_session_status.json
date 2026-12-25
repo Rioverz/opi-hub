@@ -2,12 +2,26 @@
   "id": 22,
   "jsonrpc": "2.0",
   "result": {
+    "chip_erase_step_ms": 300000,
     "controller": {
       "client_id": "cli",
       "connection_id": 7,
       "kind": "rpc",
       "role": "controller"
     },
+    "erase_all_regions": [
+      {
+        "end": 135266304,
+        "erasable": true,
+        "start": 134217728
+      },
+      {
+        "end": 536836624,
+        "erasable": false,
+        "name": "OTP",
+        "start": 536836096
+      }
+    ],
     "flash_step_ms": 6000,
     "gdb_address": "127.0.0.1:50123",
     "gdb_port_fallback": false,

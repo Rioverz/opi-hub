@@ -180,7 +180,14 @@ pub(crate) const FIELDS: &[(&str, &[&str])] = &[
     ),
     (
         "flash_erase",
-        &["path", "session_id", "principal", "reason", "flash_record"],
+        &[
+            "path",
+            "session_id",
+            "principal",
+            "reason",
+            "flash_record",
+            "erase_all",
+        ],
     ),
     ("hub_stop", &["path", "principal", "authority", "cut"]),
     ("refused", &["path", "reason"]),
@@ -200,6 +207,8 @@ pub(crate) struct ActionLine {
     pub(crate) principal: bool,
     pub(crate) reason: Option<Reason>,
     pub(crate) flash_record: Option<String>,
+    /// Full erase (`flash.erase` with `erase_all`)
+    pub(crate) erase_all: bool,
     pub(crate) authority: Option<Authority>,
     pub(crate) cut: Vec<String>,
     pub(crate) count: Option<u64>,
@@ -227,6 +236,8 @@ struct Wire<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     flash_record: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    erase_all: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     authority: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cut: Option<&'a [String]>,
@@ -249,6 +260,7 @@ impl ActionLine {
             principal: false,
             reason: None,
             flash_record: None,
+            erase_all: false,
             authority: None,
             cut: Vec::new(),
             count: None,
@@ -345,6 +357,7 @@ impl ActionLine {
                 .map(Reason::word)
                 .filter(|_| has("reason")),
             flash_record: self.flash_record.as_deref().filter(|_| has("flash_record")),
+            erase_all: (self.erase_all && has("erase_all")).then_some(true),
             authority: self
                 .authority
                 .map(Authority::word)

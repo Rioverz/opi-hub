@@ -379,3 +379,36 @@ async fn an_uncertain_flash_is_written_unknown() {
         "{flash}"
     );
 }
+
+// A full erase is marked in its line, a main erase is not
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_erase_line_says_so() {
+    if let Some(dir) = stop_child_dir() {
+        return stop_child(dir).await;
+    }
+    let (hub, state) = child(
+        "a_full_erase_line_says_so",
+        "actions-erase-all",
+        &["success"],
+        None,
+    );
+    let mut owner = hub.client().await;
+    let status = attached_status(&mut owner, "stm32f072rb", true).await;
+    let session = status["session_id"].clone();
+    done(&mut owner, "flash.erase", erase_params(&session)).await;
+    let mut full = erase_params(&session);
+    full["erase_all"] = true.into();
+    full["erase_token"]["erase_all"] = status["erase_all_regions"].clone();
+    done(&mut owner, "flash.erase", full).await;
+    let lines = lines_until(&state, 3).await;
+    assert_eq!(
+        events(&lines),
+        [
+            ("attach", "done"),
+            ("flash_erase", "done"),
+            ("flash_erase", "done")
+        ]
+    );
+    assert_eq!(lines[1].get("erase_all"), None, "{}", lines[1]);
+    assert_eq!(lines[2]["erase_all"], true, "{}", lines[2]);
+}

@@ -3923,6 +3923,16 @@ fn method_params_schema(name: &str) -> Value {
         .clone()
 }
 
+// Erasable region of one byte without a name
+fn one_byte_region() -> crate::EraseRegion {
+    crate::EraseRegion {
+        start: 0,
+        end: 1,
+        name: None,
+        erasable: true,
+    }
+}
+
 // Session results and nested types encode exactly schema properties
 // Session probe encodes required ProbeIdentity members
 #[test]
@@ -3935,6 +3945,8 @@ fn session_types_encode_the_contracts_properties() {
     let mut status: SessionStatus = serde_json::from_value(detached["result"].clone()).unwrap();
     // Stepped session, absent in detached fixture
     status.flash_step_ms = Some(1);
+    status.chip_erase_step_ms = Some(1);
+    status.erase_all_regions = vec![one_byte_region()];
     // Probe clock, absent in detached fixture
     status.speed_khz = Some(1);
     // Clocked session budgets, absent in detached fixture
@@ -4531,6 +4543,7 @@ fn debug_params_encode_the_contracts_properties() {
 #[test]
 fn an_erase_token_for_a_verified_session_writes_no_unverified_member() {
     let token = EraseToken {
+        erase_all: None,
         target: "STM32F072RB".into(),
         region: FlashRegion::Main,
         identity_unverified: false,
@@ -4555,6 +4568,7 @@ fn an_erase_token_for_a_target_is_unverified_only_for_the_unverified_warning() {
     assert_eq!(
         EraseToken::for_target(&target(None), FlashRegion::Main),
         EraseToken {
+            erase_all: None,
             target: "STM32F072RB".into(),
             region: FlashRegion::Main,
             identity_unverified: false,
@@ -4568,6 +4582,7 @@ fn an_erase_token_for_a_target_is_unverified_only_for_the_unverified_warning() {
     assert_eq!(
         unverified,
         EraseToken {
+            erase_all: None,
             target: "STM32F072RB".into(),
             region: FlashRegion::Option,
             identity_unverified: true,
@@ -4584,6 +4599,7 @@ fn an_erase_token_for_a_target_is_unverified_only_for_the_unverified_warning() {
             FlashRegion::Main
         ),
         EraseToken {
+            erase_all: None,
             target: "STM32F072RB".into(),
             region: FlashRegion::Main,
             identity_unverified: false,
@@ -4599,6 +4615,7 @@ fn flash_params_and_debug_and_flash_results_encode_the_contracts_properties() {
     let contract = frozen_openrpc();
     let schemas = &contract["components"]["schemas"];
     let token = EraseToken {
+        erase_all: Some(Vec::new()),
         target: "STM32F072RB".into(),
         region: FlashRegion::Main,
         identity_unverified: true,
@@ -4621,6 +4638,8 @@ fn flash_params_and_debug_and_flash_results_encode_the_contracts_properties() {
     }
     params_keys(
         &FlashProgramParams {
+            chip_erase: Some(true),
+            erase_token: Some(token.clone()),
             session_id: FIXTURE_SESSION,
             client_id: Some("cli".into()),
             format: ImageFormat::Raw,
@@ -4639,6 +4658,7 @@ fn flash_params_and_debug_and_flash_results_encode_the_contracts_properties() {
     );
     params_keys(
         &FlashEraseParams {
+            erase_all: Some(true),
             session_id: FIXTURE_SESSION,
             client_id: Some("cli".into()),
             region: FlashRegion::Main,
@@ -5629,6 +5649,8 @@ fn flash_program_declares_restore_unwritten_off_by_default() {
     assert_eq!(member["type"], "boolean", "{member}");
     assert_eq!(member["default"], false, "{member}");
     let mut params = FlashProgramParams {
+        chip_erase: None,
+        erase_token: None,
         session_id: FIXTURE_SESSION,
         client_id: None,
         format: ImageFormat::Raw,
@@ -7805,4 +7827,51 @@ fn flash_options_are_declared_optional_and_absent_by_default() {
     assert!(read.skip_sections.is_empty());
     assert_eq!(read.reset, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), old);
+}
+
+// Full erase params, token list and status members are optional
+// Absent they read as before and are not written
+#[test]
+fn chip_erase_members_are_optional_and_absent_by_default() {
+    let program = method_params_schema("flash.program");
+    let erase = method_params_schema("flash.erase");
+    for (params, member) in [(&program, "chip_erase"), (&erase, "erase_all")] {
+        let schema = &params["properties"][member];
+        assert_eq!(schema["type"], "boolean", "{member}: {schema}");
+        assert_eq!(schema["default"], false, "{member}: {schema}");
+    }
+    assert_eq!(
+        program["required"],
+        serde_json::json!(["session_id", "format"])
+    );
+    assert_eq!(
+        erase["required"],
+        serde_json::json!(["session_id", "region"])
+    );
+    let old = serde_json::json!({"session_id": FIXTURE_SESSION, "region": "main",
+                                 "erase_token": {"target": "STM32F072RB", "region": "main"}});
+    let read: FlashEraseParams = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(read.erase_all, None);
+    assert_eq!(read.erase_token.as_ref().unwrap().erase_all, None);
+    assert_eq!(serde_json::to_value(&read).unwrap(), old);
+    let old = serde_json::json!({"session_id": FIXTURE_SESSION, "format": "raw", "image": "3q0="});
+    let read: FlashProgramParams = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(read.chip_erase, None);
+    assert!(read.erase_token.is_none());
+    assert_eq!(serde_json::to_value(&read).unwrap(), old);
+}
+
+// Only a full erase and a chip erase program are timed by the chip step
+#[test]
+fn only_full_and_chip_erases_erase_the_chip() {
+    let read = |body: serde_json::Value| serde_json::from_value::<WorkerCommand>(body).unwrap();
+    let erase = serde_json::json!({"command": "flash_erase", "region": "main",
+                                   "authorize_destructive": true});
+    assert!(!read(erase.clone()).erases_chip());
+    let mut ranged = erase.clone();
+    ranged["range"] = serde_json::json!({"start": 0, "end": 1});
+    assert!(!read(ranged).erases_chip());
+    let mut full = erase;
+    full["erase_all"] = true.into();
+    assert!(read(full).erases_chip());
 }

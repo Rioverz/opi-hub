@@ -1026,6 +1026,7 @@ fn flash_commands_wait_for_the_flash_deadline() {
     attach_worker(&worker);
     assert!(matches!(
         worker.request(WorkerCommand::FlashErase {
+            erase_all: false,
             region: opi_protocol::FlashRegion::Main,
             authorize_destructive: true,
             range: None,
@@ -1078,6 +1079,7 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
         ),
         (
             WorkerCommand::FlashErase {
+                erase_all: false,
                 region: opi_protocol::FlashRegion::Main,
                 authorize_destructive: true,
                 range: None,
@@ -2196,6 +2198,7 @@ fn one_byte_image(label: &str) -> PathBuf {
 // Flash program of an image file (client form: no runs, reset and run)
 fn program_image(image: &Path, verify: bool) -> WorkerCommand {
     WorkerCommand::FlashProgram {
+        chip_erase: false,
         image_path: image.to_str().unwrap().into(),
         format: opi_protocol::ImageFormat::Hex,
         base_address: None,

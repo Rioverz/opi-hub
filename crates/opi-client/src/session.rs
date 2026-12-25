@@ -99,6 +99,13 @@ pub struct ProgramOptions {
     pub skip_sections: Vec<String>,
     /// Run the image or halt at its reset vector after the write
     pub reset: Option<ResetAfterProgram>,
+    /// Erase the whole chip first, not only the sectors of the image
+    ///
+    /// The hub refuses it with `restore_unwritten` or `preverify`
+    /// Needs `erase_token`
+    pub chip_erase: Option<bool>,
+    /// `EraseToken::for_full_erase`, for `chip_erase` only
+    pub erase_token: Option<EraseToken>,
     pub accept_failed_checks: Option<UserFileAcceptance>,
 }
 
@@ -528,6 +535,8 @@ impl<'client> Session<'client> {
             disable_double_buffering,
             skip_sections,
             reset,
+            chip_erase,
+            erase_token,
             accept_failed_checks,
         } = options;
         let (image, upload) = match image {
@@ -547,10 +556,12 @@ impl<'client> Session<'client> {
             disable_double_buffering,
             skip_sections,
             reset,
+            chip_erase,
+            erase_token,
             accept_failed_checks,
         };
         self.client.ensure_subscribed().await?;
-        let step = self.flash_step().await?;
+        let step = self.flash_step(chip_erase == Some(true)).await?;
         self.mutate_bound::<FlashProgram>(params, Bound::Flash(step))
             .await
     }
@@ -587,6 +598,7 @@ impl<'client> Session<'client> {
             start: None,
             end: None,
             restore_unwritten: None,
+            erase_all: None,
             erase_token,
             accept_failed_checks,
         };
@@ -612,6 +624,30 @@ impl<'client> Session<'client> {
             start: Some(range.start),
             end: Some(range.end),
             restore_unwritten: restore_unwritten.then_some(true),
+            erase_all: None,
+            erase_token,
+            accept_failed_checks,
+        };
+        self.send_erase(params).await
+    }
+
+    /// Erase every flash region of the target, not only main flash
+    ///
+    /// Token from `EraseToken::for_full_erase` with the `erase_all_regions`
+    /// of the status the user agreed to
+    pub async fn erase_all(
+        &self,
+        erase_token: Option<EraseToken>,
+        accept_failed_checks: Option<UserFileAcceptance>,
+    ) -> Result<FlashResult, ClientError> {
+        let params = FlashEraseParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            region: FlashRegion::Main,
+            start: None,
+            end: None,
+            restore_unwritten: None,
+            erase_all: Some(true),
             erase_token,
             accept_failed_checks,
         };
@@ -620,7 +656,7 @@ impl<'client> Session<'client> {
 
     async fn send_erase(&self, params: FlashEraseParams) -> Result<FlashResult, ClientError> {
         self.client.ensure_subscribed().await?;
-        let step = self.flash_step().await?;
+        let step = self.flash_step(params.erase_all == Some(true)).await?;
         self.mutate_bound::<FlashErase>(params, Bound::Flash(step))
             .await
     }
@@ -699,8 +735,14 @@ impl<'client> Session<'client> {
     }
 
     // Flash step of this session (read fresh, never cached)
-    async fn flash_step(&self) -> Result<Option<Duration>, ClientError> {
-        let step = self.status().await?.flash_step_ms;
+    //   chip_erase: the longer step of a chip or full erase
+    async fn flash_step(&self, chip_erase: bool) -> Result<Option<Duration>, ClientError> {
+        let status = self.status().await?;
+        let step = if chip_erase {
+            status.chip_erase_step_ms
+        } else {
+            status.flash_step_ms
+        };
         Ok(step.map(|ms| Duration::from_millis(u64::from(ms))))
     }
 

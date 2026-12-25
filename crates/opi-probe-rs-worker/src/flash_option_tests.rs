@@ -94,6 +94,7 @@ fn program(
     let path = temp_path("opi-probe-rs-worker-options");
     std::fs::write(&path, image).unwrap();
     let reply = f072().execute(WorkerCommand::FlashProgram {
+        chip_erase: false,
         image_path: path.to_str().unwrap().into(),
         format,
         base_address,
@@ -112,6 +113,7 @@ fn program(
 
 fn erase(range: Option<Range<u64>>, authorize_destructive: bool, restore: bool) -> WorkerCommand {
     WorkerCommand::FlashErase {
+        erase_all: false,
         region: FlashRegion::Main,
         authorize_destructive,
         range: range.map(|range| FlashRange {

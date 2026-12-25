@@ -52,9 +52,9 @@ pub use call::{
 pub use control::{ControlHold, ForceApproval, OwnerKind, Principal};
 pub use deadlines::{
     CMSIS_DAP_USB_TIMEOUT_MS, CommandDeadlines, DEFAULT_HALT_TIMEOUT_MS, DeadlineClass,
-    FLASH_BLANK_CHECK_STEP, FLASH_FIXED_STEP, IdleClock, JLINK_USB_TIMEOUT_MS, RTT_ID_TAIL,
-    RTT_SCAN_STEP_BYTES, STLINK_USB_TIMEOUT_MS, STLINK_WAIT_ATTEMPTS, STLINK_WAIT_BACKOFF_US,
-    max_halt_timeout_ms,
+    FLASH_BLANK_CHECK_STEP, FLASH_FIXED_STEP, FlashSteps, IdleClock, JLINK_USB_TIMEOUT_MS,
+    RTT_ID_TAIL, RTT_SCAN_STEP_BYTES, STLINK_USB_TIMEOUT_MS, STLINK_WAIT_ATTEMPTS,
+    STLINK_WAIT_BACKOFF_US, max_halt_timeout_ms,
 };
 pub use debug::{
     AccessWidth, Ack, DEFAULT_STACK_FRAMES, DebugAddressParams, DebugHaltParams,
@@ -71,7 +71,9 @@ pub use error::{
     UserFileCheck, WorkerCrashWord,
 };
 pub use flash::{
-    EraseToken, FALLBACK_ERASE_WARNING, FlashEraseParams, FlashProgramParams, FlashProgressParams,
+    CHIP_ERASE_BY_SECTOR_WARNING, ERASE_ALL_BY_SECTOR_WARNING, ERASE_ALL_OTP_WARNING,
+    ERASE_ALL_SEQUENCE_WARNING, ERASE_ALL_SKIPPED_WARNING, ERASE_ALL_WARNING, EraseToken,
+    FALLBACK_ERASE_WARNING, FlashEraseParams, FlashProgramParams, FlashProgressParams,
     FlashProgressStage, FlashResult, RESET_HALT_FAILED_WARNING, UserFileAcceptance,
     outside_boot_warnings,
 };
@@ -83,7 +85,7 @@ pub use hub::{
 };
 pub use ipc::{
     BreakpointKind, CUT_MARKER, CommandEnvelope, DetachResultReason, DetachState, EnvelopeHeader,
-    FlashOutcome, FlashRange, FlashRegion, FlashStage, GdbRegister, GdbRegisterSource,
+    EraseRegion, FlashOutcome, FlashRange, FlashRegion, FlashStage, GdbRegister, GdbRegisterSource,
     IPC_LINE_READ_LIMIT, ImageFormat, ImageRun, IpcLineError, MAX_IPC_LINE_BYTES,
     MAX_MEMORY_BLOCK_BYTES, MAX_RTT_SCAN_BYTES, ProbeConnectionState, RamRegion, ReplyEnvelope,
     ResetAfterProgram, RttChannelMode, RttDownChannel, RttRange, RttRangeError, RttReadBytes,

@@ -35,6 +35,7 @@ fn sent_command(method: Method) -> Option<WorkerCommand> {
         },
         Method::DebugClearWatchpoint => WorkerCommand::WatchpointClear { address: 0 },
         Method::FlashProgram => WorkerCommand::FlashProgram {
+            chip_erase: false,
             image_path: String::new(),
             format: opi_protocol::ImageFormat::Raw,
             base_address: Some(0),
@@ -48,6 +49,7 @@ fn sent_command(method: Method) -> Option<WorkerCommand> {
             skip_sections: Vec::new(),
         },
         Method::FlashErase => WorkerCommand::FlashErase {
+            erase_all: false,
             region: opi_protocol::FlashRegion::Main,
             authorize_destructive: true,
             range: None,

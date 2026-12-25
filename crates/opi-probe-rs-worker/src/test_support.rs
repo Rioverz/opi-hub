@@ -95,6 +95,7 @@ pub(crate) fn every_worker_command() -> Vec<WorkerCommand> {
             address: 0x2000_0000,
         },
         WorkerCommand::FlashProgram {
+            chip_erase: false,
             image_path: "no-such-image.bin".into(),
             format: ImageFormat::Raw,
             base_address: Some(0x0800_0000),
@@ -108,6 +109,7 @@ pub(crate) fn every_worker_command() -> Vec<WorkerCommand> {
             skip_sections: Vec::new(),
         },
         WorkerCommand::FlashErase {
+            erase_all: false,
             region: FlashRegion::Main,
             authorize_destructive: false,
             range: None,

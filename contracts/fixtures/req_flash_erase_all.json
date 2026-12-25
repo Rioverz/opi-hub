@@ -1,0 +1,28 @@
+{
+  "id": 46,
+  "jsonrpc": "2.0",
+  "method": "flash.erase",
+  "params": {
+    "client_id": "cli",
+    "erase_all": true,
+    "erase_token": {
+      "erase_all": [
+        {
+          "end": 135266304,
+          "erasable": true,
+          "start": 134217728
+        },
+        {
+          "end": 536836624,
+          "erasable": false,
+          "name": "OTP",
+          "start": 536836096
+        }
+      ],
+      "region": "main",
+      "target": "STM32F407VG"
+    },
+    "region": "main",
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e"
+  }
+}

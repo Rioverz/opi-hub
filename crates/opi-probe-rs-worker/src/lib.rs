@@ -63,6 +63,8 @@ use probe_time::{OPEN_TIME, probed};
 mod semihosting_tests;
 
 #[cfg(test)]
+mod chip_erase_tests;
+#[cfg(test)]
 mod flash_option_tests;
 
 #[cfg(test)]

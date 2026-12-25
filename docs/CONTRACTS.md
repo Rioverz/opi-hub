@@ -415,6 +415,19 @@ Each is a contract fact of 1.0.
   main flash. `restore_unwritten: true` reads the bytes of those sectors outside the range first and writes them back.
   The erase token carries the same `range`, so a token for one range never erases another, nor the whole region. With
   no range the erase is as before.
+- **Chip erase and full erase:** `flash.program` takes `chip_erase` (probe-rs's `--chip-erase`): the whole chip is
+  erased before the write, and it is refused -32602 with `restore_unwritten` or `preverify`. It needs the erase token
+  of a full erase (below); no other program takes one. Where a flash algorithm the image needs has no chip erase,
+  probe-rs erases by sector and the result's `warnings` say so. `flash.erase` takes `erase_all` with region `main` and
+  no range: every flash region with an algorithm is handed to its erase, data flash and second banks included. The
+  status lists the regions in `erase_all_regions` before anything is erased, with `erasable: false` on a region with no
+  algorithm, which is not touched, and on OTP, which is handed over but which an erase does not clear. The result's
+  `warnings` name the regions handed over, those erased by sector, OTP and those with no algorithm. The erase token
+  repeats the list as `erase_all`, so it covers exactly what the user was shown, and no other token passes a full erase.
+- **Time of a chip erase:** a chip erase is silent, so the hub times these two by the status's `chip_erase_step_ms`
+  plus the usual margin. It is the time probe-rs itself allows: the sector erase timeout times the sectors, at least
+  300 s, summed over the flash algorithms. A target that can only erase the whole chip reports it as `flash_step_ms`
+  too, because every program there starts with one.
 - **A program whose run reset failed:** the success it answered becomes -32028 `FlashResetFailed`, a breaking outcome
   change allowed under 0.1.0, where every client moves with the hub pin (opi-cli and opi-mcp follow).
 - **A full worker queue at attach:** its -32015 answer takes `worker_busy`, the word `target.resolve` gives, and the
@@ -476,6 +489,7 @@ opi-hub appends one line per board change to `actions.jsonl` in its state folder
 - **Fields:** `path` is `api:<method>` for a call, or `api` for a refused connection; `session_id` and `probe` (the probe
   selector) where known; `principal` is `owner` on a call whose connection passed the owner token, never on a refused
   connection; `reason` is a fixed word; `flash_record` names the crash-safe flash record file when the call kept one;
+  `erase_all` is `true` on a full erase and left out otherwise;
   `authority` (`operator`, `holder`, `signal`, `none`) and `cut` (the sessions whose flash the stop cut) on a stop;
   `count`, `from_ms` and `to_ms` on `dropped` and `gap` lines.
 - **GDB flash, for now:** a GDB `load` or `vFlashErase` writes the same `flash_program` or `flash_erase` line as
@@ -498,7 +512,7 @@ opi-hub appends one line per board change to `actions.jsonl` in its state folder
 | `control_release` | `path`, `session_id`, `principal`, `reason` |
 | `control_force` | `path`, `session_id`, `principal`, `reason` |
 | `flash_program` | `path`, `session_id`, `principal`, `reason`, `flash_record` |
-| `flash_erase` | `path`, `session_id`, `principal`, `reason`, `flash_record` |
+| `flash_erase` | `path`, `session_id`, `principal`, `reason`, `flash_record`, `erase_all` |
 | `hub_stop` | `path`, `principal`, `authority`, `cut` |
 | `refused` | `path`, `reason` |
 | `dropped` | `reason`, `count`, `from_ms`, `to_ms` |

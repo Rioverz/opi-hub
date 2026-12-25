@@ -1180,6 +1180,8 @@ fn session_ids_are_opaque_strings_and_memory_reads_are_capped() {
     // Facts (counts make booleans, limits intersect)
     // Worker capability reported false removes path
     let facts = crate::SessionFacts {
+        chip_erase_step_ms: None,
+        erase_all_regions: Vec::new(),
         target: "t".into(),
         transport: opi_protocol::TargetTransport::Jtag,
         cortex_m: true,
@@ -5587,6 +5589,7 @@ fn two_driver_flashes() -> (RpcState, DriverFlashes) {
     let owner = ConnectionCredential::issue();
     // Begun, never sent, so the worker never runs it
     let program = WorkerCommand::FlashProgram {
+        chip_erase: false,
         image_path: "image.bin".into(),
         format: opi_protocol::ImageFormat::Raw,
         base_address: Some(0x0800_0000),
@@ -7081,6 +7084,7 @@ fn session_wire_matches_the_recorded_bytes() {
         &owner,
         Method::FlashErase,
         command_policy(&WorkerCommand::FlashErase {
+            erase_all: false,
             region: FlashRegion::Main,
             authorize_destructive: true,
             range: None,
@@ -7128,6 +7132,7 @@ fn session_wire_matches_the_recorded_bytes() {
         session,
         &other,
         WorkerCommand::FlashProgram {
+            chip_erase: false,
             image_path: "image.bin".into(),
             format: opi_protocol::ImageFormat::Raw,
             base_address: Some(0x0800_0000),
@@ -8232,6 +8237,8 @@ fn probe_vtref_without_a_probe_name_is_refused() {
 #[test]
 fn reported_watchpoint_comparators_make_watchpoints_executable() {
     let facts = crate::SessionFacts {
+        chip_erase_step_ms: None,
+        erase_all_regions: Vec::new(),
         target: "t".into(),
         transport: opi_protocol::TargetTransport::Swd,
         cortex_m: true,
@@ -13228,6 +13235,8 @@ fn the_enforced_memory_limit_is_the_advertised_one() {
         target_epoch: 1,
     };
     let facts = |limit| crate::SessionFacts {
+        chip_erase_step_ms: None,
+        erase_all_regions: Vec::new(),
         target: "t".into(),
         transport: opi_protocol::TargetTransport::Swd,
         cortex_m: true,

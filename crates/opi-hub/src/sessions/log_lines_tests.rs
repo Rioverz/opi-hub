@@ -87,6 +87,7 @@ fn read_command() -> WorkerCommand {
 
 fn program_command() -> WorkerCommand {
     WorkerCommand::FlashProgram {
+        chip_erase: false,
         image_path: "image.bin".into(),
         format: opi_protocol::ImageFormat::Raw,
         base_address: Some(0x0800_0000),

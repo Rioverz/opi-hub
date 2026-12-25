@@ -92,6 +92,9 @@ pub(crate) fn rtt_lost(args: &[String]) -> Result<u64, std::num::ParseIntError> 
 // Mock step whose idle is 6 s (step plus margin)
 pub(crate) const DEFAULT_FLASH_STEP_MS: u32 = 4000;
 
+// Chip erase step beside any flash step (probe-rs allows 300 s)
+pub(crate) const CHIP_ERASE_STEP_MS: u32 = 300_000;
+
 // Flash step an attach reports in ms (absent is the default)
 // none reports no step, else a number or the worker stops
 pub(crate) fn flash_step_ms(args: &[String]) -> Result<Option<u32>, std::num::ParseIntError> {

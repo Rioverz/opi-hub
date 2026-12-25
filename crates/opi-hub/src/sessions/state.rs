@@ -1,7 +1,8 @@
 //! Session wire and fact types, core execution state and status
 
 use opi_protocol::{
-    GdbDoorWithheld, HubBounds, MethodBudgets, ProbeKind, RamRegion, TransferClock,
+    EraseRegion, FlashSteps, GdbDoorWithheld, HubBounds, MethodBudgets, ProbeKind, RamRegion,
+    TransferClock,
 };
 
 use super::*;
@@ -192,6 +193,12 @@ pub struct SessionFacts {
     /// Longest non-alias NVM flash step in ms (flash idle adds a margin)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flash_step_ms: Option<u32>,
+    /// Longest silent time of a chip erase in ms
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chip_erase_step_ms: Option<u32>,
+    /// Regions of a full erase, as the worker listed them
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub erase_all_regions: Vec<EraseRegion>,
     /// Non-alias RAM of core 0 a no-block RTT subscribe steps through
     #[serde(default)]
     pub ram_regions: Vec<RamRegion>,
@@ -217,6 +224,8 @@ impl SessionFacts {
             watchpoint_count,
             max_memory_block_bytes,
             flash_step_ms,
+            chip_erase_step_ms,
+            erase_all_regions,
             ram_regions,
             speed_khz,
         } = reply
@@ -234,9 +243,16 @@ impl SessionFacts {
             watchpoint_count: *watchpoint_count,
             max_memory_block_bytes: *max_memory_block_bytes,
             flash_step_ms: *flash_step_ms,
+            chip_erase_step_ms: *chip_erase_step_ms,
+            erase_all_regions: erase_all_regions.clone(),
             ram_regions: ram_regions.clone(),
             speed_khz: *speed_khz,
         })
+    }
+
+    /// Steps that time a flash of this session
+    pub(crate) fn flash_steps(&self) -> FlashSteps {
+        FlashSteps::new(self.flash_step_ms, self.chip_erase_step_ms)
     }
 
     /// Probe clock and scan RAM of these facts (session transfer waits)
@@ -292,6 +308,12 @@ pub struct SessionStatus {
     /// Longest non-alias NVM flash step in ms reported at attach
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flash_step_ms: Option<u32>,
+    /// Longest silent time of a chip erase in ms reported at attach
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chip_erase_step_ms: Option<u32>,
+    /// Regions of a full erase reported at attach
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub erase_all_regions: Vec<EraseRegion>,
     /// Probe clock in kHz the driver reported at attach
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed_khz: Option<u32>,
@@ -364,6 +386,15 @@ impl SessionSnapshot {
             gdb_door_withheld: self.gdb_door_withheld.clone(),
             flash_uncertain_since_ms: self.flash_uncertain_since_ms,
             flash_step_ms: self.facts.as_ref().and_then(|facts| facts.flash_step_ms),
+            chip_erase_step_ms: self
+                .facts
+                .as_ref()
+                .and_then(|facts| facts.chip_erase_step_ms),
+            erase_all_regions: self
+                .facts
+                .as_ref()
+                .map(|facts| facts.erase_all_regions.clone())
+                .unwrap_or_default(),
             speed_khz: self.facts.as_ref().and_then(|facts| facts.speed_khz),
             call_budgets: self
                 .facts

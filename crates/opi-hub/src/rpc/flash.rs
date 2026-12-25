@@ -35,6 +35,7 @@ pub(super) struct FlashJob {
     pub(super) preverify: bool,
     pub(super) disable_double_buffering: bool,
     pub(super) skip_sections: Vec<String>,
+    pub(super) chip_erase: bool,
 }
 
 /// Image folder of an opi-hub (state folder, or a temporary one it owns)
@@ -220,6 +221,7 @@ impl FlashJob {
             preverify,
             disable_double_buffering,
             skip_sections,
+            chip_erase,
         } = self;
         let command = |image_path, runs| WorkerCommand::FlashProgram {
             image_path,
@@ -233,6 +235,7 @@ impl FlashJob {
             preverify,
             disable_double_buffering,
             skip_sections: skip_sections.clone(),
+            chip_erase,
         };
         let unstaged = command(String::new(), Vec::new());
         if let Err(error) =
@@ -268,16 +271,12 @@ pub(super) fn program_job(caller: Caller<'_>, request: RpcRequest) -> Dispatched
     }
     let (id, params) = (request.id, request.params.as_ref());
     // Check method params first, then session
-    let (job, acceptance) = match program(caller, &id, params)
-        .and_then(|job| accept_failed_checks(&id, params).map(|acceptance| (job, acceptance)))
+    let (job, grant) = match program(caller, &id, params)
+        .and_then(|job| program_grant(&id, params, job.chip_erase).map(|grant| (job, grant)))
     {
         Ok(parsed) => parsed,
         Err(refused) => return (*refused).into(),
     };
-    let grant = acceptance.map(|acceptance| MutationGrant {
-        erase_token: None,
-        acceptance: Some(acceptance),
-    });
     super::operation::session_job(caller, id, params, move |call| {
         job.run_with(
             &call.state,
@@ -290,6 +289,28 @@ pub(super) fn program_job(caller: Caller<'_>, request: RpcRequest) -> Dispatched
             call.cutoff,
         )
     })
+}
+
+// Grant of a program (acceptance, erase token of a chip erase), if any
+fn program_grant(
+    id: &RpcId,
+    params: Option<&Value>,
+    chip_erase: bool,
+) -> Result<Option<MutationGrant>, Box<RpcResponse>> {
+    let erase_token = erase_token(id, params)?;
+    if erase_token.is_some() && !chip_erase {
+        return Err(Box::new(invalid_params(
+            id.clone(),
+            "erase_token needs chip_erase",
+        )));
+    }
+    let acceptance = accept_failed_checks(id, params)?;
+    Ok(
+        (erase_token.is_some() || acceptance.is_some()).then_some(MutationGrant {
+            erase_token,
+            acceptance,
+        }),
+    )
 }
 
 // base_address absent or null for elf and hex, required for raw
@@ -311,6 +332,14 @@ fn program(
     let restore_unwritten = optional_bool(id, params, "restore_unwritten")?;
     let preverify = optional_bool(id, params, "preverify")?;
     let disable_double_buffering = optional_bool(id, params, "disable_double_buffering")?;
+    let chip_erase = optional_bool(id, params, "chip_erase")?;
+    // Nothing is left to keep or to compare after a chip erase
+    if chip_erase && (restore_unwritten || preverify) {
+        return Err(Box::new(invalid_params(
+            id.clone(),
+            "chip_erase does not go with restore_unwritten or preverify",
+        )));
+    }
     let skip_sections = match params.and_then(|params| params.get("skip_sections")) {
         None | Some(Value::Null) => Vec::new(),
         Some(names) => Vec::<String>::deserialize(names).map_err(|_| {
@@ -353,6 +382,7 @@ fn program(
         preverify,
         disable_double_buffering,
         skip_sections,
+        chip_erase,
     })
 }
 
@@ -381,19 +411,14 @@ pub(super) fn erase(
             "restore_unwritten needs start and end",
         )));
     }
-    // Leave missing token to gate, other shape (null too) is bad param
-    let erase_token = match params.and_then(|p| p.get("erase_token")) {
-        None => None,
-        Some(token) => match EraseToken::deserialize(token) {
-            Ok(token) => Some(token),
-            Err(_) => {
-                return Err(Box::new(invalid_params(
-                    id.clone(),
-                    "erase_token must be {\"target\": string, \"region\": \"main\", \"option\", \"otp\" or \"external\"}, with \"range\": {\"start\", \"end\"} for a range",
-                )));
-            }
-        },
-    };
+    let erase_all = optional_bool(id, params, "erase_all")?;
+    if erase_all && (range.is_some() || region != FlashRegion::Main) {
+        return Err(Box::new(invalid_params(
+            id.clone(),
+            "erase_all needs region main and takes no start and end",
+        )));
+    }
+    let erase_token = erase_token(id, params)?;
     let acceptance = accept_failed_checks(id, params)?;
     // opi-hub sets worker bool (only gate-checked erase reaches worker)
     Ok((
@@ -402,6 +427,7 @@ pub(super) fn erase(
             authorize_destructive: true,
             range,
             restore_unwritten,
+            erase_all,
         },
         Some(MutationGrant {
             erase_token,
@@ -427,6 +453,19 @@ fn erase_range(id: &RpcId, params: Option<&Value>) -> Result<Option<FlashRange>,
             "start and end must be non-negative integers given together, start below end",
         ))),
     }
+}
+
+// Optional erase token (missing is left to the gate, null too is bad param)
+fn erase_token(id: &RpcId, params: Option<&Value>) -> Result<Option<EraseToken>, Box<RpcResponse>> {
+    let Some(token) = params.and_then(|params| params.get("erase_token")) else {
+        return Ok(None);
+    };
+    EraseToken::deserialize(token).map(Some).map_err(|_| {
+        Box::new(invalid_params(
+            id.clone(),
+            "erase_token must be {\"target\": string, \"region\": \"main\", \"option\", \"otp\" or \"external\"}, with \"range\": {\"start\", \"end\"} for a range or \"erase_all\": the erase_all_regions of the status for a full or chip erase",
+        ))
+    })
 }
 
 // Optional accept_failed_checks (null or other shape is bad param)

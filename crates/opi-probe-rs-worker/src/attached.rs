@@ -2,9 +2,11 @@
 use std::ops::Range;
 
 use opi_protocol::TargetStateKnowledge::Known;
-use opi_protocol::{FlashRange, ResetAfterProgram, WorkerErrorCode, WorkerReply};
+use opi_protocol::{
+    CHIP_ERASE_BY_SECTOR_WARNING, FlashRange, ResetAfterProgram, WorkerErrorCode, WorkerReply,
+};
 use opi_worker_runtime::Running;
-use probe_rs::flashing::{EraseOptions, FlashProgress, erase_with_options};
+use probe_rs::flashing::{EraseOptions, FlashProgress, erase_all_with_options, erase_with_options};
 use probe_rs::{CoreStatus, Session};
 use probe_rs_debug::{DebugError, SteppingMode};
 
@@ -15,9 +17,9 @@ use crate::core_state::{
 };
 use crate::failure::{CoreCall, chain_message, classify_call, error, error_text};
 use crate::flash::{
-    LoadedImage, OutsideMain, ProgramFlags, ProgramImage, RESTORE_NEEDS_SECTOR_ERASE,
-    chunk_warnings, erase_kept, erase_range_of, erase_ranges, erases_sectors, image_loader,
-    outside_main, program_reply, sectors_of, skips_erase,
+    FullErase, LoadedImage, OutsideMain, ProgramFlags, ProgramImage, RESTORE_NEEDS_SECTOR_ERASE,
+    chunk_warnings, erase_all_kept, erase_kept, erase_range_of, erase_ranges, erases_sectors,
+    erases_whole_chip, image_loader, outside_main, program_reply, sectors_of, skips_erase,
 };
 use crate::gdb_description::{build_target_description, gdb_memory_map};
 use crate::probe_time::probed;
@@ -77,7 +79,12 @@ pub(crate) fn flash_program(
     let mut lines = chunk_warnings(&chunks, &target.memory_map);
     lines.extend(skipped);
     // Chunks are the bytes the commit writes
-    flags.skip_erase = skips_erase(flags.skip_erase, verify, &chunks, erased);
+    // A chip erase clears more than an erase before it did, so it still runs
+    if !flags.chip_erase {
+        flags.skip_erase = skips_erase(flags.skip_erase, verify, &chunks, erased);
+    } else if !erases_whole_chip(target, session.has_sequence_erase_all(), &chunks) {
+        lines.push(CHIP_ERASE_BY_SECTOR_WARNING.to_owned());
+    }
     // probe-rs erases a whole-chip flash before it reads what to keep
     if flags.restore_unwritten && !flags.skip_erase && !erases_sectors(target) {
         return error_text(
@@ -128,6 +135,23 @@ pub(crate) fn flash_erase(session: &mut Session, running: &Running<'_>) -> Worke
         return stopped;
     }
     erase_reported(session, running, &ranges)
+}
+
+/// Full erase of probe-rs, every region with a flash algorithm
+///
+/// Needs no boot flash
+pub(crate) fn flash_erase_all(session: &mut Session, running: &Running<'_>) -> WorkerReply {
+    let target = session.target().clone();
+    let erase = FullErase::of(&target, session.has_sequence_erase_all());
+    // Safe point before erase starts (as for program)
+    if let Some(stopped) = running.safe_point() {
+        return stopped;
+    }
+    erase_all_kept(
+        &erase,
+        |report| send(running, report),
+        |progress, options| probed(|| erase_all_with_options(session, progress, options)),
+    )
 }
 
 /// Client range erase, its reply names the sectors erased

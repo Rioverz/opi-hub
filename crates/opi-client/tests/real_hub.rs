@@ -566,6 +566,7 @@ async fn program_and_erase_give_typed_flash_results_from_a_real_hub() {
     assert_eq!(programmed.affected_address, Some(FLASH));
     let target = attached.status.target.expect("a target").probe_rs_target;
     let token = EraseToken {
+        erase_all: None,
         target,
         region: FlashRegion::Main,
         identity_unverified: false,
@@ -2402,6 +2403,8 @@ fn within_ms(within: Duration) -> u64 {
 // Program of one image byte at FLASH as client cli-0
 fn program_params(session_id: SessionId, byte: u8) -> FlashProgramParams {
     FlashProgramParams {
+        chip_erase: None,
+        erase_token: None,
         session_id,
         client_id: Some("cli-0".to_owned()),
         format: ImageFormat::Raw,

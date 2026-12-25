@@ -40,6 +40,7 @@ fn image_line(bytes: &[u8]) -> String {
 
 fn flash(format: ImageFormat, base_address: Option<u64>, image_path: &str) -> WorkerCommand {
     WorkerCommand::FlashProgram {
+        chip_erase: false,
         image_path: image_path.to_owned(),
         format,
         base_address,
@@ -125,6 +126,7 @@ fn admitted_shapes() -> Vec<(Option<Vec<u8>>, WorkerCommand)> {
     }
     for region in FlashRegion::ALL {
         let command = WorkerCommand::FlashErase {
+            erase_all: false,
             region,
             authorize_destructive: true,
             range: None,

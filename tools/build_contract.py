@@ -71,6 +71,12 @@ FLASH_STAGES = ["compare", "erase", "program", "verify"]
 FLASH_RANGE = {"type": "object", "additionalProperties": False,
                "required": ["start", "end"],
                "properties": {"start": HEX_ADDR, "end": HEX_ADDR}}
+# Flash region of a full erase (status lists them, the token repeats them)
+ERASE_REGION = {"type": "object", "additionalProperties": False,
+                "required": ["start", "end", "erasable"],
+                "properties": {"start": U64, "end": U64,
+                               "name": {"type": "string"},
+                               "erasable": {"type": "boolean"}}}
 BREAKPOINT_KINDS = ["hardware", "software"]
 WATCH_ACCESSES = ["read", "write", "access"]
 # How session.control_changed says key changed hands
@@ -461,6 +467,21 @@ SCHEMAS_DEFS: dict[str, dict] = {
                                "reported at attach, milliseconds; opi-hub "
                                "times a flash idle by it plus 2 s, and "
                                "refuses a flash when absent"},
+            # Chip erase step and full erase regions, absent when none
+            # Optional so older hub status still reads
+            "chip_erase_step_ms": {
+                **U32,
+                "description": "longest time a chip erase may stay silent, "
+                               "milliseconds; opi-hub times flash.erase with "
+                               "erase_all and flash.program with chip_erase "
+                               "by it plus 2 s in place of flash_step_ms"},
+            "erase_all_regions": {
+                "type": "array", "items": ERASE_REGION,
+                "description": "flash regions of flash.erase with erase_all, "
+                               "in address order; erasable is false for one "
+                               "with no flash algorithm, which is not touched, "
+                               "and for OTP, which an erase does not clear; "
+                               "its erase_token repeats the list"},
             # Probe clock reported at attach, asked or not
             "speed_khz": {
                 **U32,
@@ -712,7 +733,8 @@ SCHEMAS_DEFS: dict[str, dict] = {
                                           {"type": "null"}]},
             "bytes_written": U64,
             # Optional lines on a program outside boot flash, skipped
-            # sections and the sectors of a range erase
+            # sections, the sectors of a range erase and the regions of a
+            # full erase
             "warnings": {"type": "array", "items": {"type": "string"}},
         },
     },
@@ -1310,6 +1332,17 @@ READ_ERRS = MUTATE_ERRS
 # Access width access port cannot do is refused by worker
 CAPABILITY_ERRS = MUTATE_ERRS + ["CapabilityUnavailable"]
 
+# Token of an erase (range or erase_all when it erases that)
+ERASE_TOKEN = {"type": "object", "additionalProperties": False,
+               "required": ["target", "region"],
+               "properties": {"target": {"type": "string"},
+                              "region": sref("FlashRegionKind"),
+                              "identity_unverified": {"type": "boolean",
+                                                      "default": False},
+                              "range": FLASH_RANGE,
+                              "erase_all": {"type": "array",
+                                            "items": ERASE_REGION}}}
+
 METHODS: list[tuple] = [
     # opi-hub lifecycle and discovery
     ("hub.status", "opi-hub runtime status, version, endpoint, and log location. "
@@ -1718,6 +1751,13 @@ METHODS: list[tuple] = [
      "the result's warnings say what became of each name, and a hex or raw "
      "image is refused -32012 (data.code unsupported_operation) before "
      "anything is erased. "
+     "With chip_erase true (probe-rs's --chip-erase) the whole chip is erased "
+     "first, flash the image does not touch included; where a flash algorithm "
+     "the image needs has no chip erase, only the sectors the image touches "
+     "are erased and the result's warnings say so. It needs the erase_token of "
+     "a flash.erase with erase_all, or opi-hub refuses it; no other program "
+     "takes one. chip_erase true with restore_unwritten or preverify true is "
+     "refused -32602. "
      "A program that finished (and verified, when asked) "
      "resets the core and leaves it running, or with reset halt leaves it "
      "halted at the reset vector. An ELF image whose header "
@@ -1739,6 +1779,8 @@ METHODS: list[tuple] = [
             "skip_sections": {"type": "array", "items": {"type": "string"}},
             "reset": {"type": "string", "enum": ["run", "halt"],
                       "default": "run"},
+            "chip_erase": {"type": "boolean", "default": False},
+            "erase_token": ERASE_TOKEN,
             "accept_failed_checks": USER_FILE_ACCEPTANCE},
            ["format"]),
      sref("FlashResult"),
@@ -1756,21 +1798,21 @@ METHODS: list[tuple] = [
      "sectors outside the range are read first and written back; they live "
      "only in host memory meanwhile, so an erase that fails can lose them. One "
      "of start and end without the other, an empty range or restore_unwritten "
-     "without a range is refused -32602. Chip erase and special regions stay with the worker's region "
+     "without a range is refused -32602. With erase_all true (region main, no "
+     "range, else -32602) every flash region probe-rs has an algorithm for is "
+     "erased, not only main flash. The status lists the regions in "
+     "erase_all_regions; show them to the user first, and repeat the list as "
+     "erase_all in the token, or opi-hub refuses the erase. The result's "
+     "warnings name the regions handed to the erase and those it cannot "
+     "erase. Special regions on their own stay with the worker's region "
      "policy. A session whose status has no flash_step_ms is refused -32021 "
      "(data.code no_flash_step), as flash.program. " + USER_FILE_GATE,
      _sess({"region": sref("FlashRegionKind"),
             "start": HEX_ADDR,
             "end": HEX_ADDR,
             "restore_unwritten": {"type": "boolean", "default": False},
-            "erase_token": {"type": "object", "additionalProperties": False,
-                            "required": ["target", "region"],
-                            "properties": {"target": {"type": "string"},
-                                           "region": sref("FlashRegionKind"),
-                                           "identity_unverified": {
-                                               "type": "boolean",
-                                               "default": False},
-                                           "range": FLASH_RANGE}},
+            "erase_all": {"type": "boolean", "default": False},
+            "erase_token": ERASE_TOKEN,
             "accept_failed_checks": USER_FILE_ACCEPTANCE},
            ["region"]),
      sref("FlashResult"), MUTATE_ERRS + ["FlashGateRejected", "CapabilityUnavailable"]),
@@ -2071,14 +2113,16 @@ WORKER_COMMANDS = [
                            "preverify": {"type": "boolean"},
                            "disable_double_buffering": {"type": "boolean"},
                            "skip_sections": {"type": "array",
-                                             "items": {"type": "string"}}},
+                                             "items": {"type": "string"}},
+                           "chip_erase": {"type": "boolean"}},
          ["format", "image_path", "verify", "reset"]),
     _cmd("flash_erase", {"region": {"type": "string",
                                     "enum": ["main", "option", "otp",
                                              "external"]},
                          "authorize_destructive": {"type": "boolean"},
                          "range": FLASH_RANGE,
-                         "restore_unwritten": {"type": "boolean"}},
+                         "restore_unwritten": {"type": "boolean"},
+                         "erase_all": {"type": "boolean"}},
          ["region", "authorize_destructive"]),
     # GDB vFlashErase range in boot flash (since IPC version 14)
     _cmd("flash_erase_range", {"address": U64, "length": U64},
@@ -2130,6 +2174,10 @@ WORKER_REPLIES = [
                       # Optional longest flash step over every non-alias NVM algorithm
                       # in ms (since IPC version 5)
                       "flash_step_ms": U32,
+                      # Optional chip erase step in ms and full erase regions
+                      "chip_erase_step_ms": U32,
+                      "erase_all_regions": {"type": "array",
+                                            "items": ERASE_REGION},
                       # Optional non-alias RAM of core 0, address order (since IPC version 12)
                       "ram_regions": {"type": "array", "items": {
                           "type": "object", "additionalProperties": False,
@@ -2932,7 +2980,9 @@ def _rpc_fixtures() -> dict[str, dict]:
         "params": {"session_id": SESSION_ID_EXAMPLE}}
     # Session whose worker reported a flash step (F072 sector erase)
     fx["res_session_status"] = {"jsonrpc": "2.0", "id": 22,
-                                "result": dict(entry["status"], flash_step_ms=6000)}
+                                "result": dict(entry["status"], flash_step_ms=6000,
+                                               chip_erase_step_ms=300000,
+                                               erase_all_regions=_ERASE_REGIONS)}
     # Session a rebuild left detached names why (stable code)
     # Rebuild after uncertain flash keeps flash mark
     fx["res_session_status_detached"] = {
@@ -3075,6 +3125,12 @@ def _rpc_fixtures() -> dict[str, dict]:
                    "erase_token": {"target": "STM32H743VITx", "region": "main",
                                    "range": {"start": 0x081E0000,
                                              "end": 0x08200000}}}}
+    fx["req_flash_erase_all"] = {
+        "jsonrpc": "2.0", "id": 46, "method": "flash.erase",
+        "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",
+                   "region": "main", "erase_all": True,
+                   "erase_token": {"target": "STM32F407VG", "region": "main",
+                                   "erase_all": _ERASE_REGIONS}}}
     fx["ntf_flash_progress"] = {
         "jsonrpc": "2.0", "method": "flash.progress",
         "params": {"event_seq": 50, "time_ms": _EVENT_TIME_MS,
@@ -3413,6 +3469,11 @@ def _worker_fixtures() -> dict[str, dict]:
                  "authorize_destructive": True,
                  "range": {"start": 0x081E0000, "end": 0x08200000},
                  "restore_unwritten": True}}
+    # Client full erase
+    fx["worker_cmd_flash_erase_all"] = {
+        "version": WORKER_IPC_VERSION, "generation": gen, "request_id": rid + 8,
+        "body": {"command": "flash_erase", "region": "main",
+                 "authorize_destructive": True, "erase_all": True}}
     return fx
 
 
@@ -3583,6 +3644,12 @@ def _error_row_fixtures() -> dict[str, dict]:
                         "error": {"code": entry["code"],
                                   "message": message, "data": data}}
     return fx
+
+
+# Full erase regions of an STM32F407VG
+_ERASE_REGIONS = [
+    {"start": 0x08000000, "end": 0x08100000, "erasable": True},
+    {"start": 0x1FFF7800, "end": 0x1FFF7A10, "name": "OTP", "erasable": False}]
 
 
 def build_fixtures() -> dict[str, dict]:

@@ -401,6 +401,7 @@ fn an_open_time_is_taken_once() {
 
 fn erase(region: FlashRegion, authorize_destructive: bool) -> WorkerReply {
     ProbeRsAdapter::default().execute(WorkerCommand::FlashErase {
+        erase_all: false,
         region,
         authorize_destructive,
         range: None,
@@ -460,6 +461,8 @@ fn the_attached_reply_carries_the_serial_counts_and_flash_step() {
         None,
         Vec::new(),
         None,
+        Vec::new(),
+        None,
     );
     let WorkerReply::Attached {
         probe_serial,
@@ -482,6 +485,8 @@ fn the_attached_reply_carries_the_serial_counts_and_flash_step() {
         None,
         0,
         None,
+        None,
+        Vec::new(),
         None,
         Vec::new(),
         None,
@@ -525,6 +530,8 @@ fn the_attached_reply_says_cortex_m_only_for_an_m_profile_core() {
             None,
             0,
             None,
+            None,
+            Vec::new(),
             core_type,
             Vec::new(),
             None,
@@ -1303,6 +1310,7 @@ fn flash(
 ) -> WorkerReply {
     let path = image_file(image);
     let reply = adapter.execute(WorkerCommand::FlashProgram {
+        chip_erase: false,
         image_path: path.to_str().unwrap().into(),
         format,
         base_address: base,
@@ -1993,6 +2001,7 @@ fn restore_unwritten_is_refused_before_any_erase_where_the_flash_erases_only_the
             ..Default::default()
         };
         refusal(adapter.execute(WorkerCommand::FlashProgram {
+            chip_erase: false,
             image_path: path.to_str().unwrap().into(),
             format: ImageFormat::Raw,
             base_address: Some(base),
@@ -2092,6 +2101,7 @@ fn an_erase_on_a_chip_with_no_main_flash_is_refused_before_any_erase() {
     };
     assert_eq!(
         refusal(adapter.execute(WorkerCommand::FlashErase {
+            erase_all: false,
             region: FlashRegion::Main,
             authorize_destructive: true,
             range: None,
@@ -3719,6 +3729,7 @@ fn every_commanded_reset_clears_a_latched_reset_even_when_refused() {
         WorkerCommand::Reset,
         WorkerCommand::ResetHalt { timeout_ms: 10 },
         WorkerCommand::FlashProgram {
+            chip_erase: false,
             image_path: "no-such-image.bin".into(),
             format: ImageFormat::Raw,
             base_address: Some(0x0800_0000),
@@ -3732,6 +3743,7 @@ fn every_commanded_reset_clears_a_latched_reset_even_when_refused() {
             skip_sections: Vec::new(),
         },
         WorkerCommand::FlashErase {
+            erase_all: false,
             region: FlashRegion::Main,
             authorize_destructive: false,
             range: None,
@@ -4512,6 +4524,8 @@ fn the_attach_lists_the_cores_non_alias_ram_in_address_order() {
         0,
         None,
         None,
+        Vec::new(),
+        None,
         regions.clone(),
         None,
     );
@@ -4806,6 +4820,8 @@ fn the_attached_reply_carries_the_speed_probe_rs_reported() {
             None,
             0,
             None,
+            None,
+            Vec::new(),
             None,
             Vec::new(),
             speed,

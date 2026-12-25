@@ -324,6 +324,8 @@ pub(super) fn wire_status(status: &crate::SessionStatus) -> SessionStatus {
         gdb_door_withheld: status.gdb_door_withheld.clone(),
         flash_uncertain_since_ms: status.flash_uncertain_since_ms,
         flash_step_ms: status.flash_step_ms,
+        chip_erase_step_ms: status.chip_erase_step_ms,
+        erase_all_regions: status.erase_all_regions.clone(),
         speed_khz: status.speed_khz,
         call_budgets: status.call_budgets.clone(),
     }
@@ -818,6 +820,7 @@ impl RpcState {
             preverify: false,
             disable_double_buffering: false,
             skip_sections: Vec::new(),
+            chip_erase: false,
         };
         let method = Method::FlashProgram;
         let received = std::time::Instant::now();
