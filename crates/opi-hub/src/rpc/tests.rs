@@ -15064,11 +15064,10 @@ fn flash_records_are_saved_with_a_synced_write() {
     state.lock().hub.add_flash_records(vec![record]);
     let _ = opi_crash::test_support::take_write_steps();
     hub::save_records(&state).unwrap();
-    let mut synced = vec!["write", "sync", "rename"];
-    if cfg!(unix) {
-        synced.push("sync folder");
-    }
-    assert_eq!(opi_crash::test_support::take_write_steps(), synced);
+    assert_eq!(
+        opi_crash::test_support::take_write_steps(),
+        ["write", "sync", "rename", "sync folder"]
+    );
     assert_eq!(
         file_records(&dir),
         [json!({"selector": "stlink:0", "target": "STM32F072RB", "at_ms": 7, "kind": "failed"})]

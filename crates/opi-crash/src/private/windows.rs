@@ -244,10 +244,10 @@ pub(crate) fn rename_at(folder: &Folder, from: &OsStr, to: &OsStr) -> io::Result
     opi_os_security::rename_at(folder, from, to)
 }
 
-// No folder sync: needs MoveFileExW with MOVEFILE_REPLACE_EXISTING
-// and MOVEFILE_WRITE_THROUGH, a Windows API dependency not added
-pub(crate) fn sync_folder(_: &Folder) -> io::Result<bool> {
-    Ok(false)
+/// Sync the folder and say whether a sync was made
+pub(crate) fn sync_folder(folder: &Folder) -> io::Result<bool> {
+    opi_os_security::sync_folder(folder)?;
+    Ok(true)
 }
 
 pub(crate) fn names(folder: &Folder) -> io::Result<Vec<OsString>> {

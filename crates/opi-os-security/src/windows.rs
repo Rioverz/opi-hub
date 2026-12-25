@@ -768,6 +768,27 @@ pub fn rename_at(folder: &File, from: &OsStr, to: &OsStr) -> io::Result<()> {
     nt_result(status)
 }
 
+/// Flush the folder to the disk, on a second handle that may write to it
+pub fn sync_folder(folder: &File) -> io::Result<()> {
+    reopen(folder, folder_sync_access())?.sync_all()
+}
+
+// The right to add a file, which the flush accepts as write access
+#[cfg(not(feature = "test-support"))]
+fn folder_sync_access() -> u32 {
+    FILE_WRITE_DATA
+}
+
+// Without the write right the flush itself is refused
+#[cfg(feature = "test-support")]
+fn folder_sync_access() -> u32 {
+    if test_support::FAIL_FOLDER_SYNCS.get() {
+        FILE_READ_ATTRIBUTES
+    } else {
+        FILE_WRITE_DATA
+    }
+}
+
 /// Remove `name` itself (never a link's target)
 pub fn remove_at(folder: &File, name: &OsStr) -> io::Result<()> {
     let gone = native_open(
@@ -882,6 +903,7 @@ pub fn create_folders(path: &Path) -> io::Result<()> {
 
 #[cfg(feature = "test-support")]
 mod test_support {
+    use std::cell::Cell;
     use std::fs::{File, OpenOptions};
     use std::io;
     use std::os::windows::ffi::OsStrExt;
@@ -909,6 +931,15 @@ mod test_support {
     use super::{
         AUTHENTICATED_USERS_SID, Descriptor, EVERYONE_SID, NT_PREFIX, Sid, win32_bool, win32_code,
     };
+
+    thread_local! {
+        pub(super) static FAIL_FOLDER_SYNCS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Make Windows refuse every folder sync of this thread, until set back
+    pub fn fail_folder_syncs(fail: bool) {
+        FAIL_FOLDER_SYNCS.set(fail);
+    }
 
     /// The Everyone group (S-1-1-0)
     pub fn everyone() -> Sid {
@@ -1036,8 +1067,8 @@ mod test_support {
 
 #[cfg(feature = "test-support")]
 pub use test_support::{
-    authenticated_users, dacl_protected, everyone, grant_everyone, grant_everyone_inherited,
-    plant_junction,
+    authenticated_users, dacl_protected, everyone, fail_folder_syncs, grant_everyone,
+    grant_everyone_inherited, plant_junction,
 };
 
 mod process;
