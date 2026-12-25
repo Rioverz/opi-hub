@@ -131,9 +131,11 @@ class WebSocketClient:
         token, cert = read_access_key(key_file)
         # Kept for the further connections a client opens to the same hub
         self.key_file = key_file
+        # Before connecting: the hub gives a new connection 2 s for TLS
+        context = pinned_context(cert)
         raw = socket.create_connection((parsed.hostname, parsed.port), timeout=timeout)
         try:
-            self.sock = pinned_context(cert).wrap_socket(raw, server_hostname=parsed.hostname)
+            self.sock = context.wrap_socket(raw, server_hostname=parsed.hostname)
         except OSError as error:
             raw.close()
             raise WsHilFailure(f"TLS to {url}: {error}") from error
