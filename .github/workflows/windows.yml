@@ -38,8 +38,10 @@ jobs:
         group: [shell, libs, gdb, rest]
     steps:
       - name: Cargo folders
+        # Short name, or the longest path in the probe-rs checkout passes
+        # the 259 characters Windows allows
         run: |
-          echo "CARGO_HOME=$GITHUB_WORKSPACE\\cache\\cargo-home" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$GITHUB_WORKSPACE\\cargo" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE\\cache\\cargo-target" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -62,8 +64,8 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
-            cache/cargo-home/registry
-            cache/cargo-home/git
+            cargo/registry
+            cargo/git
           key: windows-sources-${{ hashFiles('opi-hub/rust-toolchain.toml') }}-${{ hashFiles('opi-hub/Cargo.lock') }}
           restore-keys: windows-sources-${{ hashFiles('opi-hub/rust-toolchain.toml') }}-
 
