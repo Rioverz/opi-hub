@@ -133,6 +133,7 @@ pub fn run_main() -> Result<(), Box<dyn std::error::Error>> {
         watchpoint_units: 0,
         rtt: None,
         rtt_last: None,
+        rtt_previous: None,
         warns,
         reset_latch: ResetLatch::default(),
         console: semihosting::Console::default(),

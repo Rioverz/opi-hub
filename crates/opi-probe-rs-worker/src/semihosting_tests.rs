@@ -47,6 +47,7 @@ const VC_CORERESET: u32 = 1 << 0;
 const REGISTER_WRITE: u32 = 1 << 16;
 const REGISTER_SELECT: u32 = 0xFF;
 
+const LR: usize = 14;
 const PC: usize = 15;
 const REGISTERS: usize = 256;
 
@@ -113,7 +114,7 @@ enum Stop {
 
 // Firmware as a list of stops, memory and the debug registers
 #[derive(Debug)]
-struct Board {
+pub(crate) struct Board {
     memory: BTreeMap<u32, u8>,
     registers: [u32; REGISTERS],
     control: u32,
@@ -159,7 +160,7 @@ impl Board {
         }
     }
 
-    fn poke(&mut self, address: u32, bytes: &[u8]) {
+    pub(crate) fn poke(&mut self, address: u32, bytes: &[u8]) {
         for (at, byte) in (address..).zip(bytes) {
             self.memory.insert(at, *byte);
         }
@@ -171,7 +172,7 @@ impl Board {
         }
     }
 
-    fn word(&self, address: u32) -> u32 {
+    pub(crate) fn word(&self, address: u32) -> u32 {
         let byte = |offset| self.memory.get(&(address + offset)).copied().unwrap_or(0);
         u32::from_le_bytes([byte(0), byte(1), byte(2), byte(3)])
     }
@@ -321,9 +322,21 @@ impl Board {
             if let Some(stop) = self.at_next() {
                 self.load(stop);
             }
+        } else if self.registers[LR] != 0 {
+            self.return_from_routine();
         } else {
             self.go();
         }
+    }
+
+    // Routine the debugger called (it set lr) answers 0 at once and halts
+    // on the trap it returns to, with the flash left as it was
+    fn return_from_routine(&mut self) {
+        self.registers[0] = 0;
+        self.registers[PC] = self.registers[LR] & !1;
+        self.registers[LR] = 0;
+        self.halted = true;
+        self.dfsr |= DFSR_BKPT;
     }
 
     fn reset(&mut self) {
@@ -401,11 +414,11 @@ impl Board {
 }
 
 #[derive(Debug, Clone)]
-struct Bench(Arc<Mutex<Board>>);
+pub(crate) struct Bench(Arc<Mutex<Board>>);
 
 impl Bench {
     // A failed assert may hold this lock; a second panic in cleanup would abort the whole test binary
-    fn board(&self) -> MutexGuard<'_, Board> {
+    pub(crate) fn board(&self) -> MutexGuard<'_, Board> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -667,7 +680,7 @@ impl ArmDebugInterface for BenchInterface<'_> {
 
 // Adapter attached to a board, its core halted or running freely
 //   option: semihosting asked at attach
-fn attached(option: bool, running: bool) -> (ProbeRsAdapter, Bench) {
+pub(crate) fn attached(option: bool, running: bool) -> (ProbeRsAdapter, Bench) {
     let bench = Bench(Arc::new(Mutex::new(Board::new())));
     let probe = Probe::from_specific_probe(Box::new(BenchProbe {
         probe: Box::new(FakeProbe::new()),

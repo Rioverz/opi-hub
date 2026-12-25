@@ -1168,11 +1168,70 @@ fn a_volume_without_access_lists_is_refused_with_its_reason() {
     );
 }
 
+// Both refusals of `above/keys`, with and without a folder kind
+fn refused_with(
+    reason: crate::private::EntryReason,
+    shown: &str,
+    unnamed: &str,
+    entry: &str,
+    folder: &str,
+    label: Option<&str>,
+) {
+    use crate::private::{FolderKind, FolderRefusal};
+    let path = || PathBuf::from("above/keys");
+    let kind = Some(FolderKind::State);
+    let (at_file, at_folder) = (label.unwrap_or("File"), label.unwrap_or("Folder"));
+    for (refusal, text) in [
+        (
+            FolderRefusal::Entry {
+                kind,
+                path: path(),
+                reason,
+            },
+            format!(
+                "opi-hub will not use keys in the state folder: it {shown}. {entry}. \
+                 {at_file}: above/keys"
+            ),
+        ),
+        (
+            FolderRefusal::Folder {
+                kind,
+                path: path(),
+                reason,
+            },
+            format!(
+                "opi-hub will not use the state folder: it {shown}. {folder}. \
+                 {at_folder}: above/keys"
+            ),
+        ),
+        (
+            FolderRefusal::Entry {
+                kind: None,
+                path: path(),
+                reason,
+            },
+            format!("keys {shown}. {unnamed}. {at_file}: above/keys"),
+        ),
+        (
+            FolderRefusal::Folder {
+                kind: None,
+                path: path(),
+                reason,
+            },
+            format!("keys {shown}. {unnamed}. {at_folder}: above/keys"),
+        ),
+    ] {
+        let error = std::io::Error::from(refusal);
+        assert_eq!(error.to_string(), text);
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+}
+
 // Each reason has its own step, no text says to remove anything, and a
 // text without a folder kind names no program and no setting
 #[test]
 fn a_refused_folder_or_entry_names_its_step_and_ends_with_the_path() {
-    use crate::private::{EntryReason, FolderKind, FolderRefusal};
+    use crate::private::EntryReason;
     const OTHER_OWNER: u32 = u32::MAX - 1;
     const SETTING: &str = "--data-dir or OPI_HUB_DATA_DIR";
     let rights = if cfg!(windows) {
@@ -1247,53 +1306,7 @@ fn a_refused_folder_or_entry_names_its_step_and_ends_with_the_path() {
             None,
         ),
     ] {
-        let path = || PathBuf::from("above/keys");
-        let kind = Some(FolderKind::State);
-        let (at_file, at_folder) = (label.unwrap_or("File"), label.unwrap_or("Folder"));
-        for (refusal, text) in [
-            (
-                FolderRefusal::Entry {
-                    kind,
-                    path: path(),
-                    reason,
-                },
-                format!(
-                    "opi-hub will not use keys in the state folder: it {shown}. {entry}. \
-                     {at_file}: above/keys"
-                ),
-            ),
-            (
-                FolderRefusal::Folder {
-                    kind,
-                    path: path(),
-                    reason,
-                },
-                format!(
-                    "opi-hub will not use the state folder: it {shown}. {folder}. \
-                     {at_folder}: above/keys"
-                ),
-            ),
-            (
-                FolderRefusal::Entry {
-                    kind: None,
-                    path: path(),
-                    reason,
-                },
-                format!("keys {shown}. {unnamed}. {at_file}: above/keys"),
-            ),
-            (
-                FolderRefusal::Folder {
-                    kind: None,
-                    path: path(),
-                    reason,
-                },
-                format!("keys {shown}. {unnamed}. {at_folder}: above/keys"),
-            ),
-        ] {
-            let error = std::io::Error::from(refusal);
-            assert_eq!(error.to_string(), text);
-            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-        }
+        refused_with(reason, shown, unnamed, &entry, &folder, label);
     }
 }
 

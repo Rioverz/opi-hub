@@ -424,7 +424,7 @@ fn a_subfolder_that_is_a_link_is_refused() {
             }
             "run" => {
                 let stderr = floor.refused(&[], &unset_runtime);
-                assert_eq!(stderr, entry_refusal(&link, Some("run"), "is a link"));
+                assert_eq!(stderr, linked_folder_refusal(&link, "run"));
             }
             _ => {
                 let log = floor.run_log(&[], &[], &state.join("logs"));
