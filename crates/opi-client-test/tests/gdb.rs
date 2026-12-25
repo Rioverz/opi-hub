@@ -2300,6 +2300,129 @@ async fn a_refused_erase_erases_nothing_and_drops_the_load() {
     finish_user_file_bench(bench, user_targets).await;
 }
 
+// Action log lines of event of the hub whose state folder is state
+fn flash_lines(state: &Path, event: &str) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(state.join("actions.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|line| line["event"] == event)
+        .collect()
+}
+
+// Wait until count lines of event are written (the writer runs apart)
+async fn flash_lines_until(state: &Path, event: &str, count: usize) -> Vec<serde_json::Value> {
+    let by = Instant::now() + ANSWER_BOUND;
+    loop {
+        let lines = flash_lines(state, event);
+        if lines.len() >= count {
+            return lines;
+        }
+        assert!(
+            Instant::now() < by,
+            "under {count} {event} lines: {lines:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+// Lines without the member that differs from call to call
+fn timeless(lines: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    let mut lines = lines.to_vec();
+    for line in &mut lines {
+        line.as_object_mut().unwrap().remove("time_ms");
+    }
+    lines
+}
+
+// user_file_bench with ONE_CHECK_CORRECTION on a hub with an action log
+//   return: bench, GDB client holding the lease, the hub's state folder
+async fn action_log_bench(label: &str) -> (Bench, TcpStream, PathBuf) {
+    let dir = command_log(label);
+    let user_targets = dir.join("targets");
+    std::fs::create_dir_all(&user_targets).unwrap();
+    std::fs::write(
+        user_targets.join("stm32f0-correction.yaml"),
+        ONE_CHECK_CORRECTION,
+    )
+    .unwrap();
+    let state = dir.join("state");
+    let folder =
+        opi_crash::private::PrivateFolder::check(&state, opi_crash::private::FolderKind::State)
+            .unwrap();
+    let log = dir.join("worker.log");
+    let task = HubServer::for_test(
+        EndpointConfig::exact("127.0.0.1:0".parse().unwrap()).unwrap(),
+        OriginPolicy::default(),
+        catalog_state("success", &[], &log, 4, &user_targets).with_action_log(folder),
+    )
+    .unwrap()
+    .spawn()
+    .await
+    .unwrap();
+    let target = serde_json::json!({"target": USER_FILE_TARGET, "under_reset": true});
+    let (bench, client) = with_client(Bench::on(task, log, target).await).await;
+    (bench, client, state)
+}
+
+// A vFlashErase the write gate refuses writes one refused flash_erase
+// line, the same line the RPC flash.erase writes for the same refusal
+#[tokio::test]
+async fn a_refused_gdb_erase_writes_the_refused_line_of_the_rpc_erase() {
+    let (mut bench, mut client, state) = action_log_bench("erase-refused-line").await;
+    assert_eq!(
+        body(&ask(&mut client, &packet("vFlashErase:8000000,800")).await),
+        "E05"
+    );
+    let from_gdb = flash_lines_until(&state, "flash_erase", 1).await[0].clone();
+    let erase = serde_json::json!({"session_id": bench.session, "client_id": "cli",
+        "region": "main", "start": 0x0800_0000_u64, "end": 0x0800_0800_u64,
+        "erase_token": {"target": USER_FILE_TARGET, "region": "main"}});
+    let refused = rpc(&mut bench.owner, "flash.erase", erase).await;
+    assert!(refused.error.is_some(), "{refused:?}");
+    let lines = flash_lines_until(&state, "flash_erase", 2).await;
+    assert_eq!(lines[0], from_gdb, "{lines:?}");
+    assert_eq!(lines[0]["outcome"], "refused", "{lines:?}");
+    let same = timeless(&lines);
+    assert_eq!(same[0], same[1], "{lines:?}");
+    assert_eq!(count(&bench.log, "flash_erase_range"), 0);
+    bench.finish().await;
+    assert_eq!(flash_lines(&state, "flash_erase").len(), 2);
+    let _ = std::fs::remove_dir_all(state.parent().unwrap());
+}
+
+// A flash.program and a GDB load the write gate refuses each write one
+// refused flash_program line, an accepted load one done line
+#[tokio::test]
+async fn a_refused_program_and_a_refused_gdb_load_write_one_refused_line_each() {
+    let (mut bench, mut client, state) = action_log_bench("program-refused-line").await;
+    let program = serde_json::json!({"session_id": bench.session, "client_id": "cli",
+        "format": "raw", "image": "AA==", "base_address": 0x0800_0000_u32});
+    let refused = rpc(&mut bench.owner, "flash.program", program).await;
+    let data = refused.error.expect("refused").data.expect("refusal data");
+    assert_eq!(data["code"], "user_file_check_failed", "{data}");
+    let from_rpc = flash_lines_until(&state, "flash_program", 1).await[0].clone();
+    // No erase first, so the refusal is that of the load's program
+    send_blocks(&mut client, "+$OK#9a").await;
+    assert_eq!(body(&ask(&mut client, &packet("vFlashDone")).await), "E05");
+    flash_lines_until(&state, "flash_program", 2).await;
+    assert_eq!(count(&bench.log, "flash_program"), 0);
+    monitor_text(&mut client, "accept-user-file sectors_do_not_tile").await;
+    send_blocks(&mut client, "+$OK#9a").await;
+    assert_eq!(ask(&mut client, &packet("vFlashDone")).await, "+$OK#9a");
+    flash_lines_until(&state, "flash_program", 3).await;
+    assert_eq!(count(&bench.log, "flash_program"), 1);
+    bench.finish().await;
+    let lines = flash_lines(&state, "flash_program");
+    let outcomes: Vec<_> = lines.iter().map(|line| &line["outcome"]).collect();
+    assert_eq!(outcomes, ["refused", "refused", "done"], "{lines:?}");
+    assert_eq!(lines[0], from_rpc, "{lines:?}");
+    assert_eq!(lines[0]["reason"], "user_file_check_failed", "{lines:?}");
+    let same = timeless(&lines);
+    assert_eq!(same[0], same[1], "{lines:?}");
+    let _ = std::fs::remove_dir_all(state.parent().unwrap());
+}
+
 // Worker with no flash step: the erase is refused at the gate (E05)
 #[tokio::test]
 async fn an_erase_with_no_flash_step_answers_e05() {
