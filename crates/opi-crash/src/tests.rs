@@ -801,7 +801,7 @@ fn the_credential_owner_s_folder_passes_only_the_named_file_rule() {
     assert!(
         matches!(
             &refused,
-            FolderRefusal::Entry { kind: None, path, reason: EntryReason::Owner(OWNER_A) }
+            FolderRefusal::Parent { kind: None, path, reason: EntryReason::Owner(OWNER_A) }
                 if *path == folder
         ),
         "{refused:?}"
@@ -1166,6 +1166,45 @@ fn a_volume_without_access_lists_is_refused_with_its_reason() {
         "hub in the run folder is on a file system that keeps no access lists, \
          so opi-hub will not use it. Remove it and start again."
     );
+}
+
+// Only open rights are fixed by rights, a link or an owner is not
+#[test]
+fn a_refused_parent_folder_gets_the_advice_its_reason_allows() {
+    use crate::private::{EntryReason, FolderKind, FolderRefusal};
+    const OTHER_OWNER: u32 = u32::MAX - 1;
+    let owned = format!("owned by user id {OTHER_OWNER}");
+    for (reason, shown, start) in [
+        (EntryReason::Link, "a link", "Choose"),
+        (EntryReason::Owner(OTHER_OWNER), owned.as_str(), "Choose"),
+        (
+            EntryReason::Rights(0o777),
+            "open to other accounts",
+            "Fix the rights of keys, or choose",
+        ),
+    ] {
+        for (kind, text) in [
+            (
+                Some(FolderKind::State),
+                format!(
+                    "keys, a folder above the state folder, is {shown}, so opi-hub will not use \
+                     the state folder. {start} another folder with --data-dir."
+                ),
+            ),
+            (
+                None,
+                format!(
+                    "keys, a folder on the path to a file opi-hub reads, is {shown}, so opi-hub \
+                     will not use it. {start} another path."
+                ),
+            ),
+        ] {
+            let path = PathBuf::from("keys");
+            let error = std::io::Error::from(FolderRefusal::Parent { kind, path, reason });
+            assert_eq!(error.to_string(), text);
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        }
+    }
 }
 
 // Io and owner-only refusals give their OS error as source, others none

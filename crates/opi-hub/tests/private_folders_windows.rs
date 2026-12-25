@@ -193,7 +193,7 @@ fn a_junction_above_the_data_folder_in_a_folder_everyone_may_change_stops_the_hu
     // Names only, so the parent rule passes it as sticky, not the link
     grant_everyone(&open, ADD_NAMES).unwrap();
     let stderr = refused(&home, &data_args(&link.join("data")));
-    assert_eq!(stderr, entry_refusal(&link, Some("run"), "a link"));
+    assert_eq!(stderr, common::parent_refusal(&link, "a link"));
     assert!(!real.join("data").exists());
 }
 
@@ -332,7 +332,7 @@ fn a_data_folder_below_a_folder_everyone_may_change_stops_the_hub_and_its_list_i
     let stderr = refused(&home, &data_args(&open.join("data")));
     assert_eq!(
         stderr,
-        entry_refusal(&open, Some("run"), "open to other accounts")
+        common::parent_refusal(&open, "open to other accounts")
     );
     assert_eq!(list(&open), before);
 }

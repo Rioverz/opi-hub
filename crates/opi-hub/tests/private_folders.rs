@@ -6,7 +6,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use common::{TestHome, data_args, entry_refusal, logged, stop_hub};
+use common::{TestHome, data_args, entry_refusal, logged, parent_refusal, stop_hub};
 use opi_crash::test_support::{
     OPEN_FOLDER, OTHER_UID, OWNER_ONLY_FILE, STICKY_OPEN_FOLDER, is_root, mode, set_mode,
 };
@@ -169,7 +169,7 @@ fn a_parent_link_in_a_sticky_open_folder_stops_the_hub() {
     let parent = sticky.join("parent");
     symlink(&real, &parent).unwrap();
     let stderr = floor.refused(&data_args(&parent.join("data")), &[]);
-    assert_eq!(stderr, entry_refusal(&parent, Some("run"), "a link"));
+    assert_eq!(stderr, parent_refusal(&parent, "a link"));
 }
 
 #[test]
@@ -178,10 +178,7 @@ fn a_data_folder_under_an_open_folder_stops_the_hub() {
     let open = floor.folder("open");
     set_mode(&open, OPEN_FOLDER).unwrap();
     let stderr = floor.refused(&data_args(&open.join("data")), &[]);
-    assert_eq!(
-        stderr,
-        entry_refusal(&open, Some("run"), "open to other accounts")
-    );
+    assert_eq!(stderr, parent_refusal(&open, "open to other accounts"));
 }
 
 // Link of the user to a folder under an open folder is walked
@@ -196,10 +193,7 @@ fn a_parent_link_to_a_folder_under_an_open_folder_stops_the_hub() {
     let link = floor.folder("mine").join("link");
     symlink(&target, &link).unwrap();
     let stderr = floor.refused(&data_args(&link.join("data")), &[]);
-    assert_eq!(
-        stderr,
-        entry_refusal(&open, Some("run"), "open to other accounts")
-    );
+    assert_eq!(stderr, parent_refusal(&open, "open to other accounts"));
 }
 
 #[test]
@@ -208,10 +202,7 @@ fn an_xdg_runtime_folder_under_an_open_folder_stops_the_hub() {
     let open = floor.folder("open");
     set_mode(&open, OPEN_FOLDER).unwrap();
     let stderr = floor.refused(&[], &[("XDG_RUNTIME_DIR", open.as_os_str())]);
-    assert_eq!(
-        stderr,
-        entry_refusal(&open, Some("run"), "open to other accounts")
-    );
+    assert_eq!(stderr, parent_refusal(&open, "open to other accounts"));
 }
 
 #[test]
@@ -233,7 +224,7 @@ fn a_link_cycle_above_the_data_folder_stops_the_hub() {
     let cycle = floor.folder("private").join("cycle");
     symlink("cycle", &cycle).unwrap();
     let stderr = floor.refused(&data_args(&cycle.join("data")), &[]);
-    assert_eq!(stderr, entry_refusal(&cycle, Some("run"), "a link"));
+    assert_eq!(stderr, parent_refusal(&cycle, "a link"));
 }
 
 // Link to missing target folder makes nothing at the target

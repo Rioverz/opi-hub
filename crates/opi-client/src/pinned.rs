@@ -323,10 +323,12 @@ fn refused_access(refusal: FolderRefusal, key_path: &Path) -> AccessError {
             path,
             reason: UnsafeReason::WritableByOther,
         },
-        FolderRefusal::Entry { path, reason, .. } => AccessError::Unsafe {
-            path,
-            reason: unsafe_reason(reason),
-        },
+        FolderRefusal::Entry { path, reason, .. } | FolderRefusal::Parent { path, reason, .. } => {
+            AccessError::Unsafe {
+                path,
+                reason: unsafe_reason(reason),
+            }
+        }
     }
 }
 
