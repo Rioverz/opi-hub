@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use common::{TestHome, data_args, entry_refusal};
 use opi_crash::private::{FolderKind, PrivateFolder};
+use opi_crash::{Durability, Temporary};
 use opi_os_security::masks::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, READ_CONTROL,
 };
@@ -267,6 +268,31 @@ fn a_token_temporary_planted_as_a_junction_is_removed_and_the_write_goes_on() {
     assert!(data_dir.join(OPERATOR_TOKEN_FILE).exists());
     assert!(target.is_dir());
     drop(hub);
+}
+
+// A junction at the target name is replaced or refused, never written through
+#[test]
+fn a_write_over_a_junction_at_the_target_name_never_reaches_its_target() {
+    let home = TestHome::create();
+    let target = folder(&home, "target");
+    let data_dir = folder(&home, "data");
+    let name = "records.json";
+    plant_junction(&data_dir.join(name), &target).unwrap();
+    let before = list(&target);
+    let private = PrivateFolder::check(&data_dir, FolderKind::Run).unwrap();
+    for durability in [Durability::Plain, Durability::Synced] {
+        let written = private.write_entry(name, b"new", Temporary::Fixed, durability);
+        eprintln!("{durability:?}: {written:?}");
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 0, "{durability:?}");
+        assert_eq!(list(&target), before, "{durability:?}");
+        assert!(
+            !data_dir.join(format!("{name}.tmp")).exists(),
+            "{durability:?}"
+        );
+        if written.is_ok() {
+            assert_eq!(fs::read(data_dir.join(name)).unwrap(), b"new");
+        }
+    }
 }
 
 #[test]

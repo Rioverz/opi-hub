@@ -604,14 +604,50 @@ fn a_synced_write_syncs_the_file_before_the_rename_and_plain_writes_do_not() {
     let file = dir.join("records.json");
     let _ = take_write_steps();
     write_private_atomic(&file, b"one", Temporary::Fixed, Durability::Synced).unwrap();
-    let mut synced = vec!["write", "sync", "rename"];
-    if cfg!(unix) {
-        synced.push("sync folder");
-    }
-    assert_eq!(take_write_steps(), synced);
+    assert_eq!(
+        take_write_steps(),
+        ["write", "sync", "rename", "sync folder"]
+    );
     assert_eq!(fs::read(&file).unwrap(), b"one");
     write_private_atomic(&file, b"two", Temporary::Fixed, Durability::Plain).unwrap();
     assert_eq!(take_write_steps(), ["write", "rename"]);
+    assert_eq!(fs::read(&file).unwrap(), b"two");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Turns the folder sync hook back off, even when an assert fails
+#[cfg(windows)]
+struct SyncsAgain;
+
+#[cfg(windows)]
+impl Drop for SyncsAgain {
+    fn drop(&mut self) {
+        opi_os_security::fail_folder_syncs(false);
+    }
+}
+
+// A refused folder sync is the caller's error, the new file already in place
+#[cfg(windows)]
+#[test]
+fn a_refused_folder_sync_is_an_error_after_the_new_file_is_in_place() {
+    let dir = scratch("refused-folder-sync");
+    let file = dir.join("records.json");
+    let _ = take_write_steps();
+    {
+        let _syncs_again = SyncsAgain;
+        opi_os_security::fail_folder_syncs(true);
+        let error =
+            write_private_atomic(&file, b"one", Temporary::Fixed, Durability::Synced).unwrap_err();
+        // Windows access denied
+        assert_eq!(error.raw_os_error(), Some(5), "{error}");
+    }
+    assert_eq!(take_write_steps(), ["write", "sync", "rename"]);
+    assert_eq!(fs::read(&file).unwrap(), b"one");
+    write_private_atomic(&file, b"two", Temporary::Fixed, Durability::Synced).unwrap();
+    assert_eq!(
+        take_write_steps(),
+        ["write", "sync", "rename", "sync folder"]
+    );
     assert_eq!(fs::read(&file).unwrap(), b"two");
     let _ = fs::remove_dir_all(&dir);
 }
