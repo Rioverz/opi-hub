@@ -83,7 +83,10 @@ jobs:
 
       - name: Windows mock suite, ${{ matrix.group }} group
         working-directory: opi-hub
+        # The runner starts steps below normal priority, and the tests of the
+        # worker priority need a normal parent
         run: |
+          powershell -Command "(Get-Process -Id $(cat /proc/$$/winpid)).PriorityClass = 'Normal'"
           python tools/hub_test.py mock --platform windows-inner --group ${{ matrix.group }} 2>&1 |
             tee "$GITHUB_WORKSPACE/hub-${{ matrix.group }}.log"
 

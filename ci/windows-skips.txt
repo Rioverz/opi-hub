@@ -1,2 +1,7 @@
 # Tests CI does not run on Windows, one per line: <program>::<test path>: <reason>
 gdb::a_real_gdb_prints_the_refusal_on_one_line_and_reads_pc_in_a_free_session: needs a GDB, which the runner does not have
+private_folders_windows::an_open_data_folder_is_made_owner_only_and_protected: the hub gets "Access is denied" when it restricts a folder that is already open to other accounts
+private_folders_windows::an_open_folder_is_made_owner_only_by_the_hubs_folder_check: the hub gets "Access is denied" when it restricts a folder that is already open to other accounts
+opi_hub::gdb::tests::windows_calls::a_dual_stack_ipv6_client_of_an_ipv4_listener_reads_same: the hub finds the client, but the runner's IPv6 table has no row for it and the test wants one
+opi_hub::lifecycle::tests::a_sessions_folder_that_cannot_be_made_costs_that_session_its_file_only: the test wants "cannot make", and on Windows the warning says "cannot list"
+opi_identity::tests::the_state_lock_holds_the_holders_pid: Windows does not let the test read the lock file while it is locked

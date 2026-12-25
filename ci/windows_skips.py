@@ -80,7 +80,8 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         skips = read()
-    except ValueError as failure:
+        logs = [Path(name).read_text(encoding="utf-8", errors="replace") for name in argv[1:]]
+    except (OSError, ValueError) as failure:
         print(f"WINDOWS SKIPS FAIL: {failure}", file=sys.stderr)
         return 1
     if argv == ["args"]:
@@ -89,7 +90,7 @@ def main(argv: list[str]) -> int:
         for arg in cargo_args(skips):
             print(arg)
         return 0
-    found = problems(skips, [Path(name).read_text(encoding="utf-8", errors="replace") for name in argv[1:]])
+    found = problems(skips, logs)
     for problem in found:
         print(f"WINDOWS SKIPS FAIL: {problem}")
     print("WINDOWS SKIPS FAILED" if found else f"WINDOWS SKIPS PASS: {len(skips)} skipped")
