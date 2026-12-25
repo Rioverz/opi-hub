@@ -241,7 +241,12 @@ impl FlashJob {
         if let Err(error) =
             state.with_hub(|h| h.check_session_write(session, credential, method, &unstaged, grant))
         {
-            return session_reply(id, &error, method);
+            let reply = session_reply(id, &error, method);
+            let refused = crate::action_log::Outcome::Refused;
+            super::operation::send_flash_line(
+                state, method, session, &reply, refused, false, false,
+            );
+            return reply;
         }
         let staged = match state.images.path().and_then(|dir| stage(&dir, source)) {
             Ok(staged) => staged,

@@ -142,7 +142,11 @@ pub(crate) fn passed_verdict(
         .iter()
         .find(|(_, owner)| !trusted(*owner, user, &[file_owner]))
     {
-        Some((path, owner)) => Err(refused(path.clone(), EntryReason::Owner(*owner))),
+        Some((path, owner)) => Err(FolderRefusal::Parent {
+            kind: None,
+            path: path.clone(),
+            reason: EntryReason::Owner(*owner),
+        }),
         None => Ok(()),
     }
 }

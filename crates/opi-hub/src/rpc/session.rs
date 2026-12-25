@@ -869,6 +869,10 @@ impl RpcState {
         if let Err(error) = self.with_hub(|hub| {
             hub.check_session_write(session, credential, method, &command, grant.as_ref())
         }) {
+            // The same refused line the RPC flash.erase writes
+            let reply = session_reply(RpcId::Null, &error, method);
+            let refused = Outcome::Refused;
+            super::operation::send_flash_line(self, method, session, &reply, refused, false, false);
             return Err(rpc_error(error.to_string(), session_error(&error, method)));
         }
         let response = super::operation::execute_worker(

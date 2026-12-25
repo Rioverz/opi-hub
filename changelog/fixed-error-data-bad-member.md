@@ -1,0 +1,1 @@
+opi-client now keeps the readable members of an error's `data` when one member cannot be read, so the `code`, `action` and `target_state_uncertain` of such an error are no longer lost. The whole data is then also kept in `raw_data`, as it is when the data is not an object.

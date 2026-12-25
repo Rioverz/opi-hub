@@ -37,7 +37,17 @@ With no port or address, the hub takes the first free port of 8391 to 8399. An e
 
 On Linux and Windows the hub refuses a data folder that belongs to another account and refuses a planted link. A folder open to other accounts is made owner-only. On Windows it also refuses a folder whose parent other accounts may change, so pick one under your user profile.
 
-On Windows only the folder itself is made owner-only. The files already in it keep their rights, and the hub will not use a file it checks that is open to other accounts. An open `hub-identity.key` stops every start until you remove the file or take the other accounts' access away. Files the hub does not check stay as open as they were, and other accounts may still reach them by their full path.
+On Windows the hub can do that only when you may change the folder's rights. A folder that belongs to Administrators, such as one made from an elevated prompt, can still stop the hub with "Access is denied". Pick a folder of your own then.
+
+On Windows only the folder itself is made owner-only. The files already in it keep their rights. Every start stops at a file it checks that is open to other accounts: `hub-identity.key`, `hub.lock` or `endpoint.json`. To close all files in the folder, start the hub once so the folder is owner-only, then run this and start the hub again:
+
+```
+icacls "<data folder>\*" /reset /t
+```
+
+You can also remove the file. If you remove `hub-identity.key` the hub makes a new key, so its fingerprint changes.
+
+Files the hub does not check stay as open as they were, and other accounts may still reach them by their full path. One of them is `hub-config.json`, which the hub reads and follows. If the folder was open to other accounts, check what is in it or remove it.
 
 ## Re-attach after a link loss
 

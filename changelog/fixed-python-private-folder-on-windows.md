@@ -1,0 +1,1 @@
+On Windows, opi-hub now accepts a data folder inside a private folder that Python 3.12.4 or later made with `tempfile.mkdtemp` or `os.mkdir(path, 0o700)`. The outer folder was refused as open to other accounts.
