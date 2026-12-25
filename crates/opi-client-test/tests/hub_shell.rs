@@ -19047,17 +19047,37 @@ fn decided_lines(log: &str) -> Vec<(String, [u64; 4])> {
 
 // Both stops refused, the earlier waited on the started flash
 // The later queued behind it and had little window left
+// Each decision logs after the lock, so their lines may interleave
 fn assert_refused_decisions(hub_log: &str, core: Duration) {
     let decided = decided_lines(hub_log);
     assert_eq!(decided.len(), 2, "{hub_log}");
-    for (before, _) in &decided {
-        assert!(before.starts_with("stop: refused "), "{hub_log}");
-    }
-    assert_waited_on_flash(decided[0].1, core, hub_log);
+    let decisions: Vec<_> = hub_log
+        .lines()
+        .filter_map(|line| line.find("stop: ").map(|at| &line[at..]))
+        .filter(|line| line.starts_with("stop: refused ") || line.starts_with("stop: committed "))
+        .collect();
+    assert_eq!(decisions.len(), 2, "{hub_log}");
+    assert!(
+        decisions
+            .iter()
+            .all(|line| line.starts_with("stop: refused ")),
+        "{hub_log}"
+    );
+    // The one that waited is told apart by its numbers
+    let (waited, later): (Vec<_>, Vec<_>) = decided
+        .iter()
+        .map(|(_, entry)| *entry)
+        .partition(|entry| u128::from(entry[2]) >= core.as_millis() / 2);
+    let ([waited], [later]) = (&waited[..], &later[..]) else {
+        panic!("not exactly one decision waited on the flash: {hub_log}");
+    };
+    assert_waited_on_flash(*waited, core, hub_log);
+    // The earlier asked both flashes, the later only the started one
+    assert_eq!((waited[3], later[3]), (2, 1), "{hub_log}");
     // The later window ran from its arrival, so its queued time is
     // counted and less than half a core is left for answers
-    assert_decided_adds_up(decided[1].1, hub_log);
-    let [_, queued, answers, _] = decided[1].1.map(u128::from);
+    assert_decided_adds_up(*later, hub_log);
+    let [_, queued, answers, _] = later.map(u128::from);
     let (core, half) = (core.as_millis(), core.as_millis() / 2);
     assert!(queued >= half && answers < half, "{hub_log}");
     assert!(queued + answers <= core + half, "{hub_log}");
