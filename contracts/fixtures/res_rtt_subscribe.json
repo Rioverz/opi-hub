@@ -11,6 +11,13 @@
         "size": 1024
       }
     ],
+    "down_channels": [
+      {
+        "name": "Terminal",
+        "number": 0,
+        "size": 16
+      }
+    ],
     "epoch": 1
   }
 }

@@ -4845,6 +4845,32 @@
               },
               "type": "array"
             },
+            "down_channels": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "size": {
+                    "maximum": 4294967295,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "number",
+                  "size"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "epoch": {
               "minimum": 0,
               "type": "integer"
@@ -4858,7 +4884,7 @@
           "type": "object"
         }
       },
-      "summary": "Subscribe this connection to an RTT up channel of a session (holder or observer). channel defaults to 0; control_block is an address or a start..end range; absent: opi-hub first attaches at _SEGGER_RTT of the last ELF flashed in this session, if any; with no address, or when it is not found in time, the hub scans RAM in steps of at most 64 KiB within a 60 s budget. A range is scanned in the same steps. Without an RTT handle the hub attaches first as a lease-free read. A control_block other than the one the session uses is refused. An exact address at the block the session's scan has found joins. Subscribing twice is a no-op. While anyone subscribes, the hub drains the target each status-poll tick, and again at once while a drain fills its budget, into a ring per channel. epoch rises with each attach."
+      "summary": "Subscribe this connection to an RTT up channel of a session (holder or observer). channel defaults to 0; control_block is an address or a start..end range; absent: opi-hub first attaches at _SEGGER_RTT of the last ELF flashed in this session, if any; with no address, or when it is not found in time, the hub scans RAM in steps of at most 64 KiB within a 60 s budget. A range is scanned in the same steps. Without an RTT handle the hub attaches first as a lease-free read. A control_block other than the one the session uses is refused. An exact address at the block the session's scan has found joins. Subscribing twice is a no-op. While anyone subscribes, the hub drains the target each status-poll tick, and again at once while a drain fills its budget, into a ring per channel. channels and down_channels list the target's up and down channels. epoch rises with each attach."
     },
     {
       "errors": [

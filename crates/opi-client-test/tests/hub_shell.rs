@@ -33,6 +33,8 @@ mod action_log;
 mod flash_options;
 #[path = "common/hub_log_child.rs"]
 mod hub_log_child;
+#[path = "hub_shell/rtt_channels.rs"]
+mod rtt_channels;
 use hub_log_child::hub_log_of_child;
 
 fn supervisor(scenario: &str, capacity: usize) -> WorkerSupervisor {

@@ -8135,6 +8135,14 @@ fn rtt_channels(numbers: &[u32]) -> Vec<opi_protocol::RttUpChannel> {
         .collect()
 }
 
+// Attach answer of a target with no down channel
+fn up_only(up: Vec<opi_protocol::RttUpChannel>) -> super::rtt::RttChannels {
+    super::rtt::RttChannels {
+        up,
+        down: Vec::new(),
+    }
+}
+
 // Running session whose scripted target lists up channels 0 and 1
 fn rtt_session(
     hub: &mut TestHub<ScriptedDiscoverySource, ScriptedWorkerFactory>,
@@ -8989,7 +8997,7 @@ fn a_subscriber_gone_before_its_attach_answers_leaves_the_block_free() {
             gone.connection_id(),
             0,
             generation,
-            Ok(rtt_channels(&[0, 1])),
+            Ok(up_only(rtt_channels(&[0, 1]))),
         );
         assert!(!hub.rtt_subscribed(session), "lost: {lost}");
         let other = RttScan::Exact {
@@ -9907,7 +9915,7 @@ fn a_resubscribe_answered_after_a_worker_restart_keeps_the_old_ring() {
         owner.connection_id(),
         0,
         generation,
-        Ok(rtt_channels(&[0, 1])),
+        Ok(up_only(rtt_channels(&[0, 1]))),
     );
     assert!(stale.is_err(), "{stale:?}");
     let feed = hub
@@ -9958,7 +9966,7 @@ fn a_refused_first_attach_keeps_the_ring_of_another_attach_on_its_channel() {
         second.connection_id(),
         0,
         generation,
-        Ok(rtt_channels(&[0, 1])),
+        Ok(up_only(rtt_channels(&[0, 1]))),
     )
     .unwrap();
     target_writes(&hub, 0, b"after");
@@ -16675,4 +16683,16 @@ fn the_halted_log_line_comes_once_per_handle() {
     let mut other = halt_with_no_handle(HaltPath::Status, other, session, &owner);
     halted_past_the_wait(&mut other, session);
     assert_eq!(halted_lines(&lines), 1, "nothing to try");
+}
+
+// Target with no down channel reports an empty list, not a missing one
+// (a missing list means an opi-hub that does not report them)
+#[test]
+fn a_target_without_down_channels_reports_an_empty_list() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = rtt_session(&mut hub, &owner);
+    let reply = subscribe_ram(&mut hub, session, &owner, 0);
+    assert_eq!(reply.channels, rtt_channels(&[0, 1]));
+    assert_eq!(reply.down_channels, Some(Vec::new()));
 }

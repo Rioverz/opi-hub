@@ -7875,3 +7875,27 @@ fn only_full_and_chip_erases_erase_the_chip() {
     full["erase_all"] = true.into();
     assert!(read(full).erases_chip());
 }
+
+// down_channels is optional: a reply without it reads as None
+// and an empty list stays one
+#[test]
+fn rtt_down_channels_may_be_absent_or_empty() {
+    let schema = method_result_schema("rtt.subscribe");
+    let member = &schema["properties"]["down_channels"];
+    assert_eq!(member["type"], "array", "{schema}");
+    let required = schema["required"].as_array().unwrap();
+    assert!(
+        !required.iter().any(|name| name == "down_channels"),
+        "{schema}"
+    );
+    let older = serde_json::json!({"channel": 0, "epoch": 1, "channels": [
+        {"number": 0, "name": "Terminal", "size": 1024, "mode": "skip"}]});
+    let read: RttSubscribed = serde_json::from_value(older.clone()).unwrap();
+    assert_eq!(read.down_channels, None);
+    assert_eq!(serde_json::to_value(&read).unwrap(), older);
+    let mut empty = older;
+    empty["down_channels"] = serde_json::json!([]);
+    let read: RttSubscribed = serde_json::from_value(empty.clone()).unwrap();
+    assert_eq!(read.down_channels, Some(Vec::new()));
+    assert_eq!(serde_json::to_value(&read).unwrap(), empty);
+}

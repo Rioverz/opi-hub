@@ -114,8 +114,8 @@ pub(crate) use recovery::{
 #[cfg(not(any(test, feature = "test-support")))]
 use rtt::RTT_DRAIN_BYTES_PER_TICK;
 use rtt::{
-    RttAnswered, RttAttachResult, RttDrainPlan, RttDrained, RttSession, RttTry, ram_regions,
-    rtt_attach_reply,
+    RttAnswered, RttAttachResult, RttDrainPlan, RttDrained, RttRunAnswer, RttSession, RttTry,
+    ram_regions, rtt_attach_reply,
 };
 pub(crate) use rtt::{
     RttFeed, RttLogLine, RttNextAttach, RttRing, RttSubscribe, RttWindow, incomplete_tail,

@@ -148,6 +148,11 @@ RTT_UP_CHANNEL = {
     "required": ["number", "size", "mode"],
     "properties": {"number": U32, "name": {"type": "string"}, "size": U32,
                    "mode": {"type": "string", "enum": RTT_CHANNEL_MODES}}}
+# RTT down channel (same two places)
+RTT_DOWN_CHANNEL = {
+    "type": "object", "additionalProperties": False,
+    "required": ["number", "size"],
+    "properties": {"number": U32, "name": {"type": "string"}, "size": U32}}
 # rtt.subscribe control block (one address or a range, never both)
 RTT_CONTROL_BLOCK = {"oneOf": [
     {"type": "object", "additionalProperties": False, "required": ["address"],
@@ -1853,14 +1858,15 @@ METHODS: list[tuple] = [
      "block the session's scan has found joins. Subscribing twice is a "
      "no-op. While anyone subscribes, the hub drains the target each "
      "status-poll tick, and again at once while a drain fills its budget, "
-     "into a ring per channel. epoch rises with each "
-     "attach.",
+     "into a ring per channel. channels and down_channels list the "
+     "target's up and down channels. epoch rises with each attach.",
      _sess({"channel": dict(U32, default=0),
             "control_block": RTT_CONTROL_BLOCK}, client=False),
      {"type": "object", "additionalProperties": False,
       "required": ["channel", "channels", "epoch"],
       "properties": {"channel": U32,
                      "channels": {"type": "array", "items": RTT_UP_CHANNEL},
+                     "down_channels": {"type": "array", "items": RTT_DOWN_CHANNEL},
                      "epoch": U64}},
      READ_ERRS),
     ("rtt.unsubscribe", "End this connection's subscription to an RTT up "
@@ -2039,7 +2045,6 @@ RTT_SCAN = {"oneOf": [
     {"type": "object", "additionalProperties": False, "required": ["kind", "address"],
      "properties": {"kind": {"const": "exact"}, "address": U64}},
 ]}
-RTT_NAME = {"type": "string"}
 # One run of a GDB load image file
 IMAGE_RUN = {"type": "object", "additionalProperties": False,
              "required": ["address", "length"],
@@ -2294,10 +2299,7 @@ WORKER_REPLIES = [
     # rtt_attach reply (channels as found, up channels with mode)
     _rep("rtt_attached", {
         "up_channels": {"type": "array", "items": RTT_UP_CHANNEL},
-        "down_channels": {"type": "array", "items": {
-            "type": "object", "additionalProperties": False,
-            "required": ["number", "size"],
-            "properties": {"number": U32, "name": RTT_NAME, "size": U32}}},
+        "down_channels": {"type": "array", "items": RTT_DOWN_CHANNEL},
         # Optional address of the block found (since IPC version 12)
         "control_block": U64},
          ["up_channels", "down_channels"]),
@@ -3211,7 +3213,9 @@ def _rpc_fixtures() -> dict[str, dict]:
                    "control_block": {"start": 536870912, "end": 536903680}}}
     fx["res_rtt_subscribe"] = {
         "jsonrpc": "2.0", "id": 30,
-        "result": {"channel": 0, "channels": [rtt_channel], "epoch": 1}}
+        "result": {"channel": 0, "channels": [rtt_channel],
+                   "down_channels": [{"number": 0, "name": "Terminal", "size": 16}],
+                   "epoch": 1}}
     fx["err_rtt_subscribe_channel_missing"] = {
         "jsonrpc": "2.0", "id": 30,
         "error": {"code": -32012,

@@ -273,7 +273,7 @@ fn a_joiner_back_after_its_leader_left_keeps_no_attaching_entry() {
             Ok(RttSubscribe::Join { .. })
         ));
         session.abandon(leader, channel);
-        let _ = session.attached_for(1, leader, channel, Ok(vec![up_channel(0)]));
+        let _ = session.attached_for(1, leader, channel, Ok(up_only(vec![up_channel(0)])));
         let back = session.subscribe(1, joiner, channel, RttScan::Ram);
         assert!(!session.is_attaching(channel, joiner), "{channel}");
         if missing {
@@ -711,11 +711,11 @@ fn a_step_answered_outside_the_list_is_not_counted() {
     let mut pass = RttPass::default();
     let first = TWO[0];
     let outside = RttRange::new(first.end, first.end + STEP).unwrap();
-    pass.answered(outside, 0, Ok((vec![], Some(first.end))), TWO)
+    pass.answered(outside, 0, Ok((up_only(vec![]), Some(first.end))), TWO)
         .unwrap();
     assert_eq!(pass.found_block(), None);
     let listed = RttRange::new(first.start, first.start + STEP + TAIL).unwrap();
-    pass.answered(listed, 0, Ok((vec![], Some(first.start))), TWO)
+    pass.answered(listed, 0, Ok((up_only(vec![]), Some(first.start))), TWO)
         .unwrap();
     assert_eq!(pass.found_block(), Some(first.start));
 }
@@ -738,8 +738,16 @@ fn corrupt(message: &str) -> WorkerError {
 }
 
 // Step answer with a block at the given address (one channel)
-fn found(address: u64) -> (Vec<opi_protocol::RttUpChannel>, Option<u64>) {
-    (vec![up_channel(0)], Some(address))
+fn found(address: u64) -> (super::RttChannels, Option<u64>) {
+    (up_only(vec![up_channel(0)]), Some(address))
+}
+
+// Attach answer of a target with no down channel
+fn up_only(up: Vec<opi_protocol::RttUpChannel>) -> super::RttChannels {
+    super::RttChannels {
+        up,
+        down: Vec::new(),
+    }
 }
 
 // Subscribe with no block known (a run that drives the pass)
@@ -843,7 +851,7 @@ fn one_block_found_before_the_edge_is_attached_at_it() {
     );
     assert_eq!(
         session.next_attach(edge, TWO, Some(edge)),
-        RttNextAttach::Answer(Ok(vec![up_channel(0)]))
+        RttNextAttach::Answer(Ok(up_only(vec![up_channel(0)])))
     );
     step_answered(&mut session, start, edge, Err(not_found()));
     assert_eq!(
@@ -894,7 +902,7 @@ fn the_budget_edge_cuts_a_pass_with_a_block_once_with_the_bytes_left() {
     assert_eq!(session.scan_cut(edge, TWO, edge), None);
     assert_eq!(
         session.next_attach(edge, TWO, Some(edge)),
-        RttNextAttach::Answer(Ok(vec![up_channel(0)]))
+        RttNextAttach::Answer(Ok(up_only(vec![up_channel(0)])))
     );
 }
 
@@ -947,7 +955,7 @@ fn a_corrupt_step_in_one_region_and_a_block_in_the_next_attach_the_block() {
     assert_eq!(sent, two_steps());
     assert_eq!(
         session.next_attach(start, TWO, Some(edge)),
-        RttNextAttach::Answer(Ok(vec![up_channel(0)]))
+        RttNextAttach::Answer(Ok(up_only(vec![up_channel(0)])))
     );
 }
 
@@ -1015,7 +1023,7 @@ fn a_client_range_with_a_corrupt_first_step_attaches_its_block_after_its_last_st
     assert_eq!(sent, two_steps()[..2]);
     assert_eq!(
         session.next_attach(start, TWO, Some(edge)),
-        RttNextAttach::Answer(Ok(vec![up_channel(0)]))
+        RttNextAttach::Answer(Ok(up_only(vec![up_channel(0)])))
     );
 }
 
@@ -1127,7 +1135,7 @@ fn one_address_answered_by_two_steps_is_one_block_attached() {
     steps_answered(&mut session, start, edge, results);
     assert_eq!(
         session.next_attach(edge, TWO, Some(edge)),
-        RttNextAttach::Answer(Ok(vec![up_channel(0)]))
+        RttNextAttach::Answer(Ok(up_only(vec![up_channel(0)])))
     );
 }
 
@@ -1264,7 +1272,7 @@ fn answered(scan: RttScan, pass: u64, address: u64, channels: &[u32]) -> RttDrai
         scan,
         pass,
         result: Ok((
-            channels.iter().copied().map(up_channel).collect(),
+            up_only(channels.iter().copied().map(up_channel).collect()),
             Some(address),
         )),
     }
@@ -1428,7 +1436,7 @@ fn a_stepped_subscribe_run_keeps_the_found_blocks_address() {
     step_answered(&mut session, start, run_edge(), Ok(found(BLOCK)));
     assert!(
         session
-            .attached_for(1, leader, 0, Ok(vec![up_channel(0)]))
+            .attached_for(1, leader, 0, Ok(up_only(vec![up_channel(0)])))
             .is_ok()
     );
     assert_eq!(handle_block(&session), Some(BLOCK));
@@ -1469,7 +1477,7 @@ fn a_subscribe_run_past_its_elf_tries_keeps_the_found_blocks_address() {
     step_answered(&mut session, edge, run_edge(), Ok(found(BLOCK)));
     assert!(
         session
-            .attached_for(1, leader, 0, Ok(vec![up_channel(0)]))
+            .attached_for(1, leader, 0, Ok(up_only(vec![up_channel(0)])))
             .is_ok()
     );
     assert_eq!(handle_block(&session), Some(BLOCK));
@@ -1496,13 +1504,13 @@ fn a_handle_the_subscribe_run_kept_short_is_tried_again_after_the_interval() {
             scan_leader(&mut session, 1, RttScan::Exact { address: BLOCK })
         } else {
             let leader = run_leader(&mut session, 1);
-            let listed = (vec![up_channel(1)], Some(BLOCK));
+            let listed = (up_only(vec![up_channel(1)]), Some(BLOCK));
             step_answered(&mut session, start, run_edge(), Ok(listed));
             leader
         };
         assert!(
             session
-                .attached_for(1, leader, 1, Ok(vec![up_channel(1)]))
+                .attached_for(1, leader, 1, Ok(up_only(vec![up_channel(1)])))
                 .is_ok()
         );
         assert_eq!(polled_channels(&mut session, start), [1]);
