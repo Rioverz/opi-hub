@@ -31,7 +31,7 @@ FIXTURES = CONTRACTS / "fixtures"
 
 API_VERSION = "0.3.0"          # RPC_API_VERSION, pre-1.0 caret (docs/CONTRACTS.md section 2)
 JSONRPC_VERSION = "2.0"
-WORKER_IPC_VERSION = 20
+WORKER_IPC_VERSION = 21
 # Largest kHz whose Hz fit 32 bits (MAX_SPEED_KHZ in opi-protocol)
 MAX_SPEED_KHZ = 4294967
 OPENRPC_SPEC = "1.3.2"
@@ -287,11 +287,14 @@ SCHEMAS_DEFS: dict[str, dict] = {
                                     "enum": ["explicit", "resolved"]},
             "identity_warning": {
                 "type": "string",
-                "enum": ["identity_unverified"],
-                "description": "present only for a target from a user target "
-                               "file (user or opi_correction provenance): "
-                               "nothing checks that the file describes the "
-                               "attached chip; a later opi-hub may add values"},
+                "enum": ["identity_unverified", "core_mismatch"],
+                "description": "identity_unverified: the target comes from a "
+                               "user target file (user or opi_correction "
+                               "provenance) and nothing checks that the file "
+                               "describes the attached chip; core_mismatch: "
+                               "the chip has another kind of core than the "
+                               "named target (session targets only); absent "
+                               "otherwise; a later opi-hub may add values"},
             "provenance": {"type": "string",
                            "enum": ["builtin", "user", "opi_correction"]},
         },
@@ -1529,7 +1532,12 @@ METHODS: list[tuple] = [
      "with a detail ending \"; name a target\" and no session remains. Either "
      "way the TargetIdentity carries identity_warning identity_unverified "
      "exactly when the target comes from a user target file (user or "
-     "opi_correction provenance). The attach uses the requested transport; "
+     "opi_correction provenance). After the attach of a named Cortex-M "
+     "target the worker reads the chip's CPUID; when it shows another kind of "
+     "core (v6-M, v7-M or v7E-M, v8-M) than the target has, the attach still "
+     "succeeds and the TargetIdentity carries identity_warning core_mismatch, "
+     "unless it carries identity_unverified. No core_mismatch does not prove "
+     "the name right. The attach uses the requested transport; "
      "with none it leaves the wire protocol to probe-rs, and the "
      "TargetIdentity names the transport the attach used. A locked chip, "
      "an access fault or no free debug unit fail their own codes wherever "
@@ -2191,7 +2199,10 @@ WORKER_REPLIES = [
                       # Optional clock the probe driver reports with the
                       # session open (since IPC version 15, every attach
                       # since 18)
-                      "speed_khz": U32},
+                      "speed_khz": U32,
+                      # Optional text, named target core is not the chip's
+                      # (since IPC version 21)
+                      "core_mismatch": {"type": "string"}},
          ["target", "transport", "cortex_m"]),
     # Core state before and after release, and why unless left running
     # Since IPC version 2
@@ -2728,6 +2739,14 @@ def _rpc_fixtures() -> dict[str, dict]:
             "identity_confidence": "explicit",
             "identity_warning": "identity_unverified",
             "provenance": "user"}}}}
+    # session.attach naming a target with another kind of core than the chip
+    fx["res_session_attach_core_mismatch"] = {
+        "jsonrpc": "2.0", "id": 2,
+        "result": {"operation_id": 1, "status": {**_STATUS, "target": {
+            "probe_rs_target": "STM32F072RB", "transport": "swd",
+            "identity_confidence": "explicit",
+            "identity_warning": "core_mismatch",
+            "provenance": "builtin"}}}}
 
     # target.list offline catalog in frozen order (no observed identity)
     fx["req_target_list"] = {

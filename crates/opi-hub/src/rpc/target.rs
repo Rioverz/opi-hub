@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::action_log::{ActionLine, Event, Outcome};
 
-use opi_protocol::WorkerErrorCode;
+use opi_protocol::{IdentityWarning, WorkerErrorCode};
 
 use crate::gdb::Bound;
 use crate::sessions::{
@@ -183,6 +183,8 @@ impl ProbeClaim {
         let command = attach(selection.target());
         // User target file entry name, logged once session exists
         let mut user_target = None;
+        // Worker's text on a named core that is not the chip's, logged as above
+        let mut core_mismatch = None;
         // Worker open proves probe still there (opi-hub lock cannot hold USB)
         let exchange = |worker: &HubWorker| {
             let aborter = worker.clone();
@@ -193,8 +195,9 @@ impl ProbeClaim {
             let reply = if armed {
                 worker.request(command.clone()).and_then(|reply| {
                     let frozen = crate::SessionFacts::from_attached(&command, &reply);
-                    let (name, used) =
+                    let (name, used, mismatch) =
                         check_attached(selection.target(), sent, &self.probe, reply)?;
+                    core_mismatch = mismatch;
                     let (entry, confidence) = match selection {
                         Selection::Named(entry) => (entry.clone(), IdentityConfidence::Explicit),
                         Selection::Auto => (
@@ -212,8 +215,15 @@ impl ProbeClaim {
             reply.map(|(frozen, name, used, entry, confidence, reported)| {
                 user_target = resolve::user_file(&entry).then(|| entry.target.clone());
                 let used = resolve::catalog_transport(used);
+                let mut target = resolve::session_identity(&entry, used, confidence);
+                // identity_unverified stays (the erase token must name it)
+                if core_mismatch.is_some() {
+                    target
+                        .identity_warning
+                        .get_or_insert(IdentityWarning::CoreMismatch);
+                }
                 crate::Attachment {
-                    target: Some(resolve::session_identity(&entry, used, confidence)),
+                    target: Some(target),
                     // Recovery repeats the attach with the attached name
                     // A detected session repeats the detected one
                     command: Some(attach(Some(&name))),
@@ -251,6 +261,11 @@ impl ProbeClaim {
                 door.finish(&state, session, recorded, false);
                 if let Some(target) = user_target {
                     log_user_target(session, &target, selection);
+                }
+                if let Some(mismatch) = core_mismatch {
+                    crate::lifecycle::hub_log(&format!(
+                        "session {session}: core mismatch, attached anyway: {mismatch}"
+                    ));
                 }
                 Finished {
                     response,
@@ -337,17 +352,19 @@ fn unnamed_entry(
 }
 
 // Fail on attach reply for other target, probe or transport than sent
+// Gives name, transport and core mismatch text of the reply
 //   requested: named target, None takes any name probe-rs picked
 fn check_attached(
     requested: Option<&str>,
     sent: Option<TargetTransport>,
     probe: &ProbeRecord,
     reply: WorkerReply,
-) -> Result<(String, TargetTransport), WorkerError> {
+) -> Result<(String, TargetTransport, Option<String>), WorkerError> {
     let WorkerReply::Attached {
         target,
         transport,
         probe_serial,
+        core_mismatch,
         ..
     } = reply
     else {
@@ -386,7 +403,7 @@ fn check_attached(
             sent.as_str()
         )));
     }
-    Ok((target, transport))
+    Ok((target, transport, core_mismatch))
 }
 
 pub(super) struct Rollback(pub(super) Box<dyn FnOnce() + Send>);

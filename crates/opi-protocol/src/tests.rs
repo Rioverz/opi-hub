@@ -1758,7 +1758,10 @@ fn target_identity_matches_the_frozen_schema() {
         schema_strings(&schema["properties"]["identity_confidence"]["enum"])
     );
     assert_eq!(
-        wire_names(&[IdentityWarning::IdentityUnverified]),
+        wire_names(&[
+            IdentityWarning::IdentityUnverified,
+            IdentityWarning::CoreMismatch
+        ]),
         schema_strings(&schema["properties"]["identity_warning"]["enum"])
     );
     for (fixture, warning) in [

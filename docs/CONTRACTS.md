@@ -291,6 +291,11 @@ Each is a contract fact of 1.0.
 - **`current_operation`:** removed from `SessionStatus` in 1.0. It may return later as an optional field.
 - **Memory reads and writes:** a session's advertised max_memory_block_bytes is enforced, and opi-hub's absolute maximum stays
   16 KiB. A write's data is at least 1 byte; an empty write is `InvalidParams`.
+- **Named target with the wrong core:** when the chip's CPUID shows another kind of core (v6-M, v7-M or v7E-M, v8-M)
+  than the named target has, `session.attach` still succeeds and the session target carries `identity_warning`
+  `core_mismatch`. A target from a user target file keeps `identity_unverified` instead. The check does not catch a
+  wrong chip with the same kind of core, and it is silent when the CPUID cannot be read or names a core opi-hub does
+  not know.
 - **Halt reason after a program:**
   - A successful program whose reset or run actually occurred preserves the real startup halt reason.
   - Erase, failed program and halt-after-program retain their existing meanings.

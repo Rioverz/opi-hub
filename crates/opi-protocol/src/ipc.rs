@@ -653,6 +653,9 @@ pub enum WorkerReply {
         /// probe-rs worker reports it on every attach
         #[serde(default, skip_serializing_if = "Option::is_none")]
         speed_khz: Option<u32>,
+        /// Core of named target and part of chip, only when they differ
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        core_mismatch: Option<String>,
     },
     /// Core state before release and as left
     ///

@@ -172,7 +172,37 @@ pub(crate) fn attached_reply(
         erase_all_regions,
         ram_regions,
         speed_khz,
+        core_mismatch: None,
     }
+}
+// Core types an Arm CPUID part number can be, None for an unknown part
+// v7-M and v7E-M are one kind (a chip file may name either for the same core)
+fn part_core_types(part: u32) -> Option<&'static [CoreType]> {
+    match part {
+        // Cortex-M0, M1, M0+
+        0xC20 | 0xC21 | 0xC60 => Some(&[CoreType::Armv6m]),
+        // Cortex-M3, M4, M7
+        0xC23 | 0xC24 | 0xC27 => Some(&[CoreType::Armv7m, CoreType::Armv7em]),
+        // Cortex-M23, M33, M55, M85
+        0xD20..=0xD23 => Some(&[CoreType::Armv8m]),
+        _ => None,
+    }
+}
+
+// Text on a named core that is not the chip's, None when same or not known
+// CPUID read only for a Cortex-M name, only Arm's own part numbers compared
+pub(crate) fn core_mismatch(
+    named: Option<CoreType>,
+    read_cpuid: impl FnOnce() -> Option<u32>,
+) -> Option<String> {
+    let named = named.filter(CoreType::is_cortex_m)?;
+    let cpuid = read_cpuid()?;
+    if cpuid >> 24 != ARM_IMPLEMENTER {
+        return None;
+    }
+    let part = (cpuid >> 4) & 0xFFF;
+    (!part_core_types(part)?.contains(&named))
+        .then(|| format!("target core {named:?}, chip CPUID part {part:#X}"))
 }
 
 // RAM the probe-rs RTT scan reads, in address order, no open Core
@@ -209,6 +239,10 @@ pub(crate) fn watch_access(access: WatchAccess) -> probe_rs::WatchpointAccess {
     }
 }
 
+// CPUID base register (same address on v6-M, v7-M, v8-M)
+// Implementer in bits 31:24, part number in bits 15:4
+pub(crate) const CPUID: u64 = 0xE000_ED00;
+const ARM_IMPLEMENTER: u32 = 0x41;
 // Debug halting control and status register (same on v6-M, v7-M, v8-M)
 // probe-rs fork armv6m.rs:32, armv7m.rs:42, armv8m.rs:691
 pub(crate) const DHCSR: u64 = 0xE000_EDF0;

@@ -6,7 +6,7 @@ use crate::MethodBudgets;
 
 pub const JSONRPC_VERSION: &str = "2.0";
 pub const RPC_API_VERSION: &str = "0.3.0";
-pub const WORKER_IPC_VERSION: u16 = 20;
+pub const WORKER_IPC_VERSION: u16 = 21;
 
 /// Peer speaking `version` can use this API (caret rule)
 ///
