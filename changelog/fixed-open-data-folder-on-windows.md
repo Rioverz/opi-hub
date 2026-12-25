@@ -1,0 +1,1 @@
+On Windows, the hub now starts on a data folder that is open to other accounts, if you may change the rights of that folder, and makes it owner-only. It used to stop with "Access is denied". Files already in the folder keep their rights, and a file the hub checks at start, like `hub-identity.key`, still stops it when that file is open to other accounts.

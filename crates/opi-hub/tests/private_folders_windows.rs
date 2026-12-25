@@ -14,8 +14,8 @@ use opi_os_security::masks::{
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, READ_CONTROL,
 };
 use opi_os_security::{
-    AceKind, OpenAt, dacl_protected, grant_everyone, handle_facts, make_owner_only, open_at,
-    plant_junction, user_sid,
+    Ace, AceKind, OpenAt, dacl_protected, everyone, grant_everyone, grant_everyone_inherited,
+    handle_facts, make_owner_only, open_at, plant_junction, remove_at, rename_at, user_sid,
 };
 use opi_protocol::{OPERATOR_TOKEN_FILE, discovery_path_in};
 use opi_spawn::RunningHub;
@@ -29,6 +29,7 @@ const ADD_NAMES: u32 = 0x2 | 0x4;
 // Delete and add file rights (a change right)
 const DELETE_AND_ADD: u32 = 0x1_0000 | 0x2;
 const LOCK_FILE: &str = "hub.lock";
+const KEY_FILE: &str = "hub-identity.key";
 
 // LOCALAPPDATA of a test hub, in its scratch folder
 fn local_app_data(home: &TestHome) -> PathBuf {
@@ -291,4 +292,136 @@ fn a_middle_folder_everyone_may_only_add_names_to_passes_as_sticky() {
     let hub = started(&home, &data_args(&middle.join("data")));
     assert!(middle.join("data").join(LOCK_FILE).exists());
     drop(hub);
+}
+
+// Allow entries for Everyone on a path
+fn everyone_entries(path: &Path) -> Vec<Ace> {
+    let everyone = everyone();
+    handle_facts(&look(path))
+        .unwrap()
+        .access_list
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.kind == AceKind::Allow && entry.sid.as_ref() == Some(&everyone))
+        .collect()
+}
+
+// A filled open folder: only the folder is made owner-only; the lists of
+// the files and folders in it stay as they were, inherited open entries
+// too (the hub walks no tree), and the hub starts
+#[test]
+fn a_filled_open_data_folder_is_made_owner_only_and_the_lists_inside_stay() {
+    let home = TestHome::create();
+    let data_dir = folder(&home, "data");
+    // Entries made after this inherit the open entry
+    grant_everyone_inherited(&data_dir, DELETE_AND_ADD | READ_DATA).unwrap();
+    let file = data_dir.join("file");
+    let sub = data_dir.join("sub");
+    let inner = sub.join("inner");
+    let own = data_dir.join("own");
+    fs::write(&file, b"x").unwrap();
+    fs::create_dir(&sub).unwrap();
+    fs::write(&inner, b"x").unwrap();
+    fs::write(&own, b"x").unwrap();
+    grant_everyone(&own, READ_DATA).unwrap();
+    let inside = [&file, &sub, &inner, &own];
+    for path in inside {
+        let entries = everyone_entries(path);
+        assert!(
+            entries.iter().any(|entry| entry.inherited),
+            "{path:?} {entries:?}"
+        );
+    }
+    let before = inside.map(|path| list(path));
+    let hub = started(&home, &data_args(&data_dir));
+    assert!(grants_only_the_user(&data_dir));
+    assert_eq!(inside.map(|path| list(path)), before);
+    drop(hub);
+}
+
+// A data folder open with an inherited entry, holding a hub key that
+// inherited it (the key a first hub made in another folder)
+fn open_key(home: &TestHome) -> (PathBuf, PathBuf, Vec<u8>) {
+    let first = folder(home, "first");
+    drop(started(home, &data_args(&first)));
+    let bytes = fs::read(first.join(KEY_FILE)).unwrap();
+    let data_dir = folder(home, "data");
+    grant_everyone_inherited(&data_dir, DELETE_AND_ADD | READ_DATA).unwrap();
+    let key = data_dir.join(KEY_FILE);
+    fs::write(&key, &bytes).unwrap();
+    let entries = everyone_entries(&key);
+    assert!(entries.iter().any(|entry| entry.inherited), "{entries:?}");
+    (data_dir, key, bytes)
+}
+
+// The folder is made owner-only but the key keeps its open entry: every
+// start stops and names the key, which stays as it was
+#[test]
+fn an_identity_key_that_inherited_an_open_entry_stops_every_start() {
+    let home = TestHome::create();
+    let (data_dir, key, bytes) = open_key(&home);
+    let stderr = refused(&home, &data_args(&data_dir));
+    assert!(
+        stderr.contains(&key.display().to_string()) && stderr.contains("open to other accounts"),
+        "{stderr}"
+    );
+    assert_eq!(refused(&home, &data_args(&data_dir)), stderr);
+    assert_eq!(fs::read(&key).unwrap(), bytes);
+}
+
+// Its open entry taken away, the hub starts and keeps the same key
+#[test]
+fn an_identity_key_whose_open_entry_is_removed_starts_the_hub_with_the_same_key() {
+    let home = TestHome::create();
+    let (data_dir, key, bytes) = open_key(&home);
+    refused(&home, &data_args(&data_dir));
+    let file = open_at(&look(&data_dir), OsStr::new(KEY_FILE), OpenAt::Read).unwrap();
+    make_owner_only(&file).unwrap();
+    drop(file);
+    let hub = started(&home, &data_args(&data_dir));
+    assert_eq!(fs::read(&key).unwrap(), bytes);
+    drop(hub);
+}
+
+// The owner-only step acts on the checked folder through its handle:
+// moved away and replaced by an open folder, the moved one is made
+// owner-only and the one now at its path is untouched
+#[test]
+fn a_folder_moved_away_after_its_check_is_the_one_made_owner_only() {
+    let home = TestHome::create();
+    let data_dir = folder(&home, "data");
+    grant_everyone(&data_dir, DELETE_AND_ADD | READ_DATA).unwrap();
+    let checked = look(&data_dir);
+    let moved = home.path("moved");
+    fs::rename(&data_dir, &moved).unwrap();
+    fs::create_dir(&data_dir).unwrap();
+    grant_everyone(&data_dir, DELETE_AND_ADD | READ_DATA).unwrap();
+    let before = list(&data_dir);
+    make_owner_only(&checked).unwrap();
+    assert!(grants_only_the_user(&moved));
+    assert_eq!(list(&data_dir), before);
+    assert!(!grants_only_the_user(&data_dir));
+}
+
+// Only the owner-only step opens the handle's own object; an empty name
+// is still refused by each call that takes a name in the folder
+#[test]
+fn an_empty_name_is_refused_by_open_rename_and_remove() {
+    let home = TestHome::create();
+    let dir = folder(&home, "names");
+    fs::write(dir.join("entry"), b"x").unwrap();
+    let handle = look(&dir);
+    let empty = OsStr::new("");
+    let entry = OsStr::new("entry");
+    for how in [OpenAt::Folder, OpenAt::Look, OpenAt::Read, OpenAt::Write] {
+        let error = open_at(&handle, empty, how).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{error}");
+    }
+    for (from, to) in [(empty, entry), (entry, empty)] {
+        let error = rename_at(&handle, from, to).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{error}");
+    }
+    let error = remove_at(&handle, empty).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{error}");
+    assert!(dir.join("entry").exists());
 }
