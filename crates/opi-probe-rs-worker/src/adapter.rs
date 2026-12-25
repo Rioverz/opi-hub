@@ -722,6 +722,7 @@ impl ProbeRsAdapter {
                 };
                 flash_program(
                     session,
+                    self.registry.registry(),
                     running,
                     &image,
                     flags,

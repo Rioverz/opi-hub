@@ -211,7 +211,12 @@ fn a_skipped_section_is_not_loaded_and_is_named() {
             runs: &[],
             skip_sections: &skip,
         };
-        let loaded = image_loader(&mut session, &image).unwrap();
+        let loaded = image_loader(
+            &mut session,
+            crate::families::TargetRegistry::default().registry(),
+            &image,
+        )
+        .unwrap();
         let mut data: Vec<(u64, Vec<u8>)> = loaded
             .loader
             .data()
@@ -372,4 +377,73 @@ fn compare_is_a_reported_stage() {
     let last = sent.last().expect("a report of the compare");
     assert_eq!(last.stage, FlashStage::Compare);
     assert_eq!((last.bytes_done, last.total_bytes), (1024, 2048));
+}
+
+// The image's chip is checked in the registry the session was attached with:
+// an image for another chip is refused, a user chip included, which only
+// that registry knows; an image for the attached chip is not refused
+#[test]
+fn a_program_checks_the_images_chip_in_the_registry_the_session_uses() {
+    const USER_CHIP: &str = "OPI-USER-DEBUG";
+    const BUILT_IN_CHIP: &str = "STM32F072RBTx";
+    let program_for = |target: &str, image_chip: &str| {
+        let registry = crate::tests::families_registry();
+        let session = crate::adapter::open_session(
+            probe_rs::probe::fake_probe::FakeProbe::with_mocked_core().into_probe(),
+            target,
+            false,
+            registry.registry(),
+        )
+        .unwrap();
+        let mut adapter = ProbeRsAdapter {
+            session: Some(session),
+            registry,
+            ..Default::default()
+        };
+        let path = temp_path("opi-probe-rs-worker-image-chip");
+        let elf = elf_of(&[
+            (".text", MAIN_FLASH, &BYTES),
+            (".probe-rs.chip", EXTERNAL_FLASH, image_chip.as_bytes()),
+        ]);
+        std::fs::write(&path, elf).unwrap();
+        let reply = adapter.execute(WorkerCommand::FlashProgram {
+            chip_erase: false,
+            image_path: path.to_str().unwrap().into(),
+            format: ImageFormat::Elf,
+            base_address: None,
+            verify: false,
+            runs: Vec::new(),
+            reset: ResetAfterProgram::Run,
+            skip_erase: false,
+            restore_unwritten: false,
+            preverify: false,
+            disable_double_buffering: false,
+            skip_sections: Vec::new(),
+        });
+        let _ = std::fs::remove_file(&path);
+        refusal(reply)
+    };
+    let refused = |target: &str, image_chip: &str| {
+        format!("the image is built for {image_chip}, but the target is {target}")
+    };
+    for (target, image_chip) in [(USER_CHIP, BUILT_IN_CHIP), (BUILT_IN_CHIP, USER_CHIP)] {
+        let (code, knowledge, message) = program_for(target, image_chip);
+        assert_eq!(
+            (code, knowledge, message),
+            (
+                WorkerErrorCode::FlashFailed,
+                TargetStateKnowledge::Known,
+                refused(target, image_chip)
+            ),
+            "target {target}, image for {image_chip}"
+        );
+    }
+    // Past the check the fake programmer fails with other words
+    for chip in [USER_CHIP, BUILT_IN_CHIP] {
+        let (_, _, message) = program_for(chip, chip);
+        assert!(
+            !message.contains("the image is built for"),
+            "{chip}: {message}"
+        );
+    }
 }

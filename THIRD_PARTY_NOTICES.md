@@ -42,8 +42,8 @@ version in `Cargo.lock`, is in `crates/opi-identity/licenses/`:
 - `subtle` (`BSD-3-Clause`): `crates/opi-identity/licenses/subtle/`.
 
 The production `opi-probe-rs-worker` depends on the published OPI probe-rs fork
-at immutable revision `3c74ae57b0ac701de2110d80112b548d0e2e6f53`
-(upstream master base `92325c7a4ec8a9141ba00a03438b055608628135`).
+at immutable revision `890a279cff84379988b308ce7516cda53f712604`
+(upstream master base `27677f28349a7795c54a647a6d9f043bbfeced74`).
 The chip definitions and flash algorithms come from probe-rs, under its MIT or Apache-2.0 licence.
 OPI takes probe-rs and the fork under the MIT terms (the generator takes MIT
 where offered, else Apache-2.0); the fork's changes are its public history
@@ -95,7 +95,7 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
   https://github.com/xobs/basic-udev; no copyright line in the crate's licence files
 - `bincode` 2.0.1, crates.io
   Copyright (c) 2014 Ty Overby
-- `bitfield` 0.20.0, crates.io; `MIT OR Apache-2.0`, MIT taken
+- `bitfield` 0.21.0, crates.io; `MIT OR Apache-2.0`, MIT taken
   Copyright (c) 2017 Loïc Damien
 - `bitflags` 1.3.2, crates.io; `MIT OR Apache-2.0`, MIT taken
   Copyright (c) 2014 The Rust Project Developers
@@ -113,6 +113,8 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
   Copyright (c) 2018 Carl Lerche
 - `cfg-if` 1.0.5, crates.io; `MIT OR Apache-2.0`, MIT taken
   Copyright (c) 2014 Alex Crichton
+- `cobs` 0.3.0, crates.io; `MIT OR Apache-2.0`, MIT taken
+  Copyright (c) 2015 The cobs.rs Developers
 - `cobs` 0.5.1, crates.io; `MIT OR Apache-2.0`, MIT taken
   Copyright (c) 2015 The cobs.rs Developers
 - `const-oid` 0.10.3, crates.io; `Apache-2.0 OR MIT`, MIT taken
@@ -207,7 +209,7 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
   Copyright (c) 2016 Martin Mroz
 - `indexmap` 2.14.2, crates.io; `Apache-2.0 OR MIT`, MIT taken
   Copyright (c) 2016--2017
-- `itertools` 0.15.0, crates.io; `MIT OR Apache-2.0`, MIT taken
+- `itertools` 0.16.0, crates.io; `MIT OR Apache-2.0`, MIT taken
   Copyright (c) 2015
 - `itoa` 1.0.18, crates.io; `MIT OR Apache-2.0`, MIT taken
   https://github.com/dtolnay/itoa; no copyright line in the crate's licence files
@@ -260,6 +262,8 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
   Copyright (c) 2015 The Gimli Developers
 - `object` 0.40.0, crates.io; `Apache-2.0 OR MIT`, MIT taken
   Copyright (c) 2015 The Gimli Developers
+- `object` 0.41.1, crates.io; `Apache-2.0 OR MIT`, MIT taken
+  Copyright (c) 2015 The Gimli Developers
 - `once_cell` 1.21.4, crates.io; `MIT OR Apache-2.0`, MIT taken
   https://github.com/matklad/once_cell; no copyright line in the crate's licence files
 - `parking_lot` 0.13.0, crates.io; `MIT OR Apache-2.0`, MIT taken
@@ -272,19 +276,21 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
   Copyright (c) 2016 Jonathan Creekmore
 - `pin-project-lite` 0.2.19, crates.io; `Apache-2.0 OR MIT`, MIT taken
   https://github.com/taiki-e/pin-project-lite; no copyright line in the crate's licence files
+- `postcard` 1.2.0, crates.io; `MIT OR Apache-2.0`, MIT taken
+  Copyright (c) 2019 Anthony James Munns
 - `powerfmt` 0.2.0, crates.io; `MIT OR Apache-2.0`, MIT taken
   Copyright 2023 Jacob Pratt et al.
   Copyright (c) 2023 Jacob Pratt et al.
 - `ppv-lite86` 0.2.21, crates.io; `MIT OR Apache-2.0`, MIT taken
   Copyright 2019 The CryptoCorrosion Contributors
   Copyright (c) 2019 The CryptoCorrosion Contributors
-- `probe-rs` 0.32.0, git https://github.com/Rioverz/opi-engine rev 3c74ae57; `MIT OR Apache-2.0`, MIT taken
+- `probe-rs` 0.32.0, git https://github.com/Rioverz/opi-engine rev 890a279c; `MIT OR Apache-2.0`, MIT taken
   https://github.com/probe-rs/probe-rs; no copyright line in the crate's licence files
-- `probe-rs-debug` 0.32.0, git https://github.com/Rioverz/opi-engine rev 3c74ae57; `MIT OR Apache-2.0`, MIT taken
+- `probe-rs-debug` 0.32.0, git https://github.com/Rioverz/opi-engine rev 890a279c; `MIT OR Apache-2.0`, MIT taken
   https://github.com/probe-rs/probe-rs; no copyright line in the crate's licence files
-- `probe-rs-gdb` 0.32.0, git https://github.com/Rioverz/opi-engine rev 3c74ae57; `MIT OR Apache-2.0`, MIT taken
+- `probe-rs-gdb` 0.32.0, git https://github.com/Rioverz/opi-engine rev 890a279c; `MIT OR Apache-2.0`, MIT taken
   https://github.com/probe-rs/probe-rs; no copyright line in the crate's licence files
-- `probe-rs-target` 0.32.0, git https://github.com/Rioverz/opi-engine rev 3c74ae57; `MIT OR Apache-2.0`, MIT taken
+- `probe-rs-target` 0.32.0, git https://github.com/Rioverz/opi-engine rev 890a279c; `MIT OR Apache-2.0`, MIT taken
   https://github.com/probe-rs/probe-rs; no copyright line in the crate's licence files
 - `radium` 0.7.0, crates.io
   Copyright (c) 2019 kneecaw (Nika Layzell)

@@ -13,10 +13,10 @@ are removed.
 | --- | --- |
 | probe-rs version | 0.32.0 |
 | upstream repo | `https://github.com/probe-rs/probe-rs` |
-| upstream commit | `92325c7a4ec8a9141ba00a03438b055608628135` (upstream `master`, an exact upstream master commit) |
+| upstream commit | `27677f28349a7795c54a647a6d9f043bbfeced74` (upstream `master`, an exact upstream master commit) |
 | OPI fork repo (production) | `https://github.com/Rioverz/opi-engine` |
-| OPI fork branch | `opi/main` |
-| OPI fork revision | `3c74ae57b0ac701de2110d80112b548d0e2e6f53` |
+| OPI fork branch | `opi/master-27677f28349a` |
+| OPI fork revision | `890a279cff84379988b308ce7516cda53f712604` |
 | legacy vendored core (input) | `<legacy>/vendor/probe-rs-0.32.0-opi` in a local copy of the legacy OPI workspace (`.cargo_vcs_info` sha1 `48f5e4d5…`; historical input only, not the production fork) |
 
 The `origin` remote is OPI's own production fork; `upstream` names the
@@ -28,14 +28,15 @@ series on the approved base is `opi/main`.
 
 ## Published production fork
 
-The synchronized OPI probe-rs fork exists and is published at
-`https://github.com/Rioverz/opi-engine`, branch `opi/main`, revision
-`3c74ae57b…`, with the local and remote branch tips synchronized. It carries the
-OPI patch stack directly on top of the pinned upstream base `92325c7a4…`, an exact
-upstream master commit (the workspace
-version there is still 0.32.0). The previous publication on this base was branch
+The synchronized OPI probe-rs fork is published at
+`https://github.com/Rioverz/opi-engine`, branch `opi/master-27677f28349a`,
+revision `890a279cf…`, with the local and remote branch tips synchronized. It
+carries the OPI patch stack directly on top of the pinned upstream base
+`27677f283…`, an exact upstream master commit (the workspace version there is
+still 0.32.0). The previous publication was branch `opi/main` at `3c74ae57b…`
+on the master commit `92325c7a4…`, and before it branch
 `opi/master-92325c7a4ec8` at `02a6b4874f5d76d164653222cbbe399ada8d6e7b`.
-The previous bases were the master commit `0da5ec5c…`
+The earlier bases were the master commit `0da5ec5c…`
 (branch `opi/master-0da5ec5c5e3d`) and before it the release v0.32.0
 (`48f5e4d5…`, branch `opi/v0.32.0`). No upstream pull request, release, tag, or
 upstream merge is claimed. The upstream base stays
@@ -43,53 +44,124 @@ pinned — it is not upgraded or rebased without a separate rebaseline decision.
 
 ### Downstream commit stack
 
-The fork adds exactly twenty-eight OPI commits on top of the upstream base, in order:
+The fork adds exactly twenty-two OPI commits on top of the upstream base, in order:
 
 | Order | Commit | Patch ids | Upstream equivalent | Change |
 | --- | --- | --- | --- | --- |
-| base | `92325c7a4ec8a9141ba00a03438b055608628135` | — | — | upstream probe-rs master, an exact commit |
-| 1 | `b932eb366114c3edff3b0b6d7f8e65992307c2c9` | OPI-CLOCK-PRESERVE | — | an opt-in flag keeps a prepared target clock across flashing |
-| 2 | `ae1771398a919de6c372982de0dce3e3cf29d9a7` | OPI-GDB-LIB | — | the `probe-rs-gdb` fork crate, the GDB target description and memory map as a library |
-| 3 | `e63cc9fcf8eb26fb75187f52c9e06d752a473b20` | OPI-CMSISDAP-CLAIM-ERROR | — | a CMSIS-DAP v2 probe whose interface cannot be claimed reports the USB error instead of hiding it |
-| 4 | `0f866616635f58ddaa7711d325682615a1307eb4` | OPI-ARMV6M-WATCHPOINTS, OPI-ARMV7M-WATCHPOINTS | — | hardware data watchpoints on ARMv6-M and ARMv7-M cores through the shared DWT code |
-| 5 | `5e9e16a13431a631fa206700a4d33c18e0e28efe` | OPI-HWBP-CLEAR-ONCE | — | the hardware breakpoint clear-all lists the units once |
-| 6 | `1f407d3b3a106731fbd2bfa727617ec302840b42` | OPI-CMSISDAP-LATE-STALE-INFO | — | a late stale `DAP_Info` reply at open is not taken as the packet size or capabilities |
-| 7 | `6ce87ce6d98dabc1c00b94a5958b8b2d9550189f` | OPI-STLINK-CLAIM-ONCE | — | ST-LINK claims the USB endpoints once and refuses a transfer while one is pending |
-| 8 | `9f973bf57c387f901cfab77e003095cbc921e0dc` | OPI-PUB-TIMING-CONSTS | — | the probe and flash timing values are public constants, values unchanged |
-| 9 | `b6b463a28fb28a3063de195f754519290d40fb0e` | OPI-STLINK-WAIT-NO-LAST-SLEEP | — | the ST-LINK WAIT retry does not sleep after its last attempt |
-| 10 | `297c4080517f68ed5175121433e490173cc7c4a0` | OPI-CMSISDAP-LATE-STALE-INFO | — | tests only: replies from an earlier session are drained when the probe opens |
-| 11 | `d81340cae7715cda5882df80be048476e32b9d90` | OPI-CORTEXM-DFSR-TESTS | — | tests only: the DFSR clear with only C_STEP or only C_MASKINTS set |
-| 12 | `953f4aaa053ddb7b64635b69c06fd2edd7b1780c` | OPI-ERASE-KEEP-CORE | — | an erase can leave the core as it was, opt-in by `EraseOptions::keep_core` |
-| 13 | `75e306640f31c1766eb1019f88ec9084b93d8d71` | OPI-VERIFY-CHUNK-PROGRESS | — | the read-back verify reads in chunks and reports progress per chunk |
-| 14 | `f8bce8ab690febc692b333eb9d65147ac0979740` | OPI-RTT-SCAN-VALIDATE | — | an RTT scan validates every control block ID it finds in a region |
-| 15 | `09591851021721df0e8b3a394c4045bd232a1c15` | OPI-RTT-SCAN-VALIDATE | — | an RTT ID whose control block would run past its RAM region is skipped |
-| 16 | `91ff057874ce364cf742551487cb19ba462fcfb1` | OPI-RESET-HALT-TIMEOUT | — | Cortex-M reset and halt waits the timeout its caller gives |
-| 17 | `336f8f08d6acaa529461346e4356e95ceaccc51c` | OPI-STATUS-KEEPS-PC-WRITE | — | on RISC-V and Xtensa a status read keeps a PC write |
-| 18 | `71b04b3cd3197fabd60ca6feb3883825d836f6b9` | OPI-CMSISDAP-CLAIM-ERROR, OPI-STLINK-CLAIM-ONCE | — | tests restored |
-| 19 | `d6c005021919302f5d0d7ef99377af1e4e1f334f` | OPI-GDB-MAP-GAPS | — | the GDB memory map lists the addresses the target data leaves out as RAM |
-| 20 | `468815e79fb0cc1f974b8c8eb82a358526bb81a5` | OPI-UNWIND-EXCEPTION-LEAF | — | the stack unwinder goes on past a leaf function an exception interrupted |
-| 21 | `6f3946df35a6927daaa132f5f693b28ef11ce152` | OPI-UNWIND-STACK-REALIGN | — | the ARMv6-M and ARMv7-M unwinder skips the realignment word of an exception frame |
-| 22 | `68df3e128909fcc956a507c47154675a72ca6e77` | OPI-SEMIHOSTING-CALL-AFTER-RUN | — | a semihosting call is forgotten once the core runs, and reused only at its own program counter |
-| 23 | `fd59b3568fcc95c6dd3700a7a0add4d025f391d9` | OPI-MEMMANAGE-CAUSE | — | a MemManage fault names its own cause |
-| 24 | `82c61739a3fda4c2ace235ad1eea47218852ae9d` | OPI-UNWIND-PROCESS-STACK | — | the ARMv6-M and ARMv7-M unwinder reads an exception frame on the process stack from PSP |
-| 25 | `482d0d72a8c1bab6e9292e20dd1cbed3add635c5` | OPI-STLINK-ALIGNMENT-ERROR | — | an unaligned ST-LINK 16-bit or 32-bit memory access fails with `MemoryNotAligned` before any USB traffic |
-| 26 | `155ba566e730f1d1099a5564ddb325874eaab24e` | OPI-SEMIHOSTING-UNALIGNED-BLOCK | — | a semihosting call whose block pointer is refused as unaligned decodes as an unknown call |
-| 27 | `1e921e74e87b5f9bb97d0457522c7efca43bb40e` | OPI-STLINK-HALFWORD-CHUNK-ADDRESS | — | a 16-bit ST-LINK read or write longer than one chunk uses the right address for every chunk after the first |
-| 28 | `3c74ae57b0ac701de2110d80112b548d0e2e6f53` | OPI-ARMV6M-BKPT-TYPED-REFUSAL | — | an ARMv6-M hardware breakpoint at or above 0x2000_0000 is refused with `UnsupportedBreakpointAddress`, as on ARMv7-M (fork tip) |
+| base | `27677f28349a7795c54a647a6d9f043bbfeced74` | — | — | upstream probe-rs master, an exact commit |
+| 1 | `efe900106566ca024fa87e00525d59418e44bc4b` | OPI-CLOCK-PRESERVE | — | an opt-in flag keeps a prepared target clock across flashing |
+| 2 | `aa90a3053519ba57648bd04ce414de76c043dd53` | OPI-GDB-LIB | — | the `probe-rs-gdb` fork crate, the GDB target description and memory map as a library |
+| 3 | `75f892e957f674e167a7090005e101cd828f359d` | OPI-CMSISDAP-CLAIM-ERROR | — | a CMSIS-DAP v2 probe whose interface cannot be claimed reports the USB error instead of hiding it |
+| 4 | `f29b8ed352c5e40f7c6946c1b4af78a8617baae9` | OPI-ARMV6M-WATCHPOINTS, OPI-ARMV7M-WATCHPOINTS | — | hardware data watchpoints on ARMv6-M and ARMv7-M cores through the shared DWT code |
+| 5 | `43d3a5918005a6db2625f70e88c116df417003fb` | OPI-HWBP-CLEAR-ONCE | — | the hardware breakpoint clear-all lists the units once |
+| 6 | `59740aa8b650fe88f39b8d0f9db5f5dfa206ac8d` | OPI-STLINK-CLAIM-ONCE | — | ST-LINK claims the USB endpoints once and refuses a transfer while one is pending |
+| 7 | `9b3855a111c6b4727306538de19f768d143b1353` | OPI-PUB-TIMING-CONSTS | — | the probe and flash timing values are public constants, values unchanged |
+| 8 | `9718a4222b9fa41f69625aeb235dc295f559c880` | OPI-CMSISDAP-LATE-STALE-INFO | — | tests only: replies from an earlier session are drained when the probe opens |
+| 9 | `1e7d7aaf7b179631f98306d61126f80377e2616b` | OPI-CORTEXM-DFSR-TESTS | — | tests only: the DFSR clear with only C_STEP or only C_MASKINTS set |
+| 10 | `4a225b4838fae64e0057bc76c094a801d035d87f` | OPI-ERASE-KEEP-CORE | — | an erase can leave the core as it was, opt-in by `EraseOptions::keep_core` |
+| 11 | `2debe9781e6e1eae4b0ce90a58b4c2702a995de5` | OPI-VERIFY-CHUNK-PROGRESS | — | the read-back verify reads in chunks and reports progress per chunk |
+| 12 | `204be7539a6aaf1e09b948f0fb15969f8c3cc3eb` | OPI-RESET-HALT-TIMEOUT | — | Cortex-M reset and halt waits the timeout its caller gives |
+| 13 | `fac3b7fd3cf37356b1d3acc8bf3ac51bd3b92330` | OPI-STATUS-KEEPS-PC-WRITE | — | on RISC-V and Xtensa a status read keeps a PC write |
+| 14 | `14f26d99d88137ef18ac517ce9fbd2fe39f07d77` | OPI-CMSISDAP-CLAIM-ERROR, OPI-STLINK-CLAIM-ONCE | — | tests restored |
+| 15 | `6b88e5a50a03ce9e287a8674cd62de2bc33a3afa` | OPI-GDB-MAP-GAPS | — | the GDB memory map lists the addresses the target data leaves out as RAM |
+| 16 | `aaa6c2fb7164ffd5a7ae46268416ab5f52b4ecd0` | OPI-UNWIND-EXCEPTION-LEAF | — | the stack unwinder goes on past a leaf function an exception interrupted |
+| 17 | `40e62ad15d4ff2bc9d237a979630c9610d5916dd` | OPI-SEMIHOSTING-CALL-AFTER-RUN | — | a semihosting call is forgotten once the core runs, and reused only at its own program counter |
+| 18 | `5e43ce947fae627398225805149aa0a26d179b47` | OPI-STLINK-ALIGNMENT-ERROR | — | an unaligned ST-LINK 16-bit or 32-bit memory access fails with `MemoryNotAligned` before any USB traffic |
+| 19 | `46d92dbabec0153b434e237be7d3272eac6a8e72` | OPI-SEMIHOSTING-UNALIGNED-BLOCK | — | a semihosting call whose block pointer is refused as unaligned decodes as an unknown call |
+| 20 | `8a4e37e19ebd1a83edf5b5566edbccd2aa0f391b` | OPI-STLINK-HALFWORD-CHUNK-ADDRESS | — | a 16-bit ST-LINK read or write longer than one chunk uses the right address for every chunk after the first |
+| 21 | `c0225832034738be66b682efe56cda2ea100b9c7` | OPI-ARMV6M-BKPT-TYPED-REFUSAL | — | an ARMv6-M hardware breakpoint at or above 0x2000_0000 is refused with `UnsupportedBreakpointAddress`, as on ARMv7-M |
+| 22 | `890a279cff84379988b308ce7516cda53f712604` | OPI-STM32G47X-256K-ALGORITHM | — | the 256 KB STM32G471, G473 and G474 variants use the size-aware `stm32g47x-8x_512` flash algorithm (fork tip) |
 
 The table is read by `tools/probe_rs_update.py`: full SHAs only, and every patch
 id must have its section under "Patch inventory". An upstream equivalent is an
 upstream commit carrying the same change; when the update target contains it,
 the updater skips that row as already upstream.
 
-`92325c7a4…` is an ancestor of the fork tip `3c74ae57b…`. The root
+`27677f283…` is an ancestor of the fork tip `890a279cf…`. The root
 `Cargo.toml` pins the fork revision; no per-target hashes are kept (removed
 2026-12-01).
+
+### Move to upstream `27677f283` (2026-12-25)
+
+The stack on `92325c7a4…` (`opi/main` at `3c74ae57b…`) was cherry-picked onto
+`27677f283…` on a new branch, one commit per kept commit with the same subject.
+Each resolution is inside its own commit. Twenty of the twenty-eight commits are
+kept; one is new (row 22).
+
+Dropped because upstream carries the same change (see "Patch history" below);
+`git merge-base --is-ancestor` of each named upstream commit against
+`27677f283…` exits 0:
+- OPI-MEMMANAGE-CAUSE (`fd59b3568…`): upstream `8963cb8a7…`.
+- OPI-UNWIND-PROCESS-STACK (`82c61739a…`): upstream `3163adc12…`.
+- OPI-UNWIND-STACK-REALIGN (`6f3946df3…`): upstream `d0896a327…`, which reads
+  xPSR bit 9.
+
+Dropped by the maintainers' decision, not carried upstream:
+- OPI-RTT-SCAN-VALIDATE (`f8bce8ab6…`, `095918510…`): the upstream pull
+  request for it was closed unmerged. An RTT scan of a RAM range again stops at
+  the first control block ID, as upstream's does.
+- OPI-STLINK-WAIT-NO-LAST-SLEEP (`b6b463a28…`): the WAIT retry sleeps after
+  its last attempt again, as upstream's does.
+- The fix commit of OPI-CMSISDAP-LATE-STALE-INFO (`1f407d3b3…`): upstream
+  removed the packet-size probe it fixed and now asks the packet size once by
+  design. Its tests, ported to the new base, fail with a timeout, and a re-cut
+  would break upstream's test that the size is asked only once. Its two drain
+  tests (row 8) stay.
+
+Rewritten, not picked as they were:
+- `0f8666166` (watchpoints): upstream moved execution control out of
+  `CoreInterface` into the crate trait `CoreDriver`. The watchpoint methods are
+  on `CoreDriver` beside the breakpoint ones, and `Core` keeps its
+  address-based set, clear and clear-all. `Core` no longer forwards the
+  unit-indexed trait methods, so the ARMv7-M test of that forwarding is gone.
+- `68df3e128` (semihosting call after a run): upstream rewrote the Cortex-M
+  status read; the forget step is in each core's `status()` read.
+- `953f4aaa0` (erase keeping the core): upstream moved the cached core status
+  into the common core state; the halt context reads and restores it there.
+- `468815e79` (unwind past an interrupted leaf): upstream rebuilt the unwind
+  test firmware; the commit carries the ELF its tests read
+  (`nRF52833_xxAA_systick.elf`, the same blob as at `3c74ae57b…`).
+
+Row 22 is new: the size-aware flash algorithm for the 256 KB STM32G47x parts.
+
+Behaviour that changes under opi-hub with the base:
+- A flash image that names its chip (a `.probe-rs.chip` section) is checked
+  against the target the session was attached with, and refused as
+  `flash_failed` when they differ; nothing is written.
+- A probe on a Unix socket or a device path is never listed or selected: the
+  hub selects USB probes only.
+
+Each new commit and the old commit it replaces:
+
+| New | Old |
+|---|---|
+| `efe900106` | `b932eb36` |
+| `aa90a3053` | `ae177139` |
+| `75f892e95` | `e63cc9fc` |
+| `f29b8ed35` | `0f866616` |
+| `43d3a5918` | `5e9e16a1` |
+| `59740aa8b` | `6ce87ce6` |
+| `9b3855a11` | `9f973bf5` |
+| `9718a4222` | `297c4080` |
+| `1e7d7aaf7` | `d81340ca` |
+| `4a225b483` | `953f4aaa` |
+| `2debe9781` | `75e30664` |
+| `204be7539` | `91ff0578` |
+| `fac3b7fd3` | `336f8f08` |
+| `14f26d99d` | `71b04b3c` |
+| `6b88e5a50` | `d6c00502` |
+| `aaa6c2fb7` | `468815e7` |
+| `40e62ad15` | `68df3e12` |
+| `5e43ce947` | `482d0d72` |
+| `46d92dbab` | `155ba566` |
+| `8a4e37e19` | `1e921e74` |
+| `c02258320` | `3c74ae57` |
+| `890a279cf` | none |
 
 ### Cleaned series (2026-12-10)
 
 The twenty-seven commits of `opi/master-92325c7a4ec8` were rewritten into
-rows 1 to 17 above on the same base, with the same patches. The row numbers in the
+the seventeen commits listed below on the same base, with the same patches. The row numbers in the
 moves below are those of the earlier stacks. What a reviewer should know:
 - `CoreInterface::set_listed_hw_watchpoint` is gone, so `Core::set_hw_watchpoint`
   reads DEMCR once more per set.
@@ -100,7 +172,7 @@ moves below are those of the earlier stacks. What a reviewer should know:
 - Two test files moved: `rtt/tests.rs` to `rtt/scan_tests.rs`, and
   `flashing/erase_state_tests.rs` to `flashing/keep_core/tests.rs`.
 - Five fork unit tests were dropped: two `cmsisdap::tools` tests and
-  three `usb_interface` tests. Row 18 restores all five.
+  three `usb_interface` tests. Commit `71b04b3cd` restores all five.
 
 Each new commit and the old commits it replaces, by their row in
 `92325c7a4..02a6b487` (old row 19, a `Cargo.lock` refresh, has no
@@ -190,9 +262,9 @@ No other core file differs for this change; it is additive and defaults to
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `b932eb36…` |
+| Fork commit | `efe90010…` |
 | Purpose | Let a flash flow that has reset+halted the target, set a safe elevated target clock, and raised SWD speed keep that prepared state while the flash algorithm loads into RAM. |
-| Files | `src/flashing/{download.rs, error.rs, flasher.rs, loader.rs}`; at base `92325c7a4…` the loader sets the flag where its flash plan builds a `Flasher` |
+| Files | `src/flashing/{download.rs, error.rs, flasher.rs, loader.rs}`; at base `27677f283…` the loader sets the flag where its flash plan builds a `Flasher` |
 | Shape | additive `DownloadOptions.preserve_prepared_target_clock` + `FlashError::PreparedTargetNotHalted`; default `false` preserves stock behavior |
 | Tests | published fork tests: the `probe-rs/src/flashing/flasher.rs` unit tests `preserve_off_calls_reset_and_halt`, `preserve_on_halted_core_skips_reset` and `failed_core_status_read_maps_to_flash_error_core`; `probe-rs/tests/clock_preserve_propagation.rs` holds the integration tests `preserve_on_propagates_from_download_options` (the flag propagates through the loader to the flasher) and `preverify_keeps_the_flag` (a verify before the download does not reset the core); it needs `--features test` (a `[[test]]` entry with `required-features = ["test"]`, as upstream's fake probe is behind that feature) |
 | Upstream issue/PR | none — propose upstream as an opt-in `DownloadOptions` flag |
@@ -204,7 +276,7 @@ No other core file differs for this change; it is additive and defaults to
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `ae1771398…` |
+| Fork commit | `aa90a305…` |
 | Purpose | One owner of the GDB target description and memory map: the OPI worker builds both with the fork's library, so no copy of probe-rs's GDB description code lives in opi-hub. |
 | Location | the `probe-rs-gdb` workspace crate in the fork on branch `opi/main`, `src/description.rs`. |
 | Shape | the crate holds the description module only (target XML, the registers in GDB order with their probe-rs source, and the memory map); it holds no GDB server engine. The deltas from upstream are listed in the fork's `probe-rs-gdb/EXTRACTION.md`. |
@@ -220,7 +292,7 @@ No other core file differs for this change; it is additive and defaults to
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `e63cc9fc…`; tests `71b04b3c…` |
+| Fork commit | `75f892e9…`; tests `14f26d99…` |
 | Purpose | A CMSIS-DAP v2 probe whose interface cannot be claimed (held by another program) reports the USB error with its OS cause instead of "could not be opened"; HID v1 is still tried first, as before. |
 | Files | `probe-rs/src/probe/cmsisdap/tools.rs`, `changelog/fixed-cmsisdap-claim-error-hidden.md` |
 | Tests | `a_kept_claim_error_is_reported_and_none_means_not_found`, `the_os_cause_of_a_failed_claim_is_the_error_source` |
@@ -232,7 +304,7 @@ No other core file differs for this change; it is additive and defaults to
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `0f866616…` |
+| Fork commit | `f29b8ed3…` |
 | Purpose | `Core` sets and clears word-sized hardware data watchpoints (read, write or access) through the DWT comparators on ARMv6-M cores, and a dropped session clears them. The comparator count sets DEMCR.DWTENA first, as a set does; a set through `Core` reads DEMCR in the listing and again before the comparator write; clearing all disables every comparator with no listing. |
 | Files | `probe-rs/src/{core.rs, session.rs, error.rs, lib.rs}`, `probe-rs/src/architecture/arm/core/{armv6m.rs, mod.rs}`, `probe-rs/src/architecture/arm/core/dwt_watchpoint.rs` (the DWT code shared with ARMv7-M), `probe-rs/src/architecture/arm/component/mod.rs` (the DWT module made crate-visible) and `changelog/added-armv6m-armv7m-hw-watchpoints.md` |
 | Tests | the four `armv6m` unit tests: `a_watchpoint_watches_one_aligned_word_for_its_access`, `watchpoint_set_through_core_lists_then_sets_a_free_unit`, `watchpoint_clear_all_through_core_sets_dwtena_and_disables_every_unit`, `watchpoint_set_with_dwtena_clear_enables_the_dwt_first` |
@@ -246,7 +318,7 @@ No other core file differs for this change; it is additive and defaults to
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `0f866616…` |
+| Fork commit | `f29b8ed3…` |
 | Purpose | `Core` sets and clears word-sized hardware data watchpoints (read, write or access on one aligned word) through the DWT comparators on ARMv7-M cores (Cortex-M3, M4, M7); a dropped session clears every comparator in use, trace ones included. A watchpoint count read or set sets DEMCR.TRCENA and leaves it set until the session detaches; a set through `Core` reads DEMCR in the listing and again before the comparator write; clearing all disables every comparator with no listing and one flush. |
 | Files | `probe-rs/src/core.rs`, `probe-rs/src/architecture/arm/core/{armv7m.rs, armv6m.rs, dwt_watchpoint.rs, mod.rs}`, `probe-rs/src/architecture/arm/component/mod.rs` and `changelog/added-armv6m-armv7m-hw-watchpoints.md` |
 | Tests | the twelve `armv7m` unit tests: `watchpoint_count_is_numcomp_with_trcena_set`, `watchpoint_count_sets_trcena_first_when_clear`, `watchpoint_set_writes_function_0_comp_mask_then_the_access_code`, `watchpoint_clear_writes_function_0`, `watchpoint_unit_is_in_use_by_function_bits_3_to_0`, `watchpoint_unaligned_is_refused_before_any_register_access`, `watchpoint_all_four_units_in_use_are_reported`, `watchpoint_fifth_address_through_core_has_no_free_unit`, `watchpoint_on_a_watched_address_through_core_reuses_its_unit`, `watchpoint_set_through_core_with_trcena_clear_enables_the_dwt`, `watchpoint_clear_all_through_core_disables_every_unit_unread`, `core_forwards_the_set_and_the_clear_all`; the four `armv6m` ones above run the shared DWT code |
@@ -260,7 +332,7 @@ No other core file differs for this change; it is additive and defaults to
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `5e9e16a1…` |
+| Fork commit | `43d3a591…` |
 | Purpose | Clearing all hardware breakpoints lists the units once and clears each by index; the ARMv7-M listing and a set read FP_CTRL once, and the FPB revision is kept per core handle. |
 | Files | `probe-rs/src/core.rs`, `probe-rs/src/architecture/arm/core/armv7m.rs` (no changelog fragment) |
 | Tests | the four `armv7m` unit tests: `breakpoint_clear_all_through_core_lists_once`, `breakpoint_set_through_core_reuses_the_unit_with_one_fp_ctrl_read`, `breakpoint_set_on_a_fresh_handle_reads_fp_ctrl_for_the_revision`, `breakpoint_units_are_the_code_count_of_one_fp_ctrl_read` |
@@ -273,7 +345,7 @@ No other core file differs for this change; it is additive and defaults to
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `6ce87ce6…`; tests `71b04b3c…` |
+| Fork commit | `59740aa8…`; tests `14f26d99…` |
 | Purpose | ST-LINK claims each USB endpoint once per open. The send path checks its two endpoints for a transfer left pending by an earlier timeout before it writes the command, the drain checks once before its loop and the SWO read once; if one is still out it refuses at once with an error that says to reopen the probe. A late reply on a reused endpoint no longer faults the next transfer ("endpoint already in use"), and no late reply is taken as the answer to a newer request. |
 | Files | `probe-rs/src/probe/stlink/usb_interface.rs`, `changelog/fixed-stlink-claim-endpoints-once.md` |
 | Tests | `a_pending_transfer_refuses_the_next_one_for_its_endpoint`, `nothing_pending_goes_ahead_at_once`, `stale_transfer_text_names_the_endpoint_and_the_reopen`; a hardware check on a Cortex-M0 target through an ST-LINK |
@@ -282,24 +354,11 @@ No other core file differs for this change; it is additive and defaults to
 | Kind | probe-rs bug (found by OPI): a late ST-LINK reply on a reused endpoint faulted the next transfer |
 | opi-hub workaround avoided | none |
 
-### OPI-STLINK-WAIT-NO-LAST-SLEEP — ST-LINK WAIT retry ends without a last sleep
-
-| Field | Value |
-| --- | --- |
-| Fork commit | `b6b463a2…` |
-| Purpose | The WAIT retry sleeps only between attempts, so a transfer that stays in WAIT fails about 410 ms sooner. |
-| Files | `probe-rs/src/probe/stlink/mod.rs`, `changelog/fixed-stlink-wait-retry-no-last-sleep.md` |
-| Tests | the `stlink` unit tests `the_wait_backoff_doubles_and_ends_before_the_last_attempt` (the sleep schedule, none after the last attempt), `a_wait_on_every_attempt_retries_the_attempt_count_then_fails` (the attempt count) and `a_wait_then_ok_calls_twice_and_returns_the_ok` |
-| Upstream issue/PR | none |
-| Removal condition | remove when the production base drops the last sleep |
-| Kind | probe-rs inefficiency (found by OPI): the WAIT retry slept once more after its last attempt |
-| opi-hub workaround avoided | none |
-
 ### OPI-CORTEXM-DFSR-TESTS — two more reset step paths in the DFSR clear test
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `d81340ca…` |
+| Fork commit | `1e7d7aaf…` |
 | Purpose | Upstream's DFSR clear test before a reset covers the step-and-mask path; the step-only and mask-only paths each clear DFSR too, and these two cases prove it. |
 | Files | `probe-rs/src/architecture/arm/core/cortex_m.rs` (its inline `mod tests`) |
 | Tests | the two cases "Step only" and "Mask only" of the `cortex_m` unit test `clear_step_before_reset_leaves_dfsr_clear_on_every_path` |
@@ -312,7 +371,7 @@ No other core file differs for this change; it is additive and defaults to
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `9f973bf5…` |
+| Fork commit | `9b3855a1…` |
 | Purpose | OPI's deadline math copies these values. Named public constants let the worker build compare its copies at compile time, in place of a regex scraper. |
 | Files | `probe-rs/src/probe/cmsisdap/commands/mod.rs`, `probe-rs/src/probe/cmsisdap/mod.rs`, `probe-rs/src/probe/stlink/usb_interface.rs`, `probe-rs/src/probe/stlink/mod.rs`, `probe-rs/src/probe/jlink/mod.rs`, `probe-rs/src/flashing/flasher.rs`, `probe-rs/src/flashing/mod.rs`, `changelog/changed-public-probe-and-flash-timeouts.md` |
 | Tests | none in the fork (the `stlink` WAIT retry tests sit with OPI-STLINK-WAIT-NO-LAST-SLEEP); the worker build's compile-time asserts (`crates/opi-probe-rs-worker/src/pin.rs`) |
@@ -325,7 +384,7 @@ No other core file differs for this change; it is additive and defaults to
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `953f4aaa…` |
+| Fork commit | `4a225b48…` |
 | Purpose | probe-rs resets and halts the core before it loads the flash routine, so an erase leaves the core halted inside the routine. With `EraseOptions::keep_core` the erase saves the core's registers, halt reason, run state and the RAM the routine uses, and writes them back after it; a target that cannot be kept is refused before anything is erased (`FlashError::KeepCoreRefused`). OPI's erase asks for it and falls back to the plain erase on a refusal. |
 | Files | `probe-rs/src/flashing/{keep_core.rs, keep_core/tests.rs, erase.rs, error.rs, flasher.rs, mod.rs, compare/context.rs}`, `probe-rs/src/architecture/arm/core/{cortex_m.rs, mod.rs}`, `probe-rs/src/session.rs`, `smoke-tester/src/tests.rs`, `smoke-tester/src/tests/erase_state.rs` and `changelog/added-erase-keep-core.md` |
 | Tests | the `keep_core::tests` unit tests (`refuses_each_reason`, `options_refuse_restore_and_sequence_erase`, `restore_error_typed`, `reset_found_inside_routine_errors` and the rest); the smoke-tester `erase_state` bench tests |
@@ -338,7 +397,7 @@ No other core file differs for this change; it is additive and defaults to
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `75e30664…` |
+| Fork commit | `2debe978…` |
 | Purpose | The sector read-back verify read each sector whole and reported progress only after it, so a slow probe clock left gaps of seconds with no progress. It now reads in chunks and reports progress after each read. |
 | Files | `probe-rs/src/flashing/compare/{mod.rs, context.rs, read_back.rs, blank_check.rs}`, `smoke-tester/src/{bench.rs, tests.rs}` and `changelog/changed-verify-progress-per-read.md` |
 | Tests | the `compare` unit tests `read_progress_reports_each_size_once`, `read_back_reports_after_each_read`, `read_back_shares_round_to_the_progress_size`, `read_back_outcome_is_unchanged_by_chunks` and `batch_rest_adds_what_the_reads_did_not_report` |
@@ -347,24 +406,11 @@ No other core file differs for this change; it is additive and defaults to
 | Kind | probe-rs limit (found by OPI): no progress inside a sector read-back |
 | opi-hub workaround avoided | a longer flash idle deadline |
 
-### OPI-RTT-SCAN-VALIDATE — an RTT scan validates every ID it finds
-
-| Field | Value |
-| --- | --- |
-| Fork commit | `f8bce8ab…`, `09591851…` |
-| Purpose | An RTT attach over a scanned range took the first RTT ID and gave up on it, so a stale ID before the live block hid it, and a failed range read looked like no block. It now validates each ID, skips one that fails (keeping the first error), answers two valid blocks as ambiguous and returns a failed range read as a probe error. An ID whose control block would end past its RAM region is skipped too, not a probe error. |
-| Files | `probe-rs/src/rtt.rs`, `probe-rs/src/rtt/scan_tests.rs`, `changelog/fixed-rtt-scan-validates-every-control-block.md` and `changelog/fixed-rtt-scan-control-block-past-ram-end.md` |
-| Tests | the `rtt::scan_tests` unit tests (`a_stale_id_before_the_live_block_is_skipped`, `two_valid_blocks_in_one_range_are_ambiguous`, `a_stale_id_whose_channel_table_passes_ram_end_is_skipped`, `a_block_ending_at_ram_end_validates` and the rest) |
-| Upstream issue/PR | none |
-| Removal condition | remove when upstream validates every ID a range scan finds |
-| Kind | probe-rs defect (found by OPI): a stale ID or a failed read hid the live block |
-| opi-hub workaround avoided | hub-side validation of each block a scan step answers |
-
 ### OPI-RESET-HALT-TIMEOUT — Cortex-M reset and halt waits its caller's timeout
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `91ff0578…` |
+| Fork commit | `204be753…` |
 | Purpose | Cortex-M `reset_and_halt` waited a fixed 100 ms for the halt whatever timeout its caller passed, so a core that halts late after a reset timed out early. It now waits the caller's timeout. |
 | Files | `probe-rs/src/architecture/arm/core/{armv6m.rs, armv7m.rs, armv8m.rs, cortex_m.rs, mod.rs, reset_halt_tests.rs}` and `changelog/fixed-cortex-m-reset-halt-timeout.md` |
 | Tests | the `reset_halt_tests` unit tests |
@@ -377,7 +423,7 @@ No other core file differs for this change; it is additive and defaults to
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `336f8f08…` |
+| Fork commit | `fac3b7fd…` |
 | Purpose | On RISC-V and Xtensa a core status read cleared the flag that marks a PC write made while halted on a software breakpoint, so `run` and `step` stepped over the instruction at the written PC. The status read keeps it now, and both architectures clear it when the core resumes (on RISC-V a backport of upstream #4801); RISC-V also clears it on reset and halt. |
 | Files | `probe-rs/src/architecture/riscv/mod.rs`, `probe-rs/src/architecture/xtensa/mod.rs` and `changelog/fixed-riscv-xtensa-status-keeps-pc-write.md` |
 | Tests | none in the fork (the change removes a clear and adds two); no OPI test runs the RISC-V or Xtensa path |
@@ -390,7 +436,7 @@ No other core file differs for this change; it is additive and defaults to
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `d6c00502…` |
+| Fork commit | `6b88e5a5…` |
 | Purpose | The memory map listed only the target's memory regions and flash sectors, so GDB, which refuses any address outside the map by default, could not read the Cortex-M system area or the peripherals: a backtrace through an FPU exception frame stopped, and a peripheral register read was refused. The map now adds one `ram` entry for each address range no listed entry covers, from 0 to the end of the core's address space (the last byte of that space stays out). Cortex-A cores and targets with no regions keep their one whole-space entry. |
 | Files | `probe-rs-gdb/src/description.rs`, `probe-rs-gdb/EXTRACTION.md`, `probe-rs-gdb/tests/description.rs` and `changelog/fixed-gdb-memory-map-gaps.md` |
 | Tests | the `probe-rs-gdb` memory-map tests in `tests/description.rs`; in opi-hub the worker's golden test (`crates/opi-probe-rs-worker/src/gdb_description_tests.rs`, `gdb_description_golden.txt`) |
@@ -403,7 +449,7 @@ No other core file differs for this change; it is additive and defaults to
 
 | Field | Value |
 | --- | --- |
-| Fork commit | `468815e7…` |
+| Fork commit | `aaa6c2fb…` |
 | Purpose | A leaf function keeps its return address in LR and its unwind info has no rule for it. The unwinder read a missing rule as "no caller" for every frame but the first, so a backtrace that reached an exception handler from a function the handler called ended at the interrupted leaf. The exception frame holds the live LR of the interrupted function, so that function is now unwound like the first frame. A later frame without a return address rule still ends the backtrace. If the interrupted function has no caller and its LR is stale, wrong frames can follow it, as when the core is halted in such a function. |
 | Files | `probe-rs-debug/src/debug_info/unwind.rs`, `probe-rs-debug/src/debug_info.rs` (tests) and `changelog/fixed-unwind-interrupted-leaf.md` |
 | Tests | the `probe-rs-debug` unit tests `an_interrupted_leaf_unwinds_to_its_caller`, `a_caller_without_a_return_address_rule_ends_the_unwind`, `only_the_interrupted_frame_may_lack_a_return_address_rule` and `a_leaf_interrupted_by_a_handler_without_debug_info_unwinds_to_its_caller`; on an STM32H743, walks through an interrupt and a fault that stopped a leaf function |
@@ -412,7 +458,137 @@ No other core file differs for this change; it is additive and defaults to
 | Kind | probe-rs defect (found by OPI): the callers of an interrupted leaf function were missing from the backtrace |
 | opi-hub workaround avoided | a limit in the `debug.stack_trace` contract text |
 
+### OPI-SEMIHOSTING-CALL-AFTER-RUN — forget a semihosting call once the core runs
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `40e62ad1…` |
+| Purpose | A decoded semihosting call was kept until the core's own `step()` or `reset()`. When the core ran on without them, for example through a target reset, or after a write to the program counter and a run, the next halt reported the old call again: the debugger saw a call or an exit that the target never made. The status of a running core now forgets the call, and a halt reuses a kept call only at the program counter it was decoded at; at another address the call is decoded again. A step's own status polls do not forget the call, because the step can halt at the same `BKPT` again. ARMv7-A/R and RISC-V cores follow the same rule. A core that restarts and halts at the same program counter within one status poll is still not told apart. |
+| Files | `probe-rs/src/architecture/arm/core/{armv6m.rs, armv7m.rs, armv8m.rs, armv7ar.rs, cortex_m.rs, mod.rs}`, `probe-rs/src/architecture/riscv/mod.rs`, `probe-rs/src/architecture/arm/core/cortex_m/tests/{semihosting_cache.rs, simulated_core.rs}` (tests) and `changelog/fixed-semihosting-call-after-run.md` |
+| Tests | the `probe-rs` unit tests `a_call_is_forgotten_once_the_core_is_seen_not_halted`, `a_breakpoint_at_another_address_is_not_the_kept_call`, `a_call_still_halted_on_is_decoded_once`, `a_step_past_a_call_does_not_decode_it_again` and `armv7a_running_core_forgets_the_halt`; on an STM32H743, a reproduction of a GDB load and continue after a semihosting exit no longer reports the old exit |
+| Upstream issue/PR | port of upstream commit `8dac9151…` of the open upstream PR #4886 (cache part only) |
+| Removal condition | remove when upstream merges PR #4886 or an equal fix and the fork rebases onto it |
+| Kind | probe-rs defect (also fixed upstream, not merged): a stale semihosting call was reported after the core ran on |
+| opi-hub workaround avoided | a limit in the text of the semihosting console that OPI is adding (a GDB load and continue could report the old exit) |
+
+### OPI-STLINK-ALIGNMENT-ERROR — an unaligned ST-LINK access fails as not aligned
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `5e43ce94…` |
+| Purpose | The `MemoryInterface` docs say an unaligned 16-bit or 32-bit access fails with `Error::MemoryNotAligned`. The ST-LINK probe returned its own `UnalignedAddress` error instead, so callers that match on `MemoryNotAligned` missed it. The four ST-LINK memory calls now refuse an unaligned address with the alignment error before any USB traffic. `StlinkError::UnalignedAddress` stays for the public API. |
+| Files | `probe-rs/src/probe/stlink/mod.rs` (fix and tests) and `changelog/fixed-stlink-unaligned-access-error.md` |
+| Tests | the `probe-rs` unit test `an_unaligned_access_is_refused_as_not_aligned_before_any_command` |
+| Upstream issue/PR | none (a fix is drafted for upstream, not sent) |
+| Removal condition | remove when upstream's ST-LINK probe returns `MemoryNotAligned` for an unaligned access |
+| Kind | probe-rs defect (found by OPI): an unaligned ST-LINK access failed with a probe-specific error, not the one the trait names |
+| opi-hub workaround avoided | none |
+
+### OPI-SEMIHOSTING-UNALIGNED-BLOCK — a refused unaligned block pointer decodes as unknown
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `46d92dba…` |
+| Purpose | A semihosting call whose parameter block pointer the memory layer refuses as unaligned made the status read fail, so a host could not read the core state at that call, such as a program that ended with an exit call. On Cortex-M through the shared debug port interface or ST-LINK, such a call now decodes as an unknown call, writes -1 to r0 and logs a warning. A failed read of an aligned block is still an error. Armv7-A, Armv7-R and RISC-V still fail. |
+| Files | `probe-rs/src/semihosting.rs` (fix and tests), `probe-rs/src/architecture/arm/core/mock.rs` (tests) and `changelog/fixed-semihosting-unaligned-block-pointer.md` |
+| Tests | the `probe-rs` unit tests `an_unaligned_word_block_refused_as_not_aligned_is_unknown_with_r0_failed`, `status_at_an_exit_call_whose_block_is_refused_is_an_unknown_call` and `a_failed_read_of_an_aligned_block_is_an_error` |
+| Upstream issue/PR | none (a fix is drafted for upstream, not sent) |
+| Removal condition | remove when upstream decodes a semihosting call with a refused unaligned block pointer without failing the status read |
+| Kind | probe-rs defect (found by OPI): a status read at such a call failed, so a detach after a semihosting exit reported an uncertain target state |
+| opi-hub workaround avoided | none |
+
+### OPI-STLINK-HALFWORD-CHUNK-ADDRESS — 16-bit ST-LINK chunks at the right address
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `8a4e37e1…` |
+| Purpose | A 16-bit ST-LINK read longer than one chunk read its second chunk at half the right offset, because the step counted halfwords where the address counts bytes, so it returned part of the first chunk again. A 16-bit write longer than one chunk stepped by the maximum write length instead of the chunk length, so it wrote past the range asked for. The read now steps by the bytes of a full chunk and the write by the full chunk size, as the 8-bit and 32-bit paths do. |
+| Files | `probe-rs/src/probe/stlink/mod.rs` (fix), `smoke-tester/src/tests.rs` (a 200-halfword read and write case in `test_memory_access`) and `changelog/fixed-stlink-16bit-chunk-address.md` |
+| Tests | the smoke-tester case in `test_memory_access` (200 halfwords, more than one chunk on ST-LINK V2 and V3), run on an ST-LINK V2-1 with an STM32L432: it fails before the fix and passes after |
+| Upstream issue/PR | none (a fix is drafted for upstream, not sent) |
+| Removal condition | remove when upstream's ST-LINK 16-bit read and write step their chunk addresses by the chunk size in bytes |
+| Kind | probe-rs defect (found by OPI): 16-bit ST-LINK reads and writes longer than one chunk used the wrong address for every chunk after the first |
+| opi-hub workaround avoided | none |
+
+### OPI-ARMV6M-BKPT-TYPED-REFUSAL — ARMv6-M refuses a breakpoint address as typed
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `c0225832…` |
+| Purpose | An ARMv6-M core refused a hardware breakpoint at or above 0x2000_0000 with an untyped `ArmError::Other`, while ARMv7-M refuses the same address with `ArmError::UnsupportedBreakpointAddress`. A caller could not tell this refusal from any other failure without matching its text. ARMv6-M now returns the typed error too; the check and the moment it refuses, before any register write, are unchanged. |
+| Files | `probe-rs/src/architecture/arm/core/armv6m.rs` (fix) and `changelog/fixed-armv6m-breakpoint-address-typed.md` |
+| Tests | none in the fork; the opi-hub worker's breakpoint refusal path covers it on a Cortex-M0 board |
+| Upstream issue/PR | none; fork-only hook, keep on every sync: the opi-hub worker classifies this error as a refused breakpoint that keeps the session |
+| Removal condition | remove when upstream's ARMv6-M breakpoint check returns `ArmError::UnsupportedBreakpointAddress` |
+| Kind | OPI hook: the worker needs a typed error to keep the session after a refused breakpoint |
+| opi-hub workaround avoided | matching the refusal by its message text |
+
+### OPI-CMSISDAP-LATE-STALE-INFO — replies from an earlier session are drained at open
+
+| Field | Value |
+| --- | --- |
+| Fork commit | tests `9718a422…`; the fix `1f407d3b…` was dropped when the base moved to `27677f283…` (2026-12-25) |
+| Purpose | Tests only on this base: replies an earlier session left queued are not read as the open's answers, and a stale packet size reply of another size is not taken as this probe's packet size. The fix for a stale `DAP_Info` reply that arrives after the first drain is gone: upstream removed the packet-size probe it fixed and asks the packet size once by design. |
+| Files | `probe-rs/src/probe/cmsisdap/mod.rs` (tests) |
+| Tests | the two `cmsisdap` unit tests `stale_replies_from_an_earlier_session_are_drained_when_the_probe_opens` and `a_stale_packet_size_reply_is_not_taken_as_the_packet_size` |
+| Upstream issue/PR | none |
+| Removal condition | remove when upstream carries tests for the drain at open |
+| Kind | tests for a probe-rs path OPI depends on: reopening a probe after a killed session |
+| opi-hub workaround avoided | none |
+
+### OPI-STM32G47X-256K-ALGORITHM — 256 KB STM32G47x parts use the size-aware algorithm
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `890a279c…` |
+| Purpose | The 256 KB STM32G471, G473 and G474 variants used the `stm32g47x-8x_256` algorithm, which erases the wrong pages in single-bank mode, cannot reach bank 2 in dual-bank mode and hides program errors. The 17 variants now use `stm32g47x-8x_512`, which reads the flash size and bank mode from the chip. The `stm32g47x-8x_256` block stays, unused. |
+| Files | `probe-rs/targets/STM32G4_Series.yaml`, `changelog/fixed-stm32g47x-256kb-algorithm.md` |
+| Tests | the `probe-rs` config tests; a flash with verify on an STM32G474RE board |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base points these variants at an algorithm that handles both bank modes |
+| Kind | probe-rs target data defect (found by OPI) |
+| opi-hub workaround avoided | none |
+| Known limit | in dual-bank mode these parts have no flash at 0x08020000-0x0803FFFF while the variant memory map is one piece: a program there fails, but an erase there erases the matching bank 2 pages and reports success |
+
+## Patch history
+
+Patches the fork carried on an earlier base and dropped, because the new base
+carries the same change upstream or by the maintainers' decision (each says
+which). Each keeps its record.
+
+### OPI-STLINK-WAIT-NO-LAST-SLEEP — ST-LINK WAIT retry ends without a last sleep
+
+Dropped when the base moved to `27677f283…` (2026-12-25), by the maintainers' decision; upstream does not carry it.
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `b6b463a2…` |
+| Purpose | The WAIT retry sleeps only between attempts, so a transfer that stays in WAIT fails about 410 ms sooner. |
+| Files | `probe-rs/src/probe/stlink/mod.rs`, `changelog/fixed-stlink-wait-retry-no-last-sleep.md` |
+| Tests | the `stlink` unit tests `the_wait_backoff_doubles_and_ends_before_the_last_attempt` (the sleep schedule, none after the last attempt), `a_wait_on_every_attempt_retries_the_attempt_count_then_fails` (the attempt count) and `a_wait_then_ok_calls_twice_and_returns_the_ok` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base drops the last sleep |
+| Kind | probe-rs inefficiency (found by OPI): the WAIT retry slept once more after its last attempt |
+| opi-hub workaround avoided | none |
+
+### OPI-RTT-SCAN-VALIDATE — an RTT scan validates every ID it finds
+
+Dropped when the base moved to `27677f283…` (2026-12-25), by the maintainers' decision; the upstream pull request was closed unmerged.
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `f8bce8ab…`, `09591851…` |
+| Purpose | An RTT attach over a scanned range took the first RTT ID and gave up on it, so a stale ID before the live block hid it, and a failed range read looked like no block. It now validates each ID, skips one that fails (keeping the first error), answers two valid blocks as ambiguous and returns a failed range read as a probe error. An ID whose control block would end past its RAM region is skipped too, not a probe error. |
+| Files | `probe-rs/src/rtt.rs`, `probe-rs/src/rtt/scan_tests.rs`, `changelog/fixed-rtt-scan-validates-every-control-block.md` and `changelog/fixed-rtt-scan-control-block-past-ram-end.md` |
+| Tests | the `rtt::scan_tests` unit tests (`a_stale_id_before_the_live_block_is_skipped`, `two_valid_blocks_in_one_range_are_ambiguous`, `a_stale_id_whose_channel_table_passes_ram_end_is_skipped`, `a_block_ending_at_ram_end_validates` and the rest) |
+| Upstream issue/PR | none |
+| Removal condition | remove when upstream validates every ID a range scan finds |
+| Kind | probe-rs defect (found by OPI): a stale ID or a failed read hid the live block |
+| opi-hub workaround avoided | hub-side validation of each block a scan step answers |
+
 ### OPI-UNWIND-STACK-REALIGN — skip the realignment word of an exception frame
+
+Dropped when the base moved to `27677f283…` (2026-12-25): upstream `d0896a327…` is an ancestor of the base.
 
 | Field | Value |
 | --- | --- |
@@ -425,20 +601,9 @@ No other core file differs for this change; it is additive and defaults to
 | Kind | probe-rs defect (found by OPI): wrong stack pointer after a realigned exception frame |
 | opi-hub workaround avoided | none |
 
-### OPI-SEMIHOSTING-CALL-AFTER-RUN — forget a semihosting call once the core runs
-
-| Field | Value |
-| --- | --- |
-| Fork commit | `68df3e12…` |
-| Purpose | A decoded semihosting call was kept until the core's own `step()` or `reset()`. When the core ran on without them, for example through a target reset, or after a write to the program counter and a run, the next halt reported the old call again: the debugger saw a call or an exit that the target never made. The status of a running core now forgets the call, and a halt reuses a kept call only at the program counter it was decoded at; at another address the call is decoded again. A step's own status polls do not forget the call, because the step can halt at the same `BKPT` again. ARMv7-A/R and RISC-V cores follow the same rule. A core that restarts and halts at the same program counter within one status poll is still not told apart. |
-| Files | `probe-rs/src/architecture/arm/core/{armv6m.rs, armv7m.rs, armv8m.rs, armv7ar.rs, cortex_m.rs, mod.rs}`, `probe-rs/src/architecture/riscv/mod.rs`, `probe-rs/src/architecture/arm/core/cortex_m/tests/{semihosting_cache.rs, simulated_core.rs}` (tests) and `changelog/fixed-semihosting-call-after-run.md` |
-| Tests | the `probe-rs` unit tests `a_call_is_forgotten_once_the_core_is_seen_not_halted`, `a_breakpoint_at_another_address_is_not_the_kept_call`, `a_call_still_halted_on_is_decoded_once`, `a_step_past_a_call_does_not_decode_it_again` and `armv7a_running_core_forgets_the_halt`; on an STM32H743, a reproduction of a GDB load and continue after a semihosting exit no longer reports the old exit |
-| Upstream issue/PR | port of upstream commit `8dac9151…` of the open upstream PR #4886 (cache part only) |
-| Removal condition | remove when upstream merges PR #4886 or an equal fix and the fork rebases onto it |
-| Kind | probe-rs defect (also fixed upstream, not merged): a stale semihosting call was reported after the core ran on |
-| opi-hub workaround avoided | a limit in the text of the semihosting console that OPI is adding (a GDB load and continue could report the old exit) |
-
 ### OPI-MEMMANAGE-CAUSE — name the cause of a MemManage fault
+
+Dropped when the base moved to `27677f283…` (2026-12-25): upstream `8963cb8a7…` is an ancestor of the base.
 
 | Field | Value |
 | --- | --- |
@@ -453,6 +618,8 @@ No other core file differs for this change; it is additive and defaults to
 
 ### OPI-UNWIND-PROCESS-STACK — read an exception frame on the process stack from PSP
 
+Dropped when the base moved to `27677f283…` (2026-12-25): upstream `3163adc12…` is an ancestor of the base.
+
 | Field | Value |
 | --- | --- |
 | Fork commit | `82c61739…` |
@@ -463,76 +630,6 @@ No other core file differs for this change; it is additive and defaults to
 | Removal condition | remove when upstream's ARMv6-M and ARMv7-M unwinder reads a PSP frame from PSP |
 | Kind | probe-rs defect (found by OPI): wrong interrupted function and callers for an exception taken from a PSP thread |
 | opi-hub workaround avoided | none |
-
-### OPI-STLINK-ALIGNMENT-ERROR — an unaligned ST-LINK access fails as not aligned
-
-| Field | Value |
-| --- | --- |
-| Fork commit | `482d0d72…` |
-| Purpose | The `MemoryInterface` docs say an unaligned 16-bit or 32-bit access fails with `Error::MemoryNotAligned`. The ST-LINK probe returned its own `UnalignedAddress` error instead, so callers that match on `MemoryNotAligned` missed it. The four ST-LINK memory calls now refuse an unaligned address with the alignment error before any USB traffic. `StlinkError::UnalignedAddress` stays for the public API. |
-| Files | `probe-rs/src/probe/stlink/mod.rs` (fix and tests) and `changelog/fixed-stlink-unaligned-access-error.md` |
-| Tests | the `probe-rs` unit test `an_unaligned_access_is_refused_as_not_aligned_before_any_command` |
-| Upstream issue/PR | none (a fix is drafted for upstream, not sent) |
-| Removal condition | remove when upstream's ST-LINK probe returns `MemoryNotAligned` for an unaligned access |
-| Kind | probe-rs defect (found by OPI): an unaligned ST-LINK access failed with a probe-specific error, not the one the trait names |
-| opi-hub workaround avoided | none |
-
-### OPI-SEMIHOSTING-UNALIGNED-BLOCK — a refused unaligned block pointer decodes as unknown
-
-| Field | Value |
-| --- | --- |
-| Fork commit | `155ba566…` |
-| Purpose | A semihosting call whose parameter block pointer the memory layer refuses as unaligned made the status read fail, so a host could not read the core state at that call, such as a program that ended with an exit call. On Cortex-M through the shared debug port interface or ST-LINK, such a call now decodes as an unknown call, writes -1 to r0 and logs a warning. A failed read of an aligned block is still an error. Armv7-A, Armv7-R and RISC-V still fail. |
-| Files | `probe-rs/src/semihosting.rs` (fix and tests), `probe-rs/src/architecture/arm/core/mock.rs` (tests) and `changelog/fixed-semihosting-unaligned-block-pointer.md` |
-| Tests | the `probe-rs` unit tests `an_unaligned_word_block_refused_as_not_aligned_is_unknown_with_r0_failed`, `status_at_an_exit_call_whose_block_is_refused_is_an_unknown_call` and `a_failed_read_of_an_aligned_block_is_an_error` |
-| Upstream issue/PR | none (a fix is drafted for upstream, not sent) |
-| Removal condition | remove when upstream decodes a semihosting call with a refused unaligned block pointer without failing the status read |
-| Kind | probe-rs defect (found by OPI): a status read at such a call failed, so a detach after a semihosting exit reported an uncertain target state |
-| opi-hub workaround avoided | none |
-
-### OPI-STLINK-HALFWORD-CHUNK-ADDRESS — 16-bit ST-LINK chunks at the right address
-
-| Field | Value |
-| --- | --- |
-| Fork commit | `1e921e74…` |
-| Purpose | A 16-bit ST-LINK read longer than one chunk read its second chunk at half the right offset, because the step counted halfwords where the address counts bytes, so it returned part of the first chunk again. A 16-bit write longer than one chunk stepped by the maximum write length instead of the chunk length, so it wrote past the range asked for. The read now steps by the bytes of a full chunk and the write by the full chunk size, as the 8-bit and 32-bit paths do. |
-| Files | `probe-rs/src/probe/stlink/mod.rs` (fix), `smoke-tester/src/tests.rs` (a 200-halfword read and write case in `test_memory_access`) and `changelog/fixed-stlink-16bit-chunk-address.md` |
-| Tests | the smoke-tester case in `test_memory_access` (200 halfwords, more than one chunk on ST-LINK V2 and V3), run on an ST-LINK V2-1 with an STM32L432: it fails before the fix and passes after |
-| Upstream issue/PR | none (a fix is drafted for upstream, not sent) |
-| Removal condition | remove when upstream's ST-LINK 16-bit read and write step their chunk addresses by the chunk size in bytes |
-| Kind | probe-rs defect (found by OPI): 16-bit ST-LINK reads and writes longer than one chunk used the wrong address for every chunk after the first |
-| opi-hub workaround avoided | none |
-
-### OPI-ARMV6M-BKPT-TYPED-REFUSAL — ARMv6-M refuses a breakpoint address as typed
-
-| Field | Value |
-| --- | --- |
-| Fork commit | `3c74ae57…` |
-| Purpose | An ARMv6-M core refused a hardware breakpoint at or above 0x2000_0000 with an untyped `ArmError::Other`, while ARMv7-M refuses the same address with `ArmError::UnsupportedBreakpointAddress`. A caller could not tell this refusal from any other failure without matching its text. ARMv6-M now returns the typed error too; the check and the moment it refuses, before any register write, are unchanged. |
-| Files | `probe-rs/src/architecture/arm/core/armv6m.rs` (fix) and `changelog/fixed-armv6m-breakpoint-address-typed.md` |
-| Tests | none in the fork; the opi-hub worker's breakpoint refusal path covers it on a Cortex-M0 board |
-| Upstream issue/PR | none; fork-only hook, keep on every sync: the opi-hub worker classifies this error as a refused breakpoint that keeps the session |
-| Removal condition | remove when upstream's ARMv6-M breakpoint check returns `ArmError::UnsupportedBreakpointAddress` |
-| Kind | OPI hook: the worker needs a typed error to keep the session after a refused breakpoint |
-| opi-hub workaround avoided | matching the refusal by its message text |
-
-### OPI-CMSISDAP-LATE-STALE-INFO — ignore a late stale DAP_Info reply at open
-
-| Field | Value |
-| --- | --- |
-| Fork commit | `1f407d3b…`; tests `297c4080…` |
-| Purpose | Opening a CMSIS-DAP probe no longer takes a stale `DAP_Info` reply that arrives after the first drain as its own: the packet size and capabilities replies are checked against the request, and a backlog is caught by the host status check. |
-| Files | `probe-rs/src/probe/cmsisdap/{mod.rs, commands/mod.rs}` and `changelog/fixed-cmsisdap-late-stale-info-reply.md` |
-| Tests | the three `cmsisdap` fake-probe unit tests: `a_late_stale_capabilities_reply_at_open_is_not_taken_as_an_answer`, `a_late_stale_packet_size_reply_at_open_is_not_taken_as_the_size`, `a_late_stale_info_backlog_at_open_is_caught_by_the_host_status_check`; and the three open-time stale reply tests `stale_replies_from_an_earlier_session_are_drained_when_the_probe_opens`, `a_stale_packet_size_reply_is_not_taken_as_the_packet_size`, `a_late_stale_transfer_reply_at_open_is_cleared_and_the_open_succeeds` |
-| Upstream issue/PR | none |
-| Removal condition | remove when the production base ignores a late stale `DAP_Info` reply at open |
-| Kind | probe-rs bug (found by OPI): a stale reply at open failed the open or set a wrong packet size |
-| opi-hub workaround avoided | none |
-
-## Patch history
-
-Patches the fork carried on an earlier base and dropped because the new base
-carries the same change upstream. Each keeps its record.
 
 ### OPI-CORTEXM-DFSR-CLEAR — Cortex-M clears DFSR at every halt release
 
@@ -625,10 +722,12 @@ Dropped when the base moved to `0da5ec5c…` (2026-11-09): upstream `9504696b…
 
 ## Upstream base verification
 
-The pinned base `92325c7a4ec8a9141ba00a03438b055608628135` is an exact upstream master commit.
-It was fetched by its full hash from the official
-upstream remote and checked reachable from that remote's `master` (the
-updater's `--approved-rev` run, verdict `on_master`).
+The pinned base `27677f28349a7795c54a647a6d9f043bbfeced74` is an exact upstream master commit.
+It was fetched from the official upstream remote, where it was the tip of
+`master` (`git ls-remote upstream refs/heads/master`). The previous base
+`92325c7a4ec8a9141ba00a03438b055608628135` was checked reachable from that
+remote's `master` the same way (the updater's `--approved-rev` run, verdict
+`on_master`).
 
 The previous base was the annotated, SSH-signed upstream tag `v0.32.0`:
 
@@ -667,5 +766,5 @@ its approval recorded, before the base moves.
   because the xtask spawn guard keeps process spawning out of the Rust
   workspace tools. Moving the pin and reviewing the target changes follow the
   maintainers' maintenance steps; the moves to `0da5ec5c…` and `92325c7a4…` ran
-  them by hand.
+  them by hand, and the move to `27677f283…` was cherry-picked on a new branch.
 - No synthetic update rehearsal is claimed.

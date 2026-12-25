@@ -181,6 +181,7 @@ allow = [
     "pkg-config",
     "portable-atomic",
     "portable-atomic-util",
+    "postcard",
     "powerfmt",
     "ppv-lite86",
     "probe-rs",

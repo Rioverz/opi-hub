@@ -109,7 +109,7 @@ One write takes only what fits in the target's buffer. `bytes_written` may be le
 
 ## Build from source
 
-You need Git, so Cargo can fetch its pinned git dependencies, and Rust. `rust-toolchain.toml` pins Rust 1.95.0 with clippy and rustfmt; rustup installs it on first use.
+You need Git, so Cargo can fetch its pinned git dependencies, and Rust. `rust-toolchain.toml` pins Rust 1.96.0 with clippy and rustfmt; rustup installs it on first use.
 
 ```console
 $ cargo fetch --locked      # once; the checks run offline

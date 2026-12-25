@@ -19,11 +19,14 @@ use opi_protocol::{
 };
 use opi_target_catalog::algorithm_covers_region;
 use opi_worker_runtime::stderr_line;
-use probe_rs::config::{FlashProperties, MemoryRegion, NvmRegion, RawFlashAlgorithm, Target};
+use probe_rs::config::{
+    FlashProperties, MemoryRegion, NvmRegion, RawFlashAlgorithm, Registry, Target,
+};
 use probe_rs::flashing::{
     BinLoader, BinOptions, DownloadOptions, ElfLoader, ElfOptions, EraseOptions, FileDownloadError,
     FlashError, FlashLoader, FlashProgress, HexLoader, build_loader,
 };
+use probe_rs::meta::ImageChipError;
 use probe_rs::{CoreType, MemoryInterface, Session};
 
 use crate::failure::{
@@ -727,6 +730,7 @@ pub(crate) struct LoadedImage {
 ///   `invalid_image_encoding`: runs not matching the file or format
 pub(crate) fn image_loader(
     session: &mut Session,
+    registry: &Registry,
     image: &ProgramImage<'_>,
 ) -> Result<LoadedImage, Box<WorkerReply>> {
     if !image.skip_sections.is_empty() && image.format != ImageFormat::Elf {
@@ -757,6 +761,7 @@ pub(crate) fn image_loader(
             probed(|| {
                 build_loader(
                     session,
+                    registry,
                     path,
                     BinLoader(BinOptions {
                         base_address: image.base_address,
@@ -773,9 +778,9 @@ pub(crate) fn image_loader(
             let options = ElfOptions {
                 skip_sections: image.skip_sections.to_vec(),
             };
-            probed(|| build_loader(session, path, ElfLoader(options), None))
+            probed(|| build_loader(session, registry, path, ElfLoader(options), None))
         }
-        ImageFormat::Hex => probed(|| build_loader(session, path, HexLoader, None)),
+        ImageFormat::Hex => probed(|| build_loader(session, registry, path, HexLoader, None)),
     };
     loaded
         .map(|loader| LoadedImage {
@@ -896,14 +901,36 @@ pub(crate) fn load_refusal(failure: &FileDownloadError) -> WorkerReply {
         | FileDownloadError::Flash(FlashError::DataOverlaps { .. }) => {
             error(WorkerErrorCode::InvalidImageEncoding, failure, Known)
         }
+        // Chip check against the attach registry, before any probe I/O
+        FileDownloadError::ImageChip(refusal) => error_text(
+            WorkerErrorCode::FlashFailed,
+            image_chip_text(refusal),
+            Known,
+        ),
         // Not known harmless (flash_failed, Uncertain)
         FileDownloadError::Flash(_)
         | FileDownloadError::ImageFormatSpecific { .. }
         | FileDownloadError::IncompatibleImage { .. }
-        | FileDownloadError::IncompatibleImageChip { .. }
         | FileDownloadError::Other(_) => {
             error_or_loss(WorkerErrorCode::FlashFailed, failure, Uncertain)
         }
+    }
+}
+
+// Image chip refusal in OPI's words (the engine's text names no chip)
+fn image_chip_text(refusal: &ImageChipError) -> String {
+    match refusal {
+        ImageChipError::Mismatch { target, image_chip } => {
+            format!("the image is built for {image_chip}, but the target is {target}")
+        }
+        ImageChipError::VariantMismatch { target, image_chip } => format!(
+            "the image is built for {image_chip}, but the target is {target}; \
+             attach with target {image_chip} if the image is right for this chip"
+        ),
+        ImageChipError::Registry(registry) => format!(
+            "the image's chip could not be checked against the target: {}",
+            chain_message(registry)
+        ),
     }
 }
 

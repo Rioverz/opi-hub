@@ -50,9 +50,9 @@ getrandom = "0.3.4"
 log = "0.4.34"
 nusb = "0.2.7"
 object = { version = "0.39.1", default-features = false, features = ["read_core", "elf", "std"] }
-probe-rs = { git = "https://github.com/Rioverz/opi-engine", rev = "3c74ae57b0ac701de2110d80112b548d0e2e6f53", version = "=0.32.0" }
-probe-rs-debug = { git = "https://github.com/Rioverz/opi-engine", rev = "3c74ae57b0ac701de2110d80112b548d0e2e6f53" }
-probe-rs-gdb = { git = "https://github.com/Rioverz/opi-engine", rev = "3c74ae57b0ac701de2110d80112b548d0e2e6f53" }
+probe-rs = { git = "https://github.com/Rioverz/opi-engine", rev = "890a279cff84379988b308ce7516cda53f712604", version = "=0.32.0" }
+probe-rs-debug = { git = "https://github.com/Rioverz/opi-engine", rev = "890a279cff84379988b308ce7516cda53f712604" }
+probe-rs-gdb = { git = "https://github.com/Rioverz/opi-engine", rev = "890a279cff84379988b308ce7516cda53f712604" }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 # opi-hub identity key and certificate (ring backend only)
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
@@ -75,7 +75,7 @@ yaml_serde = "0.10.7"
 
 # Upstream probe-rs commit under the fork above, ignored by Cargo
 [workspace.metadata.probe-rs-fork]
-upstream-revision = "92325c7a4ec8a9141ba00a03438b055608628135"
+upstream-revision = "27677f28349a7795c54a647a6d9f043bbfeced74"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
