@@ -224,6 +224,7 @@ reason_words! {
     /// Probe another holder has (-32015 from target.resolve)
     ProbeHeldWord {
         ProbeInSession => "probe_in_session",
+        ProbeReleasing => "probe_releasing",
         ProbeReserved => "probe_reserved",
     }
 }
@@ -238,6 +239,7 @@ reason_words! {
         OperationInFlight => "operation_in_flight",
         ProbeInSession => "probe_in_session",
         ProbeMismatch => "probe_mismatch",
+        ProbeReleasing => "probe_releasing",
         ProbeReserved => "probe_reserved",
         ReservationsExhausted => "reservations_exhausted",
         RttChannelMissing => "rtt_channel_missing",
@@ -569,10 +571,13 @@ impl ErrorReason {
                 HubStateReason::FlashInProgress
                 | HubStateReason::ObserverReadInFlight
                 | HubStateReason::OperationInFlight
+                | HubStateReason::ProbeReleasing
                 | HubStateReason::ProbeReserved
                 | HubStateReason::StatusInFlight,
             )
-            | Self::ProbeHeld(ProbeHeldWord::ProbeReserved) => ErrorAction::RetryLater,
+            | Self::ProbeHeld(ProbeHeldWord::ProbeReleasing | ProbeHeldWord::ProbeReserved) => {
+                ErrorAction::RetryLater
+            }
             Self::WorkerCrashed { changes_target, .. } => {
                 if changes_target {
                     ErrorAction::CheckTarget
@@ -705,6 +710,7 @@ impl ErrorReason {
                 | HubStateReason::ObserverReadInFlight
                 | HubStateReason::OperationInFlight
                 | HubStateReason::ProbeInSession
+                | HubStateReason::ProbeReleasing
                 | HubStateReason::ProbeReserved
                 | HubStateReason::ReservationsExhausted
                 | HubStateReason::RttNotSubscribed
@@ -783,6 +789,11 @@ impl ErrorReason {
                 ),
             )
             | Self::WorkerFlashGate
+            // The busy probe's selector
+            | Self::Setup {
+                fault: SetupFault::BusyDevice,
+                ..
+            }
             | Self::CapabilityUnavailable(CapabilityWord::NoFlashStep) => DETAIL,
             Self::ProbeNeedsReplug => &[("probe", true), ("detail", false)],
             Self::FlashGate(FlashGateReason::UserFileCheckFailed) => {

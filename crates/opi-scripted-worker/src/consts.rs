@@ -75,6 +75,8 @@ pub(crate) const PROGRESS_STEPS: u64 = 20;
 pub(crate) const HOLD_REATTACH_LIMIT: Duration = Duration::from_secs(30);
 // Hold-progress limit (below 6 s idle deadline, so test fails first)
 pub(crate) const HOLD_PROGRESS_LIMIT: Duration = Duration::from_secs(2);
+// Slow-detach Detach answer delay (a client can leave meanwhile)
+pub(crate) const SLOW_DETACH: Duration = Duration::from_millis(500);
 // Slow-shutdown release delay before shutdown answer
 pub(crate) const SLOW_SHUTDOWN: Duration = Duration::from_millis(1500);
 // Discover-hang run time (past 5 s opi-hub deadline, so a miss fails)

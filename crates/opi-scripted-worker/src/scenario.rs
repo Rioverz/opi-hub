@@ -7,6 +7,8 @@ pub(super) enum Scenario {
     // Locked chip: every attach answers target_locked
     AttachLocked,
     BlockOnDetach,
+    // Detach never answers, Shutdown ignored as in ignore-shutdown
+    BlockOnDetachIgnoreShutdown,
     Crash,
     CrashAfterProgress,
     CrashOnDetach,
@@ -95,6 +97,8 @@ pub(super) enum Scenario {
     /// Main flash plus a second flash region outside boot flash
     SecondFlashRegion,
     SlowCore,
+    // Detach answered after SLOW_DETACH
+    SlowDetach,
     /// Shutdown answered at once, the process exits late
     SlowExit,
     SlowHello,
@@ -137,7 +141,7 @@ pub(super) enum Scenario {
 }
 
 impl Scenario {
-    pub(super) const ALL: [Scenario; 116] = [
+    pub(super) const ALL: [Scenario; 118] = [
         Self::AttachBlockOnce,
         Self::BlockOnDetach,
         Self::Crash,
@@ -254,6 +258,8 @@ impl Scenario {
         Self::CrashOnReadReattachFailsTwice,
         Self::SemihostingConsole,
         Self::SemihostingRdimon,
+        Self::SlowDetach,
+        Self::BlockOnDetachIgnoreShutdown,
     ];
 
     // Command-line name (kebab-case, only place names are written)
@@ -269,6 +275,8 @@ impl Scenario {
             Self::VerifyProgressPastIdle => "verify-progress-past-idle",
             Self::StallInVerify => "stall-in-verify",
             Self::BlockOnDetach => "block-on-detach",
+            Self::BlockOnDetachIgnoreShutdown => "block-on-detach-ignore-shutdown",
+            Self::SlowDetach => "slow-detach",
             Self::Crash => "crash",
             Self::CrashAfterProgress => "crash-after-progress",
             Self::CrashOnDetach => "crash-on-detach",

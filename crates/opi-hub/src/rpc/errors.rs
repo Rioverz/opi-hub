@@ -119,6 +119,9 @@ pub(super) fn session_error(error: &SessionError, method: Method) -> HubError {
         SessionError::Coordination(CoordinationError::Reserved) => {
             state_error(StateRefusal::ProbeReserved)
         }
+        SessionError::Coordination(CoordinationError::Releasing) => {
+            state_error(StateRefusal::ProbeReleasing)
+        }
         SessionError::Coordination(CoordinationError::UnknownProbe) => {
             state_error(StateRefusal::UnknownProbe)
         }
@@ -233,7 +236,7 @@ pub(super) fn discovery_error(error: &DiscoveryFailure, under: SetupCode) -> Hub
         }
         DiscoveryFailure::NoDevice => setup(SetupFault::NoDevice),
         DiscoveryFailure::Permission(_) => setup(SetupFault::Permission),
-        DiscoveryFailure::Busy(_) => setup(SetupFault::BusyDevice),
+        DiscoveryFailure::Busy(selector) => setup(SetupFault::BusyDevice).detail(selector.as_str()),
         DiscoveryFailure::Backend(_) => setup(SetupFault::Driver),
     }
 }

@@ -72,6 +72,26 @@ pub enum CoordinationError {
     ReservationsExhausted,
     #[error("the operating system random source gave no session id")]
     SessionIdUnavailable,
+    #[error("the last session's worker on this probe is still stopping")]
+    Releasing,
+}
+
+/// Stop a release hold still waits for
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleasePart {
+    /// The closer's stop of the session's worker
+    Stop,
+    /// The rebuild try that was in flight at the close
+    TryEnd,
+}
+
+// Probe of a closed session whose worker may still have it open
+// Ends when every stop it waits for has returned
+#[derive(Debug)]
+struct ReleaseHold {
+    session: SessionId,
+    stop: bool,
+    try_end: bool,
 }
 
 // Issued once per coordinator, never reused
@@ -110,6 +130,8 @@ pub struct ProbeCoordinator {
     probes: HashMap<String, ProbeSession>,
     // Probes held without session (e.g. identification), by reservation
     reserved: HashMap<String, ReservationId>,
+    // Probes of closed sessions until their workers stopped
+    releasing: HashMap<String, ReleaseHold>,
     last_reservation: u64,
 }
 
@@ -125,6 +147,7 @@ impl ProbeCoordinator {
             ids,
             probes: HashMap::new(),
             reserved: HashMap::new(),
+            releasing: HashMap::new(),
             last_reservation: 0,
         }
     }
@@ -135,6 +158,8 @@ impl ProbeCoordinator {
             Err(CoordinationError::AlreadyAttached)
         } else if self.reserved.contains_key(probe_key) {
             Err(CoordinationError::Reserved)
+        } else if self.releasing.contains_key(probe_key) {
+            Err(CoordinationError::Releasing)
         } else {
             Ok(())
         }
@@ -158,12 +183,13 @@ impl ProbeCoordinator {
         })
     }
 
-    /// Probes held by session or reservation (each once)
+    /// Probes held by session, reservation or release hold (each once)
     pub fn held_selectors(&self) -> Vec<String> {
         let mut held: Vec<_> = self
             .probes
             .keys()
             .chain(self.reserved.keys())
+            .chain(self.releasing.keys())
             .cloned()
             .collect();
         held.sort();
@@ -237,6 +263,51 @@ impl ProbeCoordinator {
     /// End probe session and drop its queue
     pub fn remove_session(&mut self, probe_key: &str) -> Option<SessionId> {
         self.probes.remove(probe_key).map(|session| session.id)
+    }
+
+    /// Turn a session's claim into a release hold (probe never free)
+    ///
+    /// No change when the claim no longer names this session
+    pub(crate) fn begin_release(&mut self, probe_key: &str, session: SessionId, try_end: bool) {
+        if self.session_for_probe(probe_key) != Some(session) {
+            return;
+        }
+        self.probes.remove(probe_key);
+        let hold = ReleaseHold {
+            session,
+            stop: true,
+            try_end,
+        };
+        self.releasing.insert(probe_key.to_owned(), hold);
+    }
+
+    /// One stop of a session's release hold returned
+    ///
+    ///   return: true when this ended the hold (probe free)
+    pub(crate) fn end_release(&mut self, session: SessionId, part: ReleasePart) -> bool {
+        let Some(probe_key) = self.release_of(session) else {
+            return false;
+        };
+        let Some(hold) = self.releasing.get_mut(&probe_key) else {
+            return false;
+        };
+        match part {
+            ReleasePart::Stop => hold.stop = false,
+            ReleasePart::TryEnd => hold.try_end = false,
+        }
+        if hold.stop || hold.try_end {
+            return false;
+        }
+        self.releasing.remove(&probe_key);
+        true
+    }
+
+    /// Probe a session's release hold keeps (None once it ended)
+    pub(crate) fn release_of(&self, session: SessionId) -> Option<String> {
+        self.releasing
+            .iter()
+            .find(|(_, hold)| hold.session == session)
+            .map(|(probe_key, _)| probe_key.clone())
     }
 
     pub(crate) fn session_for_probe(&self, probe_key: &str) -> Option<SessionId> {

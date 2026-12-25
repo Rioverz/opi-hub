@@ -4770,6 +4770,15 @@ fn close_without_worker_frees_a_recovering_or_lost_session() {
         assert_eq!(hub.workers.script().commands().len(), sent);
         assert!(hub.snapshots().is_empty());
         assert_eq!(hub.leases.hold(session), None);
+        // Held until the closer's stop and the try in flight both end
+        for part in [crate::ReleasePart::Stop, crate::ReleasePart::TryEnd] {
+            assert_eq!(
+                test_driver::reserve_probe(&mut hub, "a").unwrap_err(),
+                SessionError::Coordination(CoordinationError::Releasing),
+                "{part:?}"
+            );
+            hub.end_release(session, part);
+        }
         let freed = test_driver::reserve_probe(&mut hub, "a").unwrap();
         assert!(hub.release_probe(freed));
         assert_eq!(

@@ -2334,7 +2334,7 @@
           "type": "object"
         }
       },
-      "summary": "List every open session with its status. A detached session stays listed as a read-only record until session.detach, a new session on its probe or opi-hub stop, and holds no probe once its worker is stopped."
+      "summary": "List every open session with its status. A detached session stays listed as a read-only record until session.detach, a new session on its probe or opi-hub stop, and holds no probe once its worker is stopped. A closed session leaves the list at once; when its worker did not confirm the release, its probe stays held until the worker has stopped, and an attach on it meanwhile fails probe_releasing (retry later)."
     },
     {
       "errors": [
@@ -5647,7 +5647,12 @@
         },
         {
           "action": "fix_setup",
-          "members": [],
+          "members": [
+            {
+              "name": "detail",
+              "required": false
+            }
+          ],
           "reason": "busy_device",
           "uncertainty": "false"
         },
@@ -6204,6 +6209,27 @@
               },
               "code": {
                 "const": "probe_open_failed"
+              },
+              "target_state_uncertain": {
+                "const": false
+              }
+            },
+            "required": [
+              "code",
+              "action",
+              "target_state_uncertain"
+            ]
+          },
+          {
+            "properties": {
+              "action": {
+                "const": "retry_later"
+              },
+              "code": {
+                "const": "probe_releasing"
+              },
+              "origin": {
+                "const": "hub"
               },
               "target_state_uncertain": {
                 "const": false
@@ -7037,6 +7063,13 @@
           "action": "retry_later",
           "members": [],
           "origin": "hub",
+          "reason": "probe_releasing",
+          "uncertainty": "false"
+        },
+        {
+          "action": "retry_later",
+          "members": [],
+          "origin": "hub",
           "reason": "probe_reserved",
           "uncertainty": "false"
         },
@@ -7625,6 +7658,24 @@
               },
               "code": {
                 "const": "probe_in_session"
+              },
+              "target_state_uncertain": {
+                "const": false
+              }
+            },
+            "required": [
+              "code",
+              "action",
+              "target_state_uncertain"
+            ]
+          },
+          {
+            "properties": {
+              "action": {
+                "const": "retry_later"
+              },
+              "code": {
+                "const": "probe_releasing"
               },
               "target_state_uncertain": {
                 "const": false
@@ -8424,7 +8475,12 @@
         },
         {
           "action": "fix_setup",
-          "members": [],
+          "members": [
+            {
+              "name": "detail",
+              "required": false
+            }
+          ],
           "reason": "busy_device",
           "uncertainty": "false"
         },
@@ -8449,6 +8505,12 @@
           "action": "fix_request",
           "members": [],
           "reason": "probe_in_session",
+          "uncertainty": "false"
+        },
+        {
+          "action": "retry_later",
+          "members": [],
+          "reason": "probe_releasing",
           "uncertainty": "false"
         },
         {

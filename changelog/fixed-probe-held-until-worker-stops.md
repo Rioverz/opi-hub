@@ -1,0 +1,1 @@
+A probe now stays in use until the worker of a closed or recovering session has let go of it, so an attach in that time gets the new `probe_releasing` reason (try again shortly) instead of `busy_device`. A `busy_device` refusal now says the probe is open in another program or not accessible to this user, and names the probe in `detail`.

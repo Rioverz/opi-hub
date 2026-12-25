@@ -65,7 +65,7 @@ pub use worker::{COLD_START_BUDGET, SupervisorConfig, WorkerError, WorkerSupervi
 
 // Crate-internal names (not library interface)
 pub(crate) use coordinator::{
-    CoordinationError, ProbeCoordinator, ProbeReservation, QueuedOperation, SessionId,
+    CoordinationError, ProbeCoordinator, ProbeReservation, QueuedOperation, ReleasePart, SessionId,
 };
 pub(crate) use opi_target_catalog::Transport;
 pub(crate) use ownership::{ConnectionCredential, ConnectionId, LeaseError, LeaseTable};

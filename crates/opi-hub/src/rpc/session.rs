@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::QueuedOperation;
 use crate::action_log::{ActionLine, Event, Outcome, Reason};
 use crate::sessions::{
-    HubAccess, MAX_FORCE_REASON_BYTES, RebuildDoor, log_if_closed, shut_down_closing,
+    HubAccess, MAX_FORCE_REASON_BYTES, RebuildDoor, log_if_closed, stop_closing,
 };
 
 use super::*;
@@ -43,10 +43,10 @@ pub(super) fn execute_detach(
     let pending = loop {
         match hub.with(|h| h.close_without_worker(session, credential)) {
             Err(error) => return session_reply(id, &error, Method::SessionDetach),
-            Ok(Some((operation_id, worker, reason))) => {
+            Ok(Some((operation_id, closing, reason))) => {
                 // A record has its worker stopped when its rebuild failed
-                if let Some(worker) = worker {
-                    let _ = shut_down_closing(hub, &worker);
+                if let Some(closing) = closing {
+                    let _ = stop_closing(hub, closing);
                 }
                 let result = detach_result(
                     operation_id,
@@ -99,27 +99,48 @@ pub(super) fn execute_detach(
             TargetStateKnowledge::Uncertain,
         )
     };
+    // Only a Detached reply renders, so Ok means the worker let go
+    let confirmed = rendered.is_ok();
     let rendered = rendered.unwrap_or_else(|error| unknown(detach_reason(&error)));
     let (result, closed) = hub.with(|h| {
         let mut result = rendered;
         // Rebuild under detach or session closed elsewhere (outcome unknown)
-        if h.complete_command(session, pending, CommandOutcome::Succeeded(None))
-            .is_err()
-        {
+        let completed = h
+            .complete_command(session, pending, CommandOutcome::Succeeded(None))
+            .is_ok();
+        if !completed {
             result = unknown(DetachResultReason::CommandOutcomeUnknown);
         }
-        let closed = h.close_session(session);
+        let closed = h.close_releasing(session);
         if closed.is_err() {
             result = unknown(DetachResultReason::CommandOutcomeUnknown);
+        }
+        // Release confirmed: probe freed with the session, no hold
+        if confirmed && completed && closed.is_ok() {
+            h.end_release(session, crate::ReleasePart::Stop);
         }
         (result, closed.ok())
     });
     // Worker stopped outside the lock
     // Also stops a worker restarted after crash or timeout
-    if let Some(worker) = closed {
-        let _ = shut_down_closing(hub, &worker);
+    if let Some(closing) = closed {
+        let _ = stop_closing(hub, closing);
     }
     RpcResponse::success(id, result)
+}
+
+// Poll step of a detach waiting for its probe's release hold
+const RELEASE_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// Wait until a closed session's release hold ended, one stop at most
+///
+/// A recovering detach waits here for the rebuild try in flight
+/// Past the bound the hold stays and an attach gets `probe_releasing`
+pub(super) fn wait_released(state: &RpcState, session: SessionId, since: std::time::Instant) {
+    let until = since + state.bounds.worker_stop();
+    while state.lock().hub.release_held(session) && std::time::Instant::now() < until {
+        std::thread::sleep(RELEASE_POLL);
+    }
 }
 
 // session.status (ask named session worker for status first)

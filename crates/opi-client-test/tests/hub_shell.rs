@@ -13632,8 +13632,116 @@ async fn a_detach_whose_client_leaves_still_releases_the_session() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    // Detach unanswered: the probe stays releasing until the worker stopped
+    loop {
+        let reattached = attach(&mut other, serde_json::json!({})).await;
+        let Some(error) = reattached.error else {
+            assert!(reattached.result.is_some(), "{reattached:?}");
+            break;
+        };
+        assert_eq!(error.code, -32012, "{error:?}");
+        assert_eq!(error.data.unwrap()["code"], "probe_releasing");
+        assert!(
+            started.elapsed() < 2 * CANCELLATION_BOUND,
+            "the probe outlived its detach"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+// Row a2: the client leaves while the worker answers its detach late;
+// the answered release frees the probe for the next attach at once
+#[tokio::test]
+async fn a_detach_answered_after_its_client_left_frees_the_probe_at_once() {
+    let log = command_log("slow-detach");
+    let task = resolve_server("slow-detach", &log, ATTACH_TIMEOUT).await;
+    let mut owner = negotiated(&task).await;
+    let mut other = negotiated(&task).await;
+    let attached = attach(&mut owner, serde_json::json!({})).await;
+    let session = attached.result.unwrap()["status"]["session_id"].clone();
+    let request = serde_json::json!({"jsonrpc": "2.0", "id": 9, "method": "session.detach", "params": {"session_id": session}});
+    owner
+        .send(Message::Text(request.to_string().into()))
+        .await
+        .unwrap();
+    let started = Instant::now();
+    while !logged(&log).iter().any(|line| line == "detach") {
+        assert!(
+            started.elapsed() < CANCELLATION_BOUND,
+            "detach never started"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(owner);
+    loop {
+        let listed = rpc(&mut other, "session.list", serde_json::Value::Null).await;
+        if listed.result.unwrap()["sessions"] == serde_json::json!([]) {
+            break;
+        }
+        assert!(
+            started.elapsed() < 2 * CANCELLATION_BOUND,
+            "the session outlived its detach"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let reattached = attach(&mut other, serde_json::json!({})).await;
     assert!(reattached.result.is_some(), "{reattached:?}");
+}
+
+// Row a3: a detach its worker never answers, whose worker then ignores
+// its stop: the list empties, an attach meanwhile is refused as
+// releasing, and once the stop ended the attach works
+#[tokio::test]
+async fn an_unanswered_detach_holds_the_probe_until_its_worker_stopped() {
+    let scenario = "block-on-detach-ignore-shutdown";
+    let log = command_log(scenario);
+    let task = resolve_server(scenario, &log, ATTACH_TIMEOUT).await;
+    let mut owner = negotiated(&task).await;
+    let mut other = negotiated(&task).await;
+    let attached = attach(&mut owner, serde_json::json!({})).await;
+    let session = attached.result.unwrap()["status"]["session_id"].clone();
+    let detach = request(
+        9,
+        "session.detach",
+        serde_json::json!({"session_id": session}),
+    );
+    owner
+        .send(Message::Text(detach.to_string().into()))
+        .await
+        .unwrap();
+    let started = Instant::now();
+    loop {
+        let listed = rpc(&mut other, "session.list", serde_json::Value::Null).await;
+        if listed.result.unwrap()["sessions"] == serde_json::json!([]) {
+            break;
+        }
+        assert!(
+            started.elapsed() < 2 * CANCELLATION_BOUND,
+            "the session outlived its detach"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // The ignored stop runs to the kill bound, so the probe is still held
+    let refused = attach(&mut other, serde_json::json!({})).await;
+    let error = refused.error.expect("attach while the worker stops");
+    assert_eq!(error.code, -32012, "{error:?}");
+    assert_eq!(error.data.unwrap()["code"], "probe_releasing");
+    let detached = reply(&mut owner).await;
+    assert!(detached.result.is_some(), "{detached:?}");
+    loop {
+        let reattached = attach(&mut other, serde_json::json!({})).await;
+        let Some(error) = reattached.error else {
+            assert!(reattached.result.is_some(), "{reattached:?}");
+            break;
+        };
+        assert_eq!(error.code, -32012, "{error:?}");
+        assert_eq!(error.data.unwrap()["code"], "probe_releasing");
+        assert!(
+            started.elapsed() < 2 * CANCELLATION_BOUND,
+            "the probe outlived its worker's stop"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 // A read loses worker, B takes control in recovery and detaches

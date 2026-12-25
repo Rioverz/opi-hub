@@ -4,9 +4,10 @@
     "data": {
       "action": "fix_setup",
       "code": "busy_device",
+      "detail": "dap:0",
       "target_state_uncertain": false
     },
-    "message": "probe is busy: dap:0"
+    "message": "probe is busy: dap:0: it is open in another program, or this user has no access to it; close that program or check the device's access rights, then retry"
   },
   "id": 1,
   "jsonrpc": "2.0"

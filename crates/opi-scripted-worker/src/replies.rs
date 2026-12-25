@@ -18,8 +18,8 @@ use crate::consts::{
     DELAYED, FLASH_FAULT_PAGE, FLASH_FAULT_SECTOR, HOLD_READ_LIMIT, IMAGE_CONTROL,
     IMAGE_COUNTER_WORD, IMAGE_MAGIC, IMAGE_WORDS, IMAGE_WRITTEN_WORD, RTT_DOWN_SIZE, RTT_ECHO_SIZE,
     RTT_FLOOD_BUFFER, RTT_FLOOD_LINE, RTT_FLOOD_SIZE, RTT_SCRIPTED_TEXT, RTT_SLOW_POLL, RTT_STALL,
-    RTT_STALL_AFTER, RTT_TERMINAL_SIZE, SLOW_HELLO, SLOW_REGISTER_ROUNDS, SLOW_STATUS, SLOW_STEP,
-    SLOW_WRITE, SMALL_MEMORY_BLOCK_BYTES, UNANSWERED_FOR, UNAVAILABLE_REGISTER,
+    RTT_STALL_AFTER, RTT_TERMINAL_SIZE, SLOW_DETACH, SLOW_HELLO, SLOW_REGISTER_ROUNDS, SLOW_STATUS,
+    SLOW_STEP, SLOW_WRITE, SMALL_MEMORY_BLOCK_BYTES, UNANSWERED_FOR, UNAVAILABLE_REGISTER,
 };
 use crate::description::CORE_REGISTERS;
 use crate::detection::scripted_detection;
@@ -461,6 +461,10 @@ impl ScriptedAdapter {
                 self.sleep(SLOW_STATUS);
                 None
             }
+            Scenario::SlowDetach if matches!(command, WorkerCommand::Detach) => {
+                self.sleep(SLOW_DETACH);
+                None
+            }
             Scenario::SlowCore
                 if matches!(
                     command,
@@ -524,6 +528,8 @@ impl ScriptedAdapter {
             }
             Scenario::AttachBlockOnce
             | Scenario::BlockOnDetach
+            | Scenario::BlockOnDetachIgnoreShutdown
+            | Scenario::SlowDetach
             | Scenario::Crash
             | Scenario::CrashAfterProgress
             | Scenario::CrashOnDetach

@@ -4,6 +4,7 @@
     "data": {
       "action": "fix_setup",
       "code": "busy_device",
+      "detail": "dap:0",
       "target_state_uncertain": false
     },
     "message": "Target auto-detection failed."

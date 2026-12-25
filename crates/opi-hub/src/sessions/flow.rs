@@ -1029,7 +1029,11 @@ fn timed_try<W: SessionWorker, H: HubAccess<W>>(
     let started = std::time::Instant::now();
     let mut timing = RebuildTiming::default();
     let (result, outcome) = run(hub, &mut timing);
-    hub.with(|h| h.rtt_end_if_detached(session));
+    hub.with(|h| {
+        h.rtt_end_if_detached(session);
+        // A detach during the try left the probe held for its end
+        h.end_release(session, ReleasePart::TryEnd);
+    });
     let total = started.elapsed();
     crate::lifecycle::hub_log(&recover_line(session, outcome, total));
     if opi_protocol::timing_enabled() {
@@ -1222,6 +1226,19 @@ fn stop_then_release<W: SessionWorker>(
         drop(shut_down_closing(hub, &worker));
     }
     hub.with(|h| h.release_detached(session));
+}
+
+/// Stop a closed session's worker, then end its release hold
+///
+/// opi-hub lock free on call (hold ends even when the stop failed)
+pub(crate) fn stop_closing<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    closing: Closing<W>,
+) -> Result<(), WorkerError> {
+    let Closing { session, worker } = closing;
+    let result = shut_down_closing(hub, &worker);
+    hub.with(|h| h.end_release(session, ReleasePart::Stop));
+    result
 }
 
 /// Stop a worker outside the slots, reachable by a hub stop until it returns
