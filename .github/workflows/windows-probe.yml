@@ -1,0 +1,56 @@
+# Test sensitivity on Windows for this branch only, never merged
+# Every job plants one patch and is expected to be red
+name: windows-probe
+
+on:
+  push:
+    branches: [windows-fix-probe]
+
+permissions:
+  contents: read
+
+jobs:
+  patched:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        patch: [folder-1, folder-2, folder-3, file-1]
+    name: patched ${{ matrix.patch }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Cargo folders
+        run: |
+          echo "CARGO_HOME=$GITHUB_WORKSPACE\\cargo" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE\\cache\\cargo-target" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: opi-hub
+      - name: Build patched
+        working-directory: opi-hub
+        run: |
+          rustup toolchain install
+          git apply -v probe-patches/${{ matrix.patch }}.patch
+          cargo build --locked -p opi-scripted-worker
+          cargo test --locked --no-run -p opi-os-security --features test-support
+          cargo test --locked --no-run -p opi-crash --lib
+          cargo test --locked --no-run -p opi-hub --lib --test private_folders_windows
+      - name: Folder functions
+        if: success() || failure()
+        working-directory: opi-hub
+        run: cargo test --locked --no-fail-fast -p opi-os-security --features test-support -- --test-threads 1
+      - name: Crash folder tests
+        if: success() || failure()
+        working-directory: opi-hub
+        run: cargo test --locked --no-fail-fast -p opi-crash --lib -- --test-threads 1
+      - name: Hub folder tests
+        if: success() || failure()
+        working-directory: opi-hub
+        run: cargo test --locked --no-fail-fast -p opi-hub --test private_folders_windows -- --test-threads 1
+      - name: Sessions folder test
+        if: success() || failure()
+        working-directory: opi-hub
+        run: cargo test --locked --no-fail-fast -p opi-hub --lib -- a_sessions_folder --test-threads 1

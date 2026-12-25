@@ -6,7 +6,7 @@ name: windows
 
 on:
   push:
-    branches: [main]
+    branches: [main, windows-fix-probe]
   pull_request:
   workflow_dispatch:
 

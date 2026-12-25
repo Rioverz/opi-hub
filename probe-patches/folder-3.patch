@@ -1,0 +1,13 @@
+diff --git a/crates/opi-os-security/src/windows.rs b/crates/opi-os-security/src/windows.rs
+index 306366c4..fa8f77b9 100644
+--- a/crates/opi-os-security/src/windows.rs
++++ b/crates/opi-os-security/src/windows.rs
+@@ -434,7 +434,7 @@ fn with_owner_only<T>(
+     let mut acl = vec![0u64; size.div_ceil(8)];
+     let acl_ptr = acl.as_mut_ptr().cast::<ACL>();
+     let flags = if folder {
+-        OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
++        OBJECT_INHERIT_ACE
+     } else {
+         0
+     };

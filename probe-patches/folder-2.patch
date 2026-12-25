@@ -1,0 +1,13 @@
+diff --git a/crates/opi-os-security/src/windows.rs b/crates/opi-os-security/src/windows.rs
+index 306366c4..f88bf30e 100644
+--- a/crates/opi-os-security/src/windows.rs
++++ b/crates/opi-os-security/src/windows.rs
+@@ -634,7 +634,7 @@ pub fn make_owner_only(file: &File) -> io::Result<()> {
+             SetSecurityInfo(
+                 writable.as_raw_handle(),
+                 SE_FILE_OBJECT,
+-                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
++                DACL_SECURITY_INFORMATION,
+                 ptr::null_mut(),
+                 ptr::null_mut(),
+                 acl,

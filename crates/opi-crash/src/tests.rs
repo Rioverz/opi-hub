@@ -1592,6 +1592,22 @@ fn a_file_at_a_folder_name_is_not_a_folder() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// A file at an inner folder's path is refused, never taken as the
+// folder; a folder beside it in the same parent is taken
+#[test]
+fn an_inner_folder_at_a_files_path_is_refused() {
+    use crate::private::{FolderKind, PrivateFolder};
+    let dir = scratch("inner-at-file");
+    let file = dir.join("f");
+    fs::write(&file, b"bytes").unwrap();
+    for kind in [None, Some(FolderKind::State)] {
+        assert!(PrivateFolder::inner(&file, kind).is_err(), "{kind:?}");
+        PrivateFolder::inner(&dir.join("folder"), kind).unwrap();
+    }
+    assert_eq!(fs::read(&file).unwrap(), b"bytes");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // A record sync refuses a file or a link where its folder should be
 #[cfg(unix)]
 #[test]
