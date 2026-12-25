@@ -147,7 +147,7 @@ ASSERTIONS: tuple[Assertion, ...] = (
     Assertion('hub.tooling.probe-rs-guard-self-test', 'tooling', 'static', ('windows', 'linux'), 'tooling-selftests', 'cases-pass',
               ('probe-rs-guard-self-test>=6',), 'seconds', 'static-tooling'),
     Assertion('hub.tooling.boundary-judge-self-test', 'tooling', 'static', ('windows', 'linux'), 'tooling-selftests', 'cases-pass',
-              ('judge-self-test>=7', 'reachability-self-test>=16'), 'seconds', 'static-tooling'),
+              ('judge-self-test>=7', 'reachability-self-test>=21'), 'seconds', 'static-tooling'),
     Assertion('hub.tooling.fork-revision-reader', 'tooling', 'static', ('windows', 'linux'), 'tooling-selftests', 'cases-pass',
               ('fork-revision-self-test>=14',), 'seconds', 'static-tooling'),
     Assertion('hub.tooling.registry-contract', 'tooling', 'static', ('windows', 'linux'), 'tooling-selftests', 'cases-pass',
