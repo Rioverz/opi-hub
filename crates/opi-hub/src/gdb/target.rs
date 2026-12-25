@@ -61,6 +61,8 @@ pub(super) struct Description {
 pub(super) enum MonitorCommand {
     Reset,
     ResetHalt,
+    /// Stops the core where it runs, as RPC `debug.halt` does
+    Halt,
     /// Warning lines of the last load on this connection
     LoadWarnings,
     /// No argument lists the failed checks, a word arms that check
@@ -73,6 +75,7 @@ impl MonitorCommand {
         match text {
             b"reset" => Some(Self::Reset),
             b"reset halt" => Some(Self::ResetHalt),
+            b"halt" => Some(Self::Halt),
             b"load-warnings" => Some(Self::LoadWarnings),
             b"accept-user-file" => Some(Self::AcceptUserFile(None)),
             _ => text
@@ -817,7 +820,7 @@ fn words(checks: &[UserFileCheck]) -> String {
         .join(", ")
 }
 
-// One done or error line, reset adds a warning line
+// One done or error line, reset adds a warning line, halt does not
 // load-warnings prints the last load's lines or a no-lines line
 // accept-user-file gives a line or list, filter refuses other commands
 impl MonitorCmd for HubTarget {
@@ -841,6 +844,10 @@ impl MonitorCmd for HubTarget {
                 }
                 self.warn_user_file(&mut out);
             }
+            Some(MonitorCommand::Halt) => match self.link.command(Method::DebugHalt, json!({})) {
+                Ok(_) => outputln!(out, "Target halted"),
+                Err(error) => outputln!(out, "Error while halting target: {}", error.message),
+            },
             Some(MonitorCommand::LoadWarnings) => match &self.load_warnings {
                 None => outputln!(out, "No load yet on this connection"),
                 Some(lines) if lines.is_empty() => outputln!(out, "No warnings from the last load"),
