@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::time::Instant;
 
-use opi_protocol::{HubBounds, MAX_RTT_READ_BYTES, RamRegion, RttRange, RttScan, RttUpChannel};
+use opi_protocol::{
+    HubBounds, MAX_RTT_READ_BYTES, RamRegion, RttDownChannel, RttRange, RttScan, RttUpChannel,
+};
 
 use super::*;
 
@@ -92,11 +94,18 @@ enum HaltedTries {
     Off,
 }
 
+/// Channels one attach found
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RttChannels {
+    pub(crate) up: Vec<RttUpChannel>,
+    pub(crate) down: Vec<RttDownChannel>,
+}
+
 /// Answer of a subscribe attach run (sent to each joined subscriber)
-pub(crate) type RttRunAnswer = Result<Vec<RttUpChannel>, WorkerError>;
+pub(crate) type RttRunAnswer = Result<RttChannels, WorkerError>;
 
 /// Worker answer to one attach (channels and the block address)
-pub(crate) type RttAttachResult = Result<(Vec<RttUpChannel>, Option<u64>), WorkerError>;
+pub(crate) type RttAttachResult = Result<(RttChannels, Option<u64>), WorkerError>;
 
 /// Subscribe outcome (handle lists channel, attach first, or join)
 #[derive(Debug)]
@@ -162,7 +171,7 @@ pub(crate) enum RttAnswered {
 #[derive(Debug)]
 struct RttHandle {
     generation: u64,
-    channels: Vec<RttUpChannel>,
+    channels: RttChannels,
     /// Control block address (None when unknown)
     block: Option<u64>,
 }
@@ -217,11 +226,11 @@ pub(crate) struct RttSession {
 }
 
 impl RttSession {
-    fn channels(&self, generation: u64) -> Option<&[RttUpChannel]> {
+    fn channels(&self, generation: u64) -> Option<&RttChannels> {
         self.handle
             .as_ref()
             .filter(|handle| handle.generation == generation)
-            .map(|handle| handle.channels.as_slice())
+            .map(|handle| &handle.channels)
     }
 
     // Block address this generation's handle found (None: none yet)
@@ -234,7 +243,7 @@ impl RttSession {
 
     fn lists(&self, generation: u64, channel: u32) -> bool {
         self.channels(generation)
-            .is_some_and(|channels| has_channel(channels, channel))
+            .is_some_and(|channels| has_channel(&channels.up, channel))
     }
 
     pub(super) fn attached(&self, generation: u64) -> bool {
@@ -692,9 +701,11 @@ impl RttSession {
 
     // Subscribe reply (channels of handle, empty without one)
     fn subscribed_reply(&self, generation: u64, channel: u32) -> opi_protocol::RttSubscribed {
+        let RttChannels { up, down } = self.channels(generation).cloned().unwrap_or_default();
         opi_protocol::RttSubscribed {
             channel,
-            channels: self.channels(generation).unwrap_or_default().to_vec(),
+            channels: up,
+            down_channels: Some(down),
             epoch: self.epoch,
         }
     }
@@ -717,7 +728,7 @@ impl RttSession {
         generation: u64,
         connection: ConnectionId,
         channel: u32,
-        result: Result<Vec<RttUpChannel>, WorkerError>,
+        result: RttRunAnswer,
     ) -> Result<opi_protocol::RttSubscribed, SessionError> {
         // Withdrawn on disconnect while attaching (dropped after reply)
         let made_ring = self.attaching.remove(&(channel, connection));
@@ -1045,16 +1056,16 @@ impl RttSession {
     fn set_handle(
         &mut self,
         generation: u64,
-        channels: Vec<RttUpChannel>,
+        channels: RttChannels,
         block: Option<u64>,
         now: Instant,
     ) {
-        let listed = |channel: &u32| has_channel(&channels, *channel);
+        let listed = |channel: &u32| has_channel(&channels.up, *channel);
         if self.subscribed() && !self.subscribers.keys().any(listed) {
             self.attach_missed(now);
             return;
         }
-        if self.keeps_handle(generation, &channels, block)
+        if self.keeps_handle(generation, &channels.up, block)
             && let Some(handle) = &mut self.handle
         {
             handle.channels = channels;
@@ -1070,7 +1081,7 @@ impl RttSession {
     }
 
     // Handle in a new epoch
-    fn new_handle(&mut self, generation: u64, channels: Vec<RttUpChannel>, block: Option<u64>) {
+    fn new_handle(&mut self, generation: u64, channels: RttChannels, block: Option<u64>) {
         self.handle = Some(RttHandle {
             generation,
             channels,
@@ -1092,6 +1103,7 @@ impl RttSession {
             && handle.block == block
             && handle
                 .channels
+                .up
                 .iter()
                 .all(|held| has_channel(channels, held.number))
     }
@@ -1150,9 +1162,15 @@ pub(crate) fn rtt_attach_reply(reply: Result<WorkerReply, WorkerError>) -> RttAt
     match reply {
         Ok(WorkerReply::RttAttached {
             up_channels,
+            down_channels,
             control_block,
-            ..
-        }) => Ok((up_channels, control_block)),
+        }) => {
+            let channels = RttChannels {
+                up: up_channels,
+                down: down_channels,
+            };
+            Ok((channels, control_block))
+        }
         Ok(other) => Err(WorkerError::Malformed(format!(
             "rtt_attach: unexpected reply {other:?}"
         ))),

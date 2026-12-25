@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use opi_protocol::{
-    RTT_ID_TAIL, RTT_SCAN_STEP_BYTES, RamRegion, RttRange, RttScan, RttUpChannel,
-    TargetStateKnowledge, WorkerErrorCode,
+    RTT_ID_TAIL, RTT_SCAN_STEP_BYTES, RamRegion, RttRange, RttScan, TargetStateKnowledge,
+    WorkerErrorCode,
 };
 
-use super::{RttAttachResult, RttNextAttach};
+use super::{RttAttachResult, RttChannels, RttNextAttach};
 use crate::WorkerError;
 
 /// Where the next step of a pass starts
@@ -28,7 +28,7 @@ enum RttCursor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RttFound {
     address: u64,
-    channels: Vec<RttUpChannel>,
+    channels: RttChannels,
 }
 
 /// One stepped scan pass (cleared by a reset, flash or rebuild)

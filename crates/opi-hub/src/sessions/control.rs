@@ -3,7 +3,7 @@
 use super::*;
 use std::time::Instant;
 
-use opi_protocol::{ControlHow, HubBounds, RttScan, RttSubscribed, RttUpChannel, TransferClock};
+use opi_protocol::{ControlHow, HubBounds, RttScan, RttSubscribed, TransferClock};
 
 /// Semihosting feed, refused call count and last exit of a session
 pub(crate) type ConsoleView = (Arc<RttFeed>, u64, Option<SemihostingExit>);
@@ -524,7 +524,7 @@ impl<W: SessionWorker> SessionHub<W> {
         connection: ConnectionId,
         channel: u32,
         generation: u64,
-        result: Result<Vec<RttUpChannel>, WorkerError>,
+        result: RttRunAnswer,
     ) -> Result<RttSubscribed, SessionError> {
         let runtime = self.runtime_mut(session)?;
         // Lost attach keeps its worker error (rebuild ran under it)

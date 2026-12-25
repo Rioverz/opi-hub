@@ -6,7 +6,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Lenient, RttRange, RttRangeError, RttScan, RttUpChannel, RttWriteData, SessionId};
+use crate::{
+    Lenient, RttDownChannel, RttRange, RttRangeError, RttScan, RttUpChannel, RttWriteData,
+    SessionId,
+};
 
 /// Bytes one `rtt.read` returns at most
 pub const MAX_RTT_READ_BYTES: usize = 65_536;
@@ -94,11 +97,14 @@ impl From<RttControlBlock> for RttControlBlockWire {
     }
 }
 
-/// `rtt.subscribe` result (up channels from session attach)
+/// `rtt.subscribe` result (channels from session attach)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RttSubscribed {
     pub channel: u32,
     pub channels: Vec<RttUpChannel>,
+    /// None from an opi-hub that does not report them
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub down_channels: Option<Vec<RttDownChannel>>,
     pub epoch: u64,
 }
 
