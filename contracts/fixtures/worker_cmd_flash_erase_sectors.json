@@ -1,0 +1,15 @@
+{
+  "body": {
+    "authorize_destructive": true,
+    "command": "flash_erase",
+    "range": {
+      "end": 136314880,
+      "start": 136183808
+    },
+    "region": "main",
+    "restore_unwritten": true
+  },
+  "generation": 1,
+  "request_id": 38,
+  "version": 20
+}

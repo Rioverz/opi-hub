@@ -8,6 +8,7 @@ use object::elf::{
     SHT_ARM_ATTRIBUTES, Tag_File,
 };
 use object::read::elf::{AttributesSection, FileHeader, SectionHeader};
+use object::{Object, ObjectSection};
 use opi_protocol::TargetStateKnowledge::{Known, Uncertain};
 use opi_protocol::{
     AccessWidth, FALLBACK_ERASE_WARNING, FLASH_BLANK_CHECK_STEP, FLASH_FIXED_STEP, FlashOutcome,
@@ -125,6 +126,34 @@ pub(crate) fn erase_range_of(
         None => Ok(address..end),
         Some(OutsideMain::Outside { .. } | OutsideMain::NoAlgorithm { .. }) => Err(outside()),
     }
+}
+
+/// Whole sectors of main flash that `range` meets
+///
+/// By the algorithm probe-rs picks: a region's only one or its default
+/// An end no algorithm covers stays as asked
+pub(crate) fn sectors_of(target: &Target, range: &Range<u64>) -> Range<u64> {
+    let sector_at = |address: u64| {
+        let region = boot_regions(&target.memory_map)
+            .into_iter()
+            .find(|region| region.range.contains(&address))?;
+        let mut covering = target
+            .flash_algorithms
+            .iter()
+            .filter(|algorithm| algorithm_covers_region(algorithm, region));
+        let algorithm = covering
+            .clone()
+            .find(|algorithm| algorithm.default)
+            .or_else(|| covering.next())?;
+        algorithm.flash_properties.sector_info(address)
+    };
+    let start = sector_at(range.start).map_or(range.start, |sector| sector.base_address);
+    let end = range
+        .end
+        .checked_sub(1)
+        .and_then(sector_at)
+        .map_or(range.end, |sector| sector.base_address + sector.size);
+    start..end
 }
 
 /// Longest step in ms of the algorithms over non-alias NVM (or none)
@@ -247,15 +276,34 @@ fn inside(chunks: &[Range<u64>], ranges: &[Range<u64>]) -> bool {
         })
 }
 
+/// probe-rs download options a program command sets
+#[derive(Debug, Clone, Copy, Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one per probe-rs option, all independent"
+)]
+pub(crate) struct ProgramFlags {
+    pub(crate) verify: bool,
+    pub(crate) skip_erase: bool,
+    pub(crate) restore_unwritten: bool,
+    pub(crate) preverify: bool,
+    pub(crate) disable_double_buffering: bool,
+}
+
 // Program options, verify when asked
 // Touched sectors are erased whole, other bytes kept on restore
-pub(crate) fn program_options(
-    verify: bool,
-    skip_erase: bool,
-    restore_unwritten: bool,
-) -> DownloadOptions<'static> {
+pub(crate) fn program_options(flags: ProgramFlags) -> DownloadOptions<'static> {
+    let ProgramFlags {
+        verify,
+        skip_erase,
+        restore_unwritten,
+        preverify,
+        disable_double_buffering,
+    } = flags;
     let mut options = DownloadOptions::default();
     options.verify = verify;
+    options.preverify = preverify;
+    options.disable_double_buffering = disable_double_buffering;
     // A GDB load that erased its sectors first erases and keeps nothing
     options.skip_erase = skip_erase;
     options.keep_unwritten_bytes = restore_unwritten && !skip_erase;
@@ -397,22 +445,45 @@ pub(crate) struct ProgramImage<'a> {
     pub(crate) base_address: Option<u64>,
     /// GDB load runs in file order (empty for a client image)
     pub(crate) runs: &'a [ImageRun],
+    /// ELF sections not written
+    pub(crate) skip_sections: &'a [String],
+}
+
+/// Image in a probe-rs loader (nothing written)
+pub(crate) struct LoadedImage {
+    pub(crate) loader: FlashLoader,
+    /// RTT symbol address of an ELF (none for other formats)
+    pub(crate) rtt_block: Option<u64>,
+    /// One line per section name asked to skip
+    pub(crate) skipped: Vec<String>,
 }
 
 /// Loader holding the image bytes (nothing written), and its RTT block
 ///
 /// Client image parsed by its format, GDB load runs added as they are
-/// RTT block: the RTT symbol address of an ELF (none for other formats)
+///   `unsupported_operation`: sections to skip in an image that has none
 ///   `image_staging_failed`: file not read
 ///   `invalid_image_encoding`: runs not matching the file or format
 pub(crate) fn image_loader(
     session: &mut Session,
     image: &ProgramImage<'_>,
-) -> Result<(FlashLoader, Option<u64>), Box<WorkerReply>> {
+) -> Result<LoadedImage, Box<WorkerReply>> {
+    if !image.skip_sections.is_empty() && image.format != ImageFormat::Elf {
+        return Err(Box::new(error_text(
+            WorkerErrorCode::UnsupportedOperation,
+            SKIP_SECTIONS_NEEDS_ELF,
+            Known,
+        )));
+    }
     if !image.runs.is_empty() {
-        return runs_loader(session, image).map(|loader| (loader, None));
+        return runs_loader(session, image).map(|loader| LoadedImage {
+            loader,
+            rtt_block: None,
+            skipped: Vec::new(),
+        });
     }
     let mut rtt_block = None;
+    let mut skipped = Vec::new();
     let path = image.path;
     let loaded = match image.format {
         ImageFormat::Raw => {
@@ -435,14 +506,51 @@ pub(crate) fn image_loader(
             })
         }
         ImageFormat::Elf => {
-            rtt_block = elf_rtt_block(&elf_gate(path, session.target())?);
-            probed(|| build_loader(session, path, ElfLoader(ElfOptions::default()), None))
+            let bytes = elf_gate(path, session.target())?;
+            rtt_block = elf_rtt_block(&bytes);
+            skipped = skipped_sections(&bytes, image.skip_sections);
+            let options = ElfOptions {
+                skip_sections: image.skip_sections.to_vec(),
+            };
+            probed(|| build_loader(session, path, ElfLoader(options), None))
         }
         ImageFormat::Hex => probed(|| build_loader(session, path, HexLoader, None)),
     };
     loaded
-        .map(|loader| (loader, rtt_block))
+        .map(|loader| LoadedImage {
+            loader,
+            rtt_block,
+            skipped,
+        })
         .map_err(|failure| Box::new(load_refusal(&failure)))
+}
+
+/// Refusal of `skip_sections` on an image with no sections
+pub(crate) const SKIP_SECTIONS_NEEDS_ELF: &str =
+    "skip_sections needs an ELF image, hex and raw images have no sections; nothing was erased";
+
+/// Line per section name asked to skip: not written, or not in the ELF
+pub(crate) fn skipped_sections(elf: &[u8], names: &[String]) -> Vec<String> {
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let present: Vec<String> = object::File::parse(elf)
+        .map(|file| {
+            file.sections()
+                .filter_map(|section| section.name().ok().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    names
+        .iter()
+        .map(|name| {
+            if present.contains(name) {
+                format!("section {name} skipped, not written")
+            } else {
+                format!("section {name} is not in the image, nothing skipped for it")
+            }
+        })
+        .collect()
 }
 
 // RTT control block address the ELF defines (none if no symbol)
@@ -801,6 +909,7 @@ pub(crate) fn erase_refusal(command: &WorkerCommand) -> Option<WorkerReply> {
     let WorkerCommand::FlashErase {
         region,
         authorize_destructive,
+        ..
     } = command
     else {
         return None;

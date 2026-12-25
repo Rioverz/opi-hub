@@ -383,6 +383,9 @@
             "command": {
               "const": "flash_program"
             },
+            "disable_double_buffering": {
+              "type": "boolean"
+            },
             "format": {
               "enum": [
                 "elf",
@@ -393,6 +396,9 @@
             },
             "image_path": {
               "type": "string"
+            },
+            "preverify": {
+              "type": "boolean"
             },
             "reset": {
               "enum": [
@@ -428,6 +434,12 @@
             "skip_erase": {
               "type": "boolean"
             },
+            "skip_sections": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "verify": {
               "type": "boolean"
             }
@@ -450,6 +462,26 @@
             "command": {
               "const": "flash_erase"
             },
+            "range": {
+              "additionalProperties": false,
+              "properties": {
+                "end": {
+                  "description": "byte address",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "start": {
+                  "description": "byte address",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "start",
+                "end"
+              ],
+              "type": "object"
+            },
             "region": {
               "enum": [
                 "main",
@@ -458,6 +490,9 @@
                 "external"
               ],
               "type": "string"
+            },
+            "restore_unwritten": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -1024,6 +1059,7 @@
             "stage": {
               "enum": [
                 "fill",
+                "compare",
                 "erase",
                 "program",
                 "verify"

@@ -9,7 +9,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use opi_protocol::{
-    AccessWidth, ImageRun, ResetAfterProgram, TargetTransport, WatchAccess, WorkerCommand,
+    AccessWidth, FlashRange, ImageRun, ResetAfterProgram, TargetTransport, WatchAccess,
+    WorkerCommand,
 };
 
 use crate::consts::HEARTBEAT_INTERVAL;
@@ -137,15 +138,19 @@ pub(crate) fn log_command(path: Option<&Path>, command: &WorkerCommand) -> io::R
             skip_erase,
             restore_unwritten,
             ..
-        } => log_flash(
-            path,
-            command,
-            image_path,
-            runs,
-            *reset,
-            *skip_erase,
-            *restore_unwritten,
-        )?,
+        } => {
+            log_flash(
+                path,
+                command,
+                image_path,
+                runs,
+                *reset,
+                *skip_erase,
+                *restore_unwritten,
+            )?;
+            log_options(path, command)?;
+        }
+        WorkerCommand::FlashErase { .. } => log_options(path, command)?,
         WorkerCommand::FlashEraseRange { address, length } => {
             log(path, &format!("erase_range {address} {length}"))?;
         }
@@ -160,7 +165,6 @@ pub(crate) fn log_command(path: Option<&Path>, command: &WorkerCommand) -> io::R
         | WorkerCommand::DescribeTarget
         | WorkerCommand::BreakpointClear { .. }
         | WorkerCommand::WatchpointClear { .. }
-        | WorkerCommand::FlashErase { .. }
         | WorkerCommand::Cancel { .. }
         | WorkerCommand::Shutdown
         | WorkerCommand::Detect { .. }
@@ -177,6 +181,38 @@ pub(crate) fn log_command(path: Option<&Path>, command: &WorkerCommand) -> io::R
 // Speed suffix only when a probe clock is asked (others unchanged)
 fn speed_text(speed_khz: Option<u32>) -> String {
     speed_khz.map_or_else(String::new, |speed| format!(" speed {speed}"))
+}
+
+// Pass-through options of a program, range of an erase (only those asked for)
+fn log_options(path: Option<&Path>, command: &WorkerCommand) -> io::Result<()> {
+    match command {
+        WorkerCommand::FlashProgram {
+            preverify,
+            disable_double_buffering,
+            skip_sections,
+            ..
+        } => {
+            if *preverify {
+                log(path, "preverify")?;
+            }
+            if *disable_double_buffering {
+                log(path, "disable_double_buffering")?;
+            }
+            for name in skip_sections {
+                log(path, &format!("skip_section {name}"))?;
+            }
+        }
+        WorkerCommand::FlashErase {
+            range: Some(FlashRange { start, end }),
+            restore_unwritten,
+            ..
+        } => {
+            let restore = if *restore_unwritten { " restore" } else { "" };
+            log(path, &format!("erase_sectors {start} {end}{restore}"))?;
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 // Flash program line size, reset, and runs (bytes of short runs in hex)

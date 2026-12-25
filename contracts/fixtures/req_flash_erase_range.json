@@ -1,0 +1,21 @@
+{
+  "id": 45,
+  "jsonrpc": "2.0",
+  "method": "flash.erase",
+  "params": {
+    "client_id": "cli",
+    "end": 136314880,
+    "erase_token": {
+      "range": {
+        "end": 136314880,
+        "start": 136183808
+      },
+      "region": "main",
+      "target": "STM32H743VITx"
+    },
+    "region": "main",
+    "restore_unwritten": true,
+    "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e",
+    "start": 136183808
+  }
+}

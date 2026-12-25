@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use opi_protocol::FlashStage;
 use probe_rs::flashing::{DownloadOptions, FlashProgress, ProgressEvent, ProgressOperation};
 
-use crate::flash::program_options;
+use crate::flash::{ProgramFlags, program_options};
 
 /// Least time between two reports of one stage
 ///
@@ -33,7 +33,7 @@ struct Stage {
 /// Stage reports of one flash command
 #[derive(Debug, Default)]
 pub(crate) struct Reporter {
-    stages: [Stage; 4],
+    stages: [Stage; 5],
 }
 
 impl Reporter {
@@ -109,28 +109,28 @@ impl Reporter {
             FlashStage::Erase => 1,
             FlashStage::Program => 2,
             FlashStage::Verify => 3,
+            FlashStage::Compare => 4,
         }]
     }
 }
 
 fn stage_of(operation: ProgressOperation) -> Option<FlashStage> {
     match operation {
+        ProgressOperation::Compare => Some(FlashStage::Compare),
         ProgressOperation::Fill => Some(FlashStage::Fill),
         ProgressOperation::Erase => Some(FlashStage::Erase),
         ProgressOperation::Program => Some(FlashStage::Program),
         ProgressOperation::Verify => Some(FlashStage::Verify),
-        ProgressOperation::Compare | ProgressOperation::Ram => None,
+        ProgressOperation::Ram => None,
     }
 }
 
 /// Program options with progress sent to report
 pub(crate) fn reporting_options<'a>(
-    verify: bool,
-    skip_erase: bool,
-    restore_unwritten: bool,
+    flags: ProgramFlags,
     report: impl FnMut(Report) + 'a,
 ) -> DownloadOptions<'a> {
-    let mut options = program_options(verify, skip_erase, restore_unwritten);
+    let mut options = program_options(flags);
     options.progress = callback(report);
     options
 }

@@ -2,7 +2,9 @@
 
 use std::io::Write as _;
 
-use opi_protocol::{ImageRun, ResetAfterProgram, UploadId, UserFileAcceptance, WorkerErrorCode};
+use opi_protocol::{
+    FlashRange, ImageRun, ResetAfterProgram, UploadId, UserFileAcceptance, WorkerErrorCode,
+};
 use tempfile::{NamedTempFile, TempPath};
 
 use super::*;
@@ -18,6 +20,10 @@ pub(super) enum ImageSource {
 }
 
 /// One flash write the blocking job stages and sends
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "options of the worker command, all independent"
+)]
 pub(super) struct FlashJob {
     pub(super) source: ImageSource,
     pub(super) format: ImageFormat,
@@ -26,6 +32,9 @@ pub(super) struct FlashJob {
     pub(super) reset: ResetAfterProgram,
     pub(super) skip_erase: bool,
     pub(super) restore_unwritten: bool,
+    pub(super) preverify: bool,
+    pub(super) disable_double_buffering: bool,
+    pub(super) skip_sections: Vec<String>,
 }
 
 /// Image folder of an opi-hub (state folder, or a temporary one it owns)
@@ -208,6 +217,9 @@ impl FlashJob {
             reset,
             skip_erase,
             restore_unwritten,
+            preverify,
+            disable_double_buffering,
+            skip_sections,
         } = self;
         let command = |image_path, runs| WorkerCommand::FlashProgram {
             image_path,
@@ -218,6 +230,9 @@ impl FlashJob {
             reset,
             skip_erase,
             restore_unwritten,
+            preverify,
+            disable_double_buffering,
+            skip_sections: skip_sections.clone(),
         };
         let unstaged = command(String::new(), Vec::new());
         if let Err(error) =
@@ -293,16 +308,26 @@ fn program(
             "base_address must be a non-negative integer or null",
         )));
     }
-    // Absent or null keeps nothing (a non-boolean never reads as absent)
-    let restore_unwritten = match params.and_then(|params| params.get("restore_unwritten")) {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(restore)) => *restore,
-        Some(_) => {
-            return Err(Box::new(invalid_params(
+    let restore_unwritten = optional_bool(id, params, "restore_unwritten")?;
+    let preverify = optional_bool(id, params, "preverify")?;
+    let disable_double_buffering = optional_bool(id, params, "disable_double_buffering")?;
+    let skip_sections = match params.and_then(|params| params.get("skip_sections")) {
+        None | Some(Value::Null) => Vec::new(),
+        Some(names) => Vec::<String>::deserialize(names).map_err(|_| {
+            Box::new(invalid_params(
                 id.clone(),
-                "restore_unwritten must be a boolean",
-            )));
-        }
+                "skip_sections must be a list of section names",
+            ))
+        })?,
+    };
+    let reset = match params.and_then(|params| params.get("reset")) {
+        None | Some(Value::Null) => ResetAfterProgram::Run,
+        Some(reset) => ResetAfterProgram::deserialize(reset).map_err(|_| {
+            Box::new(invalid_params(
+                id.clone(),
+                "reset must be \"run\" or \"halt\"",
+            ))
+        })?,
     };
     // The upload, if named, stays for a resend with acceptance
     let source = super::upload::image_source(caller, id, params, "image")?;
@@ -322,9 +347,12 @@ fn program(
             .and_then(|p| p.get("verify"))
             .and_then(Value::as_bool)
             .unwrap_or(true),
-        reset: ResetAfterProgram::Run,
+        reset,
         skip_erase: false,
         restore_unwritten,
+        preverify,
+        disable_double_buffering,
+        skip_sections,
     })
 }
 
@@ -339,6 +367,20 @@ pub(super) fn erase(
         "region",
         "\"main\", \"option\", \"otp\" or \"external\"",
     )?;
+    let range = erase_range(id, params)?;
+    if range.is_some() && region != FlashRegion::Main {
+        return Err(Box::new(invalid_params(
+            id.clone(),
+            "start and end need region main",
+        )));
+    }
+    let restore_unwritten = optional_bool(id, params, "restore_unwritten")?;
+    if restore_unwritten && range.is_none() {
+        return Err(Box::new(invalid_params(
+            id.clone(),
+            "restore_unwritten needs start and end",
+        )));
+    }
     // Leave missing token to gate, other shape (null too) is bad param
     let erase_token = match params.and_then(|p| p.get("erase_token")) {
         None => None,
@@ -347,7 +389,7 @@ pub(super) fn erase(
             Err(_) => {
                 return Err(Box::new(invalid_params(
                     id.clone(),
-                    "erase_token must be {\"target\": string, \"region\": \"main\", \"option\", \"otp\" or \"external\"}",
+                    "erase_token must be {\"target\": string, \"region\": \"main\", \"option\", \"otp\" or \"external\"}, with \"range\": {\"start\", \"end\"} for a range",
                 )));
             }
         },
@@ -358,12 +400,33 @@ pub(super) fn erase(
         WorkerCommand::FlashErase {
             region,
             authorize_destructive: true,
+            range,
+            restore_unwritten,
         },
         Some(MutationGrant {
             erase_token,
             acceptance,
         }),
     ))
+}
+
+// Optional start and end of flash.erase (both or neither, not empty)
+fn erase_range(id: &RpcId, params: Option<&Value>) -> Result<Option<FlashRange>, Box<RpcResponse>> {
+    let given = |name: &str| {
+        params
+            .and_then(|params| params.get(name))
+            .is_some_and(|value| !value.is_null())
+    };
+    if !given("start") && !given("end") {
+        return Ok(None);
+    }
+    match (param_u64(params, "start"), param_u64(params, "end")) {
+        (Some(start), Some(end)) if start < end => Ok(Some(FlashRange { start, end })),
+        _ => Err(Box::new(invalid_params(
+            id.clone(),
+            "start and end must be non-negative integers given together, start below end",
+        ))),
+    }
 }
 
 // Optional accept_failed_checks (null or other shape is bad param)

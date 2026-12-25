@@ -278,6 +278,8 @@ fn progress_is_read_past_for_a_flash_and_malformed_for_anything_else() {
     let erase = WorkerCommand::FlashErase {
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
+        range: None,
+        restore_unwritten: false,
     };
     let read = WorkerCommand::ReadMemory {
         address: 0x2000_0000,
@@ -378,6 +380,8 @@ fn deadline_classes_name_the_frozen_deadlines() {
         WorkerCommand::FlashErase {
             region: opi_protocol::FlashRegion::Main,
             authorize_destructive: true,
+            range: None,
+            restore_unwritten: false,
         },
     ];
     for command in &samples {
@@ -840,6 +844,8 @@ fn commands_get_their_frozen_class_deadline() {
     let erase = WorkerCommand::FlashErase {
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
+        range: None,
+        restore_unwritten: false,
     };
     // Watch times a flash, so a plain flash send gets memory
     assert_eq!(FROZEN.for_command(&erase), FROZEN.memory);
@@ -863,10 +869,15 @@ fn frozen_deadlines_are_the_decided_values() {
         reset: opi_protocol::ResetAfterProgram::Run,
         skip_erase: false,
         restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
     };
     let erase = WorkerCommand::FlashErase {
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
+        range: None,
+        restore_unwritten: false,
     };
     let attach = WorkerCommand::Attach {
         target: Some("STM32F072RB".into()),
@@ -942,6 +953,8 @@ fn erase_command() -> WorkerCommand {
     WorkerCommand::FlashErase {
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
+        range: None,
+        restore_unwritten: false,
     }
 }
 

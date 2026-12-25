@@ -1463,6 +1463,7 @@ async fn the_sixteen_target_calls_send_the_name_only_on_the_mutating_ones() {
         target: "STM32F072RB".into(),
         region: FlashRegion::Main,
         identity_unverified: false,
+        range: None,
     };
     session.erase(FlashRegion::Main, Some(token)).await.unwrap();
     client.close().await;
@@ -4736,4 +4737,102 @@ async fn a_fault_status_reply_of_another_length_is_invalid_data_and_a_hub_error_
         "{result:?}"
     );
     client.close().await;
+}
+
+// Each program option is sent only when given
+#[tokio::test]
+async fn program_options_are_sent_only_when_given() {
+    let (client, mut requests) = hub(Hub::rest).await;
+    let session = attached(&client).await;
+    for options in [
+        crate::ProgramOptions::default(),
+        crate::ProgramOptions {
+            preverify: Some(true),
+            disable_double_buffering: Some(false),
+            skip_sections: vec![".a".into(), ".b".into()],
+            reset: Some(opi_protocol::ResetAfterProgram::Halt),
+            ..Default::default()
+        },
+    ] {
+        session
+            .program_with_options(ImageFormat::Raw, image(), Some(0x0800_0000), options)
+            .await
+            .unwrap();
+    }
+    client.close().await;
+    let mut sent = Vec::new();
+    while let Some(request) = requests.recv().await {
+        if request["method"] == "flash.program" {
+            sent.push(request["params"].clone());
+        }
+    }
+    let members = [
+        "preverify",
+        "disable_double_buffering",
+        "skip_sections",
+        "reset",
+    ];
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    for member in members {
+        assert_eq!(sent[0].get(member), None, "{member}: {}", sent[0]);
+    }
+    let given: Vec<Value> = members
+        .iter()
+        .map(|member| sent[1][*member].clone())
+        .collect();
+    assert_eq!(
+        given,
+        [
+            json!(true),
+            json!(false),
+            json!([".a", ".b"]),
+            json!("halt")
+        ]
+    );
+}
+
+// erase_range names main flash, the range and restore
+// A plain erase names no range
+#[tokio::test]
+async fn erase_range_sends_its_range_and_erase_sends_none() {
+    let (client, mut requests) = hub(Hub::rest).await;
+    let session = attached(&client).await;
+    let range = opi_protocol::FlashRange {
+        start: 0x0801_0000,
+        end: 0x0801_0800,
+    };
+    let token = opi_protocol::EraseToken {
+        target: "STM32F072RB".into(),
+        region: opi_protocol::FlashRegion::Main,
+        identity_unverified: false,
+        range: Some(range),
+    };
+    session
+        .erase_range(range, true, Some(token), None)
+        .await
+        .unwrap();
+    session
+        .erase(opi_protocol::FlashRegion::Main, None)
+        .await
+        .unwrap();
+    client.close().await;
+    let mut sent = Vec::new();
+    while let Some(request) = requests.recv().await {
+        if request["method"] == "flash.erase" {
+            sent.push(request["params"].clone());
+        }
+    }
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0]["region"], "main");
+    assert_eq!(sent[0]["start"], 0x0801_0000);
+    assert_eq!(sent[0]["end"], 0x0801_0800);
+    assert_eq!(sent[0]["restore_unwritten"], true);
+    assert_eq!(
+        sent[0]["erase_token"],
+        json!({"target": "STM32F072RB", "region": "main",
+               "range": {"start": 0x0801_0000, "end": 0x0801_0800}})
+    );
+    for member in ["start", "end", "restore_unwritten", "erase_token"] {
+        assert_eq!(sent[1].get(member), None, "{member}: {}", sent[1]);
+    }
 }

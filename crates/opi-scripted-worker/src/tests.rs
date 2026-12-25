@@ -435,6 +435,8 @@ fn flash_replies_say_whether_a_program_verified() {
     let erase = WorkerCommand::FlashErase {
         region: FlashRegion::Main,
         authorize_destructive: true,
+        range: None,
+        restore_unwritten: false,
     };
     for (command, expected) in [
         (program(false), FlashOutcome::Programmed),
@@ -470,6 +472,8 @@ fn a_wrong_image_program_is_refused_known_and_the_rest_is_attached() {
     let erase = WorkerCommand::FlashErase {
         region: FlashRegion::Main,
         authorize_destructive: true,
+        range: None,
+        restore_unwritten: false,
     };
     assert!(
         matches!(
@@ -516,6 +520,9 @@ fn program_image(verify: bool) -> WorkerCommand {
         reset: ResetAfterProgram::Run,
         skip_erase: false,
         restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
     }
 }
 
@@ -529,6 +536,9 @@ fn gdb_load(image_path: &str, runs: Vec<ImageRun>) -> WorkerCommand {
         reset: ResetAfterProgram::Halt,
         skip_erase: false,
         restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
     }
 }
 
@@ -589,6 +599,9 @@ fn a_program_reports_the_bytes_of_its_file_or_runs() {
         reset: ResetAfterProgram::Run,
         skip_erase: false,
         restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
     };
     let runs = vec![
         ImageRun {
@@ -659,6 +672,8 @@ fn a_flash_reply_says_restarted_only_after_a_run_reset_that_succeeded() {
     let erase = WorkerCommand::FlashErase {
         region: FlashRegion::Main,
         authorize_destructive: true,
+        range: None,
+        restore_unwritten: false,
     };
     let load = || {
         gdb_load(
@@ -1058,6 +1073,8 @@ fn an_unauthorised_erase_before_attach_is_refused_as_ungated() {
     let reply = adapter.execute(WorkerCommand::FlashErase {
         region: FlashRegion::Main,
         authorize_destructive: false,
+        range: None,
+        restore_unwritten: false,
     });
     assert!(
         matches!(
@@ -1096,6 +1113,8 @@ fn a_flash_cancelled_before_its_safe_point_stops_there() {
         WorkerCommand::FlashErase {
             region: FlashRegion::Main,
             authorize_destructive: true,
+            range: None,
+            restore_unwritten: false,
         },
     ];
     for command in flashes {
@@ -1379,6 +1398,8 @@ fn a_reset_reset_halt_flash_or_erase_drops_the_scripted_rtt_handle() {
         WorkerCommand::FlashErase {
             region: FlashRegion::Main,
             authorize_destructive: true,
+            range: None,
+            restore_unwritten: false,
         },
     ];
     for command in dropping {
@@ -1422,6 +1443,8 @@ fn a_flash_cancelled_at_its_safe_point_still_drops_the_scripted_rtt_handle() {
         WorkerCommand::FlashErase {
             region: FlashRegion::Main,
             authorize_destructive: true,
+            range: None,
+            restore_unwritten: false,
         },
     ];
     for command in flashes {

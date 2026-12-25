@@ -14,7 +14,9 @@ pub(super) fn flash_affected(command: &WorkerCommand) -> (Option<u64>, Option<Fl
         WorkerCommand::FlashProgram { base_address, .. } => {
             (*base_address, Some(FlashRegion::Main))
         }
-        WorkerCommand::FlashErase { region, .. } => (None, Some(*region)),
+        WorkerCommand::FlashErase { region, range, .. } => {
+            (range.map(|range| range.start), Some(*region))
+        }
         WorkerCommand::FlashEraseRange { address, .. } => (Some(*address), Some(FlashRegion::Main)),
         WorkerCommand::Hello { .. }
         | WorkerCommand::Attach { .. }
@@ -548,6 +550,22 @@ pub(super) fn required_enum<T: DeserializeOwned>(
             format!("{name} must be {expected}"),
         ))
     })
+}
+
+// Boolean param, false when absent or null (another type never reads as absent)
+pub(super) fn optional_bool(
+    id: &RpcId,
+    params: Option<&Value>,
+    name: &str,
+) -> Result<bool, Box<RpcResponse>> {
+    match params.and_then(|params| params.get(name)) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(asked)) => Ok(*asked),
+        Some(_) => Err(Box::new(invalid_params(
+            id.clone(),
+            format!("{name} must be a boolean"),
+        ))),
+    }
 }
 
 // Integer param (JSON integer fitting u64)

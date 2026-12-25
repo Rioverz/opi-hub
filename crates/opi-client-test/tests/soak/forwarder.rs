@@ -1454,6 +1454,9 @@ fn flash_progress_lines_past_the_first_are_never_frozen() {
         reset: opi_protocol::ResetAfterProgram::Run,
         skip_erase: false,
         restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
     });
     commands.extend(core_commands(FREEZE_SEARCH).into_iter().skip(1));
     let logged = freeze_run(&dir, &log, commands);

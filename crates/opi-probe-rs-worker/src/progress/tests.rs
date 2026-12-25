@@ -147,8 +147,8 @@ fn the_other_events_are_not_reported() {
     ] {
         assert_eq!(reporter.event(&event, now), None, "{event:?}");
     }
-    // RAM download and compare are no flash stage, even with a bar total
-    for operation in [ProgressOperation::Ram, ProgressOperation::Compare] {
+    // RAM download is no flash stage, even with a bar total
+    for operation in [ProgressOperation::Ram] {
         let mut reporter = Reporter::default();
         for event in [bar(operation, Some(1024)), progress(operation, 512)] {
             assert_eq!(reporter.event(&event, now), None, "{event:?}");
@@ -163,9 +163,15 @@ fn a_programs_options_carry_its_progress() {
     let sent = RefCell::new(Vec::new());
     for verify in [false, true] {
         sent.borrow_mut().clear();
-        let mut options = reporting_options(verify, false, false, |report| {
-            sent.borrow_mut().push(report);
-        });
+        let mut options = reporting_options(
+            crate::flash::ProgramFlags {
+                verify,
+                ..Default::default()
+            },
+            |report| {
+                sent.borrow_mut().push(report);
+            },
+        );
         assert!(!options.keep_unwritten_bytes, "verify {verify}");
         assert_eq!(options.verify, verify);
         options

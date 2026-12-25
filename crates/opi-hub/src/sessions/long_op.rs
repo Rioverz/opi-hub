@@ -57,6 +57,7 @@ impl CancelClock {
 pub(crate) fn forwarded(stage: FlashStage) -> Option<FlashProgressStage> {
     match stage {
         FlashStage::Fill => None,
+        FlashStage::Compare => Some(FlashProgressStage::Compare),
         FlashStage::Erase => Some(FlashProgressStage::Erase),
         FlashStage::Program => Some(FlashProgressStage::Program),
         FlashStage::Verify => Some(FlashProgressStage::Verify),

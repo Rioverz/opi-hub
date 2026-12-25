@@ -4534,6 +4534,7 @@ fn an_erase_token_for_a_verified_session_writes_no_unverified_member() {
         target: "STM32F072RB".into(),
         region: FlashRegion::Main,
         identity_unverified: false,
+        range: None,
     };
     assert_eq!(
         serde_json::to_value(&token).unwrap(),
@@ -4557,6 +4558,7 @@ fn an_erase_token_for_a_target_is_unverified_only_for_the_unverified_warning() {
             target: "STM32F072RB".into(),
             region: FlashRegion::Main,
             identity_unverified: false,
+            range: None
         }
     );
     let unverified = EraseToken::for_target(
@@ -4569,6 +4571,7 @@ fn an_erase_token_for_a_target_is_unverified_only_for_the_unverified_warning() {
             target: "STM32F072RB".into(),
             region: FlashRegion::Option,
             identity_unverified: true,
+            range: None
         }
     );
     assert_eq!(
@@ -4584,6 +4587,7 @@ fn an_erase_token_for_a_target_is_unverified_only_for_the_unverified_warning() {
             target: "STM32F072RB".into(),
             region: FlashRegion::Main,
             identity_unverified: false,
+            range: None
         }
     );
 }
@@ -4598,6 +4602,7 @@ fn flash_params_and_debug_and_flash_results_encode_the_contracts_properties() {
         target: "STM32F072RB".into(),
         region: FlashRegion::Main,
         identity_unverified: true,
+        range: Some(crate::FlashRange { start: 0, end: 1 }),
     };
     assert_eq!(
         encoded_keys(&token),
@@ -4625,6 +4630,10 @@ fn flash_params_and_debug_and_flash_results_encode_the_contracts_properties() {
             verify: Some(true),
             restore_unwritten: Some(true),
             accept_failed_checks: Some(acceptance.clone()),
+            preverify: Some(true),
+            disable_double_buffering: Some(true),
+            skip_sections: vec![".a".into()],
+            reset: Some(crate::ResetAfterProgram::Halt),
         },
         "flash.program",
     );
@@ -4635,6 +4644,9 @@ fn flash_params_and_debug_and_flash_results_encode_the_contracts_properties() {
             region: FlashRegion::Main,
             erase_token: Some(token),
             accept_failed_checks: Some(acceptance),
+            start: Some(0),
+            end: Some(1),
+            restore_unwritten: Some(true),
         },
         "flash.erase",
     );
@@ -5626,6 +5638,10 @@ fn flash_program_declares_restore_unwritten_off_by_default() {
         verify: None,
         restore_unwritten: None,
         accept_failed_checks: None,
+        preverify: None,
+        disable_double_buffering: None,
+        skip_sections: Vec::new(),
+        reset: None,
     };
     let absent = serde_json::to_value(&params).unwrap();
     assert_eq!(absent.get("restore_unwritten"), None, "{absent}");
@@ -5900,7 +5916,7 @@ fn the_contract_lists_the_flash_mark_and_the_flash_error_members() {
     );
     assert_eq!(
         last["properties"]["stage"]["enum"],
-        serde_json::json!(["erase", "program", "verify"])
+        serde_json::json!(["compare", "erase", "program", "verify"])
     );
     for stage in [
         FlashProgressStage::Erase,
@@ -7743,4 +7759,50 @@ fn semihosting_text_reads_streams_exit_and_unknown_values() {
     .unwrap();
     assert!(later.stream.known().is_none());
     assert!(later.exit.is_none());
+}
+
+// New members are optional and off by default, params without them read as before
+#[test]
+fn flash_options_are_declared_optional_and_absent_by_default() {
+    let program = method_params_schema("flash.program");
+    for member in ["preverify", "disable_double_buffering"] {
+        let schema = &program["properties"][member];
+        assert_eq!(schema["type"], "boolean", "{member}: {schema}");
+        assert_eq!(schema["default"], false, "{member}: {schema}");
+    }
+    let sections = &program["properties"]["skip_sections"];
+    assert_eq!(sections["type"], "array", "{sections}");
+    assert_eq!(sections["items"]["type"], "string", "{sections}");
+    let reset = &program["properties"]["reset"];
+    assert_eq!(reset["enum"], serde_json::json!(["run", "halt"]), "{reset}");
+    assert_eq!(reset["default"], "run", "{reset}");
+    let erase = method_params_schema("flash.erase");
+    for member in ["start", "end", "restore_unwritten"] {
+        assert!(erase["properties"][member].is_object(), "{member}");
+    }
+    assert_eq!(
+        program["required"],
+        serde_json::json!(["session_id", "format"])
+    );
+    assert_eq!(
+        erase["required"],
+        serde_json::json!(["session_id", "region"])
+    );
+
+    let old = serde_json::json!({"session_id": FIXTURE_SESSION, "region": "main",
+                                 "erase_token": {"target": "STM32F072RB", "region": "main"}});
+    let read: FlashEraseParams = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(
+        (read.start, read.end, read.restore_unwritten),
+        (None, None, None)
+    );
+    assert_eq!(read.erase_token.as_ref().unwrap().range, None);
+    assert_eq!(serde_json::to_value(&read).unwrap(), old);
+    let old = serde_json::json!({"session_id": FIXTURE_SESSION, "format": "raw", "image": "3q0="});
+    let read: FlashProgramParams = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(read.preverify, None);
+    assert_eq!(read.disable_double_buffering, None);
+    assert!(read.skip_sections.is_empty());
+    assert_eq!(read.reset, None);
+    assert_eq!(serde_json::to_value(&read).unwrap(), old);
 }

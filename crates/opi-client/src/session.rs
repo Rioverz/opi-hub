@@ -14,14 +14,14 @@ use opi_protocol::{
     DebugSetBreakpointParams, DebugSetWatchpoint, DebugSetWatchpointParams, DebugStackTrace,
     DebugStackTraceParams, DebugStackTraceResult, DebugStep, DebugWriteMemory,
     DebugWriteMemoryParams, DebugWriteRegister, DebugWriteRegisterParams, EraseToken, FlashErase,
-    FlashEraseParams, FlashProgram, FlashProgramParams, FlashRegion, FlashResult, ForceApproval,
-    GdbInfo, GdbInfoParams, GdbInfoResult, GetSessionStatus, ImageFormat, MemoryBlock, Method,
-    OperationPhase, RegisterValue, RttFrom, RttReadLimit, RttWaitMs, SemihostingRead,
-    SemihostingReadParams, SemihostingText, SessionAcquireControl, SessionCapabilities,
-    SessionDetach, SessionDetachResult, SessionForceControl, SessionForceControlParams,
-    SessionForceControlResult, SessionId, SessionOperationParams, SessionParams, SessionReadParams,
-    SessionReleaseControl, SessionReleaseControlResult, SessionStatus, UploadId,
-    UserFileAcceptance, WatchAccess,
+    FlashEraseParams, FlashProgram, FlashProgramParams, FlashRange, FlashRegion, FlashResult,
+    ForceApproval, GdbInfo, GdbInfoParams, GdbInfoResult, GetSessionStatus, ImageFormat,
+    MemoryBlock, Method, OperationPhase, RegisterValue, ResetAfterProgram, RttFrom, RttReadLimit,
+    RttWaitMs, SemihostingRead, SemihostingReadParams, SemihostingText, SessionAcquireControl,
+    SessionCapabilities, SessionDetach, SessionDetachResult, SessionForceControl,
+    SessionForceControlParams, SessionForceControlResult, SessionId, SessionOperationParams,
+    SessionParams, SessionReadParams, SessionReleaseControl, SessionReleaseControlResult,
+    SessionStatus, UploadId, UserFileAcceptance, WatchAccess,
 };
 
 use crate::Upload;
@@ -91,6 +91,14 @@ pub struct ProgramOptions {
     /// A target whose flash erases only the whole chip refuses it with
     /// -32012 `unsupported_operation`, before anything is erased
     pub restore_unwritten: Option<bool>,
+    /// Compare each sector with the image first, and skip those that match
+    pub preverify: Option<bool>,
+    /// For a program that fails with timeouts
+    pub disable_double_buffering: Option<bool>,
+    /// ELF sections not written (an ELF image only)
+    pub skip_sections: Vec<String>,
+    /// Run the image or halt at its reset vector after the write
+    pub reset: Option<ResetAfterProgram>,
     pub accept_failed_checks: Option<UserFileAcceptance>,
 }
 
@@ -415,15 +423,12 @@ impl<'client> Session<'client> {
         base_address: Option<u64>,
         verify: Option<bool>,
     ) -> Result<FlashResult, ClientError> {
-        self.program_with(
-            format,
-            Image::Bytes(image),
-            base_address,
+        let options = ProgramOptions {
             verify,
-            None,
-            None,
-        )
-        .await
+            ..ProgramOptions::default()
+        };
+        self.program_with_options(format, image, base_address, options)
+            .await
     }
 
     /// As `program`, the image from an upload of this client
@@ -436,8 +441,11 @@ impl<'client> Session<'client> {
         base_address: Option<u64>,
         verify: Option<bool>,
     ) -> Result<FlashResult, ClientError> {
-        let image = Image::Upload(upload.id());
-        self.program_with(format, image, base_address, verify, None, None)
+        let options = ProgramOptions {
+            verify,
+            ..ProgramOptions::default()
+        };
+        self.program_upload_with_options(format, upload, base_address, options)
             .await
     }
 
@@ -450,8 +458,12 @@ impl<'client> Session<'client> {
         verify: Option<bool>,
         acceptance: UserFileAcceptance,
     ) -> Result<FlashResult, ClientError> {
-        let image = Image::Upload(upload.id());
-        self.program_with(format, image, base_address, verify, None, Some(acceptance))
+        let options = ProgramOptions {
+            verify,
+            accept_failed_checks: Some(acceptance),
+            ..ProgramOptions::default()
+        };
+        self.program_upload_with_options(format, upload, base_address, options)
             .await
     }
 
@@ -464,8 +476,12 @@ impl<'client> Session<'client> {
         verify: Option<bool>,
         acceptance: UserFileAcceptance,
     ) -> Result<FlashResult, ClientError> {
-        let image = Image::Bytes(image);
-        self.program_with(format, image, base_address, verify, None, Some(acceptance))
+        let options = ProgramOptions {
+            verify,
+            accept_failed_checks: Some(acceptance),
+            ..ProgramOptions::default()
+        };
+        self.program_with_options(format, image, base_address, options)
             .await
     }
 
@@ -508,28 +524,12 @@ impl<'client> Session<'client> {
         let ProgramOptions {
             verify,
             restore_unwritten,
+            preverify,
+            disable_double_buffering,
+            skip_sections,
+            reset,
             accept_failed_checks,
         } = options;
-        self.program_with(
-            format,
-            image,
-            base_address,
-            verify,
-            restore_unwritten,
-            accept_failed_checks,
-        )
-        .await
-    }
-
-    async fn program_with(
-        &self,
-        format: ImageFormat,
-        image: Image,
-        base_address: Option<u64>,
-        verify: Option<bool>,
-        restore_unwritten: Option<bool>,
-        accept_failed_checks: Option<UserFileAcceptance>,
-    ) -> Result<FlashResult, ClientError> {
         let (image, upload) = match image {
             Image::Bytes(bytes) => (Some(bytes), None),
             Image::Upload(upload) => (None, Some(upload)),
@@ -543,6 +543,10 @@ impl<'client> Session<'client> {
             base_address,
             verify,
             restore_unwritten,
+            preverify,
+            disable_double_buffering,
+            skip_sections,
+            reset,
             accept_failed_checks,
         };
         self.client.ensure_subscribed().await?;
@@ -580,9 +584,41 @@ impl<'client> Session<'client> {
             session_id: self.id,
             client_id: Some(self.client.name().to_owned()),
             region,
+            start: None,
+            end: None,
+            restore_unwritten: None,
             erase_token,
             accept_failed_checks,
         };
+        self.send_erase(params).await
+    }
+
+    /// Erase the main flash sectors that meet `range`
+    ///
+    /// Bytes of those sectors outside the range are erased too, unless
+    /// `restore_unwritten` has them written back
+    /// Token from `EraseToken::for_range` with the same range
+    pub async fn erase_range(
+        &self,
+        range: FlashRange,
+        restore_unwritten: bool,
+        erase_token: Option<EraseToken>,
+        accept_failed_checks: Option<UserFileAcceptance>,
+    ) -> Result<FlashResult, ClientError> {
+        let params = FlashEraseParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            region: FlashRegion::Main,
+            start: Some(range.start),
+            end: Some(range.end),
+            restore_unwritten: restore_unwritten.then_some(true),
+            erase_token,
+            accept_failed_checks,
+        };
+        self.send_erase(params).await
+    }
+
+    async fn send_erase(&self, params: FlashEraseParams) -> Result<FlashResult, ClientError> {
         self.client.ensure_subscribed().await?;
         let step = self.flash_step().await?;
         self.mutate_bound::<FlashErase>(params, Bound::Flash(step))

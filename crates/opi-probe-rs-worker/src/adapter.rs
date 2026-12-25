@@ -18,8 +18,8 @@ use probe_rs::rtt::{Rtt, RttTarget};
 use probe_rs::{CoreStatus, Permissions, Session};
 
 use crate::attached::{
-    describe_target, flash_erase, flash_erase_range, flash_program, list_registers, read_register,
-    step_instruction, target_status, write_register,
+    describe_target, flash_erase, flash_erase_range, flash_erase_sectors, flash_program,
+    list_registers, read_register, step_instruction, target_status, write_register,
 };
 use crate::core_state::{
     ResetLatch, attached_reply, note_core_reset, ram_regions, stop_reason, watch_access,
@@ -35,7 +35,8 @@ use crate::failure::{
 };
 use crate::families::TargetRegistry;
 use crate::flash::{
-    ProgramImage, erase_mark, erase_refusal, longest_flash_step, read_memory, write_memory,
+    ProgramFlags, ProgramImage, erase_mark, erase_refusal, longest_flash_step, read_memory,
+    write_memory,
 };
 use crate::pin::probe_rs_version;
 use crate::probe_time::{OPEN_TIME, PROBE_SCOPES, PROBE_TIME, probed};
@@ -670,33 +671,48 @@ impl ProbeRsAdapter {
                 reset,
                 skip_erase,
                 restore_unwritten,
+                preverify,
+                disable_double_buffering,
+                skip_sections,
             } => {
                 let image = ProgramImage {
                     path: Path::new(&image_path),
                     format,
                     base_address,
                     runs: &runs,
+                    skip_sections: &skip_sections,
+                };
+                let flags = ProgramFlags {
+                    verify,
+                    skip_erase,
+                    restore_unwritten,
+                    preverify,
+                    disable_double_buffering,
                 };
                 flash_program(
                     session,
                     running,
                     &image,
-                    verify,
+                    flags,
                     reset,
-                    skip_erase,
-                    restore_unwritten,
                     erased,
                     self.rtt_last,
                 )
             }
             // Authorization and region checked in execute
-            WorkerCommand::FlashErase { .. } => {
+            // A range leaves the rest of main flash as it was (no erase mark)
+            WorkerCommand::FlashErase {
+                range: Some(range),
+                restore_unwritten,
+                ..
+            } => flash_erase_sectors(session, running, range, restore_unwritten),
+            WorkerCommand::FlashErase { range: None, .. } => {
                 let reply = flash_erase(session, running);
                 self.erased = erase_mark(&reply, &session.target().memory_map);
                 reply
             }
             WorkerCommand::FlashEraseRange { address, length } => {
-                flash_erase_range(session, running, address, length)
+                flash_erase_range(session, running, address, length, false)
             }
             WorkerCommand::Status => {
                 target_status(session, &mut self.reset_latch, &mut self.console)

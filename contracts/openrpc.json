@@ -399,6 +399,7 @@
           },
           "stage": {
             "enum": [
+              "compare",
               "erase",
               "program",
               "verify"
@@ -4236,6 +4237,10 @@
                   "null"
                 ]
               },
+              "disable_double_buffering": {
+                "default": false,
+                "type": "boolean"
+              },
               "format": {
                 "enum": [
                   "elf",
@@ -4249,12 +4254,30 @@
                 "description": "base64-encoded bytes",
                 "type": "string"
               },
+              "preverify": {
+                "default": false,
+                "type": "boolean"
+              },
+              "reset": {
+                "default": "run",
+                "enum": [
+                  "run",
+                  "halt"
+                ],
+                "type": "string"
+              },
               "restore_unwritten": {
                 "default": false,
                 "type": "boolean"
               },
               "session_id": {
                 "$ref": "#/components/schemas/SessionId"
+              },
+              "skip_sections": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "upload": {
                 "description": "upload_id from upload.create on this connection",
@@ -4280,7 +4303,7 @@
           "$ref": "#/components/schemas/FlashResult"
         }
       },
-      "summary": "Program an ELF/HEX/raw image through probe-rs. Raw requires an explicit base address. Emits flash.progress; returns the final result. A program erases every flash sector the image touches, whole, and then writes the image. Bytes in those sectors that the image does not cover read as erased afterwards, so settings, a bootloader or other data that share a sector with the image are erased with it. With restore_unwritten true (probe-rs's --restore-unwritten) those bytes are read first and written back after the erase; a sector whose old bytes cannot be read then fails the program. The kept bytes live only in host memory between the erase and the write: a program that fails after its erase starts loses them, and a retry does not bring them back. They are read with the core running, so firmware that writes flash meanwhile can lose that write; halt the core first. A target whose flash erases only the whole chip refuses restore_unwritten true -32012 (data.code unsupported_operation) before anything is erased. A restore_unwritten that is not a boolean or null is refused -32602 (null reads as false). A program that finished (and verified, when asked) resets the core and leaves it running. An ELF image whose header (class, encoding, machine) is not one any of the session's core types runs, or whose Arm build attributes name an architecture the session's core cannot run, is refused -32019 before any erase. A session whose status has no flash_step_ms is refused -32021 (data.code no_flash_step) before the worker is asked. One request message is at most 16 MiB (16777216 bytes); base64 grows bytes by 4/3, so image holds about 12 MiB. A larger file goes in pieces as an upload (upload.create). Give exactly one of image and upload: upload names an upload of this connection that holds the whole file, else -32602. The upload stays after the call, so a resend with accept_failed_checks names it again. A session target from a user target file that fails a static check is refused -32019 (data.code user_file_check_failed, data.checks every failing check, data.check the first) unless accept_failed_checks names the target and every failing check; the acceptance holds for this request only."
+      "summary": "Program an ELF/HEX/raw image through probe-rs. Raw requires an explicit base address. Emits flash.progress; returns the final result. A program erases every flash sector the image touches, whole, and then writes the image. Bytes in those sectors that the image does not cover read as erased afterwards, so settings, a bootloader or other data that share a sector with the image are erased with it. With restore_unwritten true (probe-rs's --restore-unwritten) those bytes are read first and written back after the erase; a sector whose old bytes cannot be read then fails the program. The kept bytes live only in host memory between the erase and the write: a program that fails after its erase starts loses them, and a retry does not bring them back. They are read with the core running, so firmware that writes flash meanwhile can lose that write; halt the core first. A target whose flash erases only the whole chip refuses restore_unwritten true -32012 (data.code unsupported_operation) before anything is erased. A restore_unwritten that is not a boolean or null is refused -32602 (null reads as false). preverify, disable_double_buffering and skip_sections are probe-rs's options of those names. With preverify true each sector is compared with the image first and one that matches is not erased or written; the compare reports flash.progress stage compare, and bytes_written still counts the whole image. skip_sections names ELF sections not to write; the result's warnings say what became of each name, and a hex or raw image is refused -32012 (data.code unsupported_operation) before anything is erased. A program that finished (and verified, when asked) resets the core and leaves it running, or with reset halt leaves it halted at the reset vector. An ELF image whose header (class, encoding, machine) is not one any of the session's core types runs, or whose Arm build attributes name an architecture the session's core cannot run, is refused -32019 before any erase. A session whose status has no flash_step_ms is refused -32021 (data.code no_flash_step) before the worker is asked. One request message is at most 16 MiB (16777216 bytes); base64 grows bytes by 4/3, so image holds about 12 MiB. A larger file goes in pieces as an upload (upload.create). Give exactly one of image and upload: upload names an upload of this connection that holds the whole file, else -32602. The upload stays after the call, so a resend with accept_failed_checks names it again. A session target from a user target file that fails a static check is refused -32019 (data.code user_file_check_failed, data.checks every failing check, data.check the first) unless accept_failed_checks names the target and every failing check; the acceptance holds for this request only."
     },
     {
       "errors": [
@@ -4383,12 +4406,37 @@
                   "null"
                 ]
               },
+              "end": {
+                "description": "byte address",
+                "minimum": 0,
+                "type": "integer"
+              },
               "erase_token": {
                 "additionalProperties": false,
                 "properties": {
                   "identity_unverified": {
                     "default": false,
                     "type": "boolean"
+                  },
+                  "range": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "end": {
+                        "description": "byte address",
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "start": {
+                        "description": "byte address",
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "start",
+                      "end"
+                    ],
+                    "type": "object"
                   },
                   "region": {
                     "$ref": "#/components/schemas/FlashRegionKind"
@@ -4406,8 +4454,17 @@
               "region": {
                 "$ref": "#/components/schemas/FlashRegionKind"
               },
+              "restore_unwritten": {
+                "default": false,
+                "type": "boolean"
+              },
               "session_id": {
                 "$ref": "#/components/schemas/SessionId"
+              },
+              "start": {
+                "description": "byte address",
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "required": [
@@ -4424,7 +4481,7 @@
           "$ref": "#/components/schemas/FlashResult"
         }
       },
-      "summary": "Erase a region. The erase_token must name the session's target exactly as the attach status reports it (target.probe_rs_target, e.g. STM32F072RB; a client fills it from the status, not from user input) and the requested region, and carry identity_unverified true exactly when the status target carries identity_warning identity_unverified; without a matching token opi-hub refuses the erase. Chip erase and special regions stay with the worker's region policy. A session whose status has no flash_step_ms is refused -32021 (data.code no_flash_step), as flash.program. A session target from a user target file that fails a static check is refused -32019 (data.code user_file_check_failed, data.checks every failing check, data.check the first) unless accept_failed_checks names the target and every failing check; the acceptance holds for this request only."
+      "summary": "Erase a region. The erase_token must name the session's target exactly as the attach status reports it (target.probe_rs_target, e.g. STM32F072RB; a client fills it from the status, not from user input) and the requested region, and carry identity_unverified true exactly when the status target carries identity_warning identity_unverified; without a matching token opi-hub refuses the erase. With start and end (end is the first address after the range) only the flash sectors the range touches are erased, whole; the range must lie in main flash, region must be main and the token must carry the same range. The result's warnings name the sectors erased. With restore_unwritten true the bytes of those sectors outside the range are read first and written back; they live only in host memory meanwhile, so an erase that fails can lose them. One of start and end without the other, an empty range or restore_unwritten without a range is refused -32602. Chip erase and special regions stay with the worker's region policy. A session whose status has no flash_step_ms is refused -32021 (data.code no_flash_step), as flash.program. A session target from a user target file that fails a static check is refused -32019 (data.code user_file_check_failed, data.checks every failing check, data.check the first) unless accept_failed_checks names the target and every failing check; the acceptance holds for this request only."
     },
     {
       "errors": [
@@ -12246,6 +12303,7 @@
               },
               "stage": {
                 "enum": [
+                  "compare",
                   "erase",
                   "program",
                   "verify"
