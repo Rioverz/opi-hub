@@ -265,12 +265,23 @@ def discovery_before_ready(hub: str, smoke_env: dict[str, str]) -> list[str]:
     return errors + _stopped_case(hub, smoke_env, "order", shut_down)
 
 
-# Private root of the hub-start folders, set on linux-inner only
+# Private root of the hub-start folders, set while a suite runs
 hub_case_root: Path | None = None
 
 
+def _private_case_root(linux: bool) -> Path:
+    """The hub-start folders' root in the temp folder: owner-only on
+    Linux, on Windows a plain folder with the temp folder's rights"""
+    if linux:
+        return Path(tempfile.mkdtemp(prefix="opi-hub-cases-"))
+    # mkdtemp's owner-only mode sets an access list of its own on Windows
+    root = Path(tempfile.gettempdir(), f"opi-hub-cases-{os.getpid()}-{time.monotonic_ns()}")
+    root.mkdir()
+    return root
+
+
 def _case_folder(name: str) -> Path:
-    """A hub-start case's folder: in the private root on linux-inner,
+    """A hub-start case's folder: in the private root while a suite runs,
     else beside the build"""
     return (hub_case_root or spawn_boundary.TARGET) / name
 
@@ -689,9 +700,9 @@ def workspace_suite(*, linux: bool, focus: list | None = None, group: str | None
     global hub_case_root
     result = ExecutionResult()
     steps = _steps(focus) if group in (None, "rest") else frozenset()
-    # On linux-inner the hub-start folders share one private temp root
-    # The hub refuses a folder another account owns, as a CI checkout
-    hub_case_root = Path(tempfile.mkdtemp(prefix="opi-hub-cases-")) if linux else None
+    # The hub-start folders share one private temp root on every platform
+    # The hub refuses a folder below one another account may change, as a CI checkout can be
+    hub_case_root = _private_case_root(linux)
     try:
         if group is None:
             run([sys.executable, "tools/validate_contract.py"])
