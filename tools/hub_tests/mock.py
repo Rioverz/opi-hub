@@ -703,17 +703,6 @@ def workspace_suite(*, linux: bool, focus: list | None = None, group: str | None
     # The hub-start folders share one private temp root on every platform
     # The hub refuses a folder below one another account may change, as a CI checkout can be
     hub_case_root = _private_case_root(linux)
-    if sys.platform == "win32":
-        # Scratch only: who may change the folders above the checkout, the temp folder,
-        # the new root, and a mkdtemp folder beside it
-        beside = Path(tempfile.mkdtemp(prefix="opi-hub-mkdtemp-"))
-        for folder in [*reversed(Path(ROOT).resolve().parents), Path(ROOT).resolve(), Path(tempfile.gettempdir()),
-                       hub_case_root, beside]:
-            listing = subprocess.run(["icacls", str(folder)], capture_output=True, text=True)
-            _print(f"ACCESS LIST {folder}:\n{listing.stdout}{listing.stderr}")
-        shutil.rmtree(beside, ignore_errors=True)
-        identity = subprocess.run(["whoami", "/user", "/groups"], capture_output=True, text=True)
-        _print(f"ACCESS LIST whoami:\n{identity.stdout}{identity.stderr}")
     try:
         if group is None:
             run([sys.executable, "tools/validate_contract.py"])

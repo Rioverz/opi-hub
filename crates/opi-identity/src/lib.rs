@@ -23,7 +23,7 @@ mod lock;
 mod pin;
 
 pub use folders::HubFolders;
-pub use lock::{STATE_LOCK_FILE, lock_kept, lock_state};
+pub use lock::{STATE_LOCK_FILE, STATE_PID_FILE, lock_kept, lock_state};
 pub use pin::{PinnedKey, pin_of_pem, pinned_config};
 
 // Identity key in the state folder (PKCS#8 PEM)

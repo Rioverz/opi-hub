@@ -1,0 +1,1 @@
+On Windows, an ST-LINK that another program has open is now listed as busy, and one without a working USB driver as an error. When no probe can be used, `opi doctor` names ST's ST-LINK USB driver as the fix.

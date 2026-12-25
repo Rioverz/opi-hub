@@ -19,9 +19,8 @@ use windows_sys::Wdk::Storage::FileSystem::{
     FileRenameInformation, NtCreateFile, NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_NO_MORE_FILES, HANDLE, HLOCAL,
-    INVALID_HANDLE_VALUE, LocalFree, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError,
-    UNICODE_STRING, WIN32_ERROR,
+    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_NO_MORE_FILES, HANDLE, HLOCAL, LocalFree,
+    NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING, WIN32_ERROR,
 };
 use windows_sys::Win32::Security::Authorization::{
     GetSecurityInfo, SE_FILE_OBJECT, SetSecurityInfo,
@@ -38,12 +37,11 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, DELETE, FILE_ALL_ACCESS,
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT,
-    FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY,
-    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_DATA,
-    FileDispositionInfo, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo,
-    GetFileInformationByHandle, GetFileInformationByHandleEx, GetVolumeInformationByHandleW,
-    MAXIMUM_REPARSE_DATA_BUFFER_SIZE, READ_CONTROL, ReOpenFile, SYNCHRONIZE,
+    FILE_DISPOSITION_INFO, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_BOTH_DIR_INFO,
+    FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_WRITE_DATA, FileDispositionInfo, FileIdBothDirectoryInfo,
+    FileIdBothDirectoryRestartInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+    GetVolumeInformationByHandleW, MAXIMUM_REPARSE_DATA_BUFFER_SIZE, READ_CONTROL, SYNCHRONIZE,
     SetFileInformationByHandle, WRITE_DAC,
 };
 use windows_sys::Win32::System::IO::{DeviceIoControl, IO_STATUS_BLOCK};
@@ -71,6 +69,8 @@ pub mod masks {
 const SYSTEM_SID: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0];
 // SID of the Administrators group (S-1-5-32-544)
 const ADMINISTRATORS_SID: [u8; 16] = [1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 0x02, 0, 0];
+// SID of OWNER RIGHTS (S-1-3-4), whoever owns the object
+const OWNER_RIGHTS_SID: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 3, 4, 0, 0, 0];
 // SID of Everyone (S-1-1-0)
 #[cfg(feature = "test-support")]
 const EVERYONE_SID: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
@@ -206,6 +206,10 @@ impl Sid {
         self.0 == ADMINISTRATORS_SID
     }
 
+    pub fn is_owner_rights(&self) -> bool {
+        self.0 == OWNER_RIGHTS_SID
+    }
+
     // SID at the start of bytes, cut to its own length (None when short)
     fn parsed(bytes: &[u8]) -> Option<Self> {
         let parts = usize::from(*bytes.get(1)?);
@@ -317,6 +321,7 @@ pub fn open_at(folder: &File, name: &OsStr, how: OpenAt) -> io::Result<File> {
             Some(true),
         ),
     };
+    let name = plain_name(name)?;
     match made {
         Some(folder_made) => with_owner_only(folder_made, |descriptor, _, _| {
             native_open(folder, name, access, disposition, options, descriptor)
@@ -325,22 +330,21 @@ pub fn open_at(folder: &File, name: &OsStr, how: OpenAt) -> io::Result<File> {
     }
 }
 
-// NtCreateFile relative to the folder handle, never following the name
+// NtCreateFile relative to the handle, never following the name
 fn native_open(
     folder: &File,
-    name: &OsStr,
+    mut name: Vec<u16>,
     access: u32,
     disposition: u32,
     options: u32,
     descriptor: *const SECURITY_DESCRIPTOR,
 ) -> io::Result<File> {
-    let mut wide = plain_name(name)?;
-    let bytes = u16::try_from(wide.len() * 2)
+    let bytes = u16::try_from(name.len() * 2)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "name too long"))?;
     let counted = UNICODE_STRING {
         Length: bytes,
         MaximumLength: bytes,
-        Buffer: wide.as_mut_ptr(),
+        Buffer: name.as_mut_ptr(),
     };
     let attributes = OBJECT_ATTRIBUTES {
         Length: struct_bytes::<OBJECT_ATTRIBUTES>(),
@@ -620,21 +624,11 @@ fn read_facts(file: &File) -> io::Result<HandleFacts> {
 }
 
 // Second handle on the same object with the given access
+//
+// An empty name opens the object itself (ReOpenFile refuses folders)
 fn reopen(file: &File, access: u32) -> io::Result<File> {
-    // SAFETY: the handle is open, ReOpenFile gives a handle or invalid
-    let raw = unsafe {
-        ReOpenFile(
-            file.as_raw_handle(),
-            access,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-        )
-    };
-    if raw == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: ReOpenFile succeeded, so raw is an open handle we own
-    Ok(File::from(unsafe { OwnedHandle::from_raw_handle(raw) }))
+    let access = access | SYNCHRONIZE;
+    native_open(file, Vec::new(), access, FILE_OPEN, 0, ptr::null())
 }
 
 /// Set the protected owner-only access list on a handle's object
@@ -741,7 +735,7 @@ fn not_a_link() -> io::Error {
 pub fn rename_at(folder: &File, from: &OsStr, to: &OsStr) -> io::Result<()> {
     let moved = native_open(
         folder,
-        from,
+        plain_name(from)?,
         DELETE | SYNCHRONIZE,
         FILE_OPEN,
         0,
@@ -784,11 +778,32 @@ pub fn rename_at(folder: &File, from: &OsStr, to: &OsStr) -> io::Result<()> {
     nt_result(status)
 }
 
+/// Flush the folder to the disk, on a second handle that may write to it
+pub fn sync_folder(folder: &File) -> io::Result<()> {
+    reopen(folder, folder_sync_access())?.sync_all()
+}
+
+// The right to add a file, which the flush accepts as write access
+#[cfg(not(feature = "test-support"))]
+fn folder_sync_access() -> u32 {
+    FILE_WRITE_DATA
+}
+
+// Without the write right the flush itself is refused
+#[cfg(feature = "test-support")]
+fn folder_sync_access() -> u32 {
+    if test_support::FAIL_FOLDER_SYNCS.get() {
+        FILE_READ_ATTRIBUTES
+    } else {
+        FILE_WRITE_DATA
+    }
+}
+
 /// Remove `name` itself (never a link's target)
 pub fn remove_at(folder: &File, name: &OsStr) -> io::Result<()> {
     let gone = native_open(
         folder,
-        name,
+        plain_name(name)?,
         DELETE | SYNCHRONIZE | FILE_READ_ATTRIBUTES,
         FILE_OPEN,
         0,
@@ -886,7 +901,8 @@ pub fn create_folders(path: &Path) -> io::Result<()> {
                 return Ok(());
             }
             let error = io::Error::last_os_error();
-            if error.raw_os_error() == Some(ERROR_ALREADY_EXISTS.cast_signed()) {
+            // Another hub made the folder first (a file there is an error)
+            if error.raw_os_error() == Some(ERROR_ALREADY_EXISTS.cast_signed()) && folder.is_dir() {
                 return Ok(());
             }
             Err(error)
@@ -897,6 +913,7 @@ pub fn create_folders(path: &Path) -> io::Result<()> {
 
 #[cfg(feature = "test-support")]
 mod test_support {
+    use std::cell::Cell;
     use std::fs::{File, OpenOptions};
     use std::io;
     use std::os::windows::ffi::OsStrExt;
@@ -911,8 +928,8 @@ mod test_support {
         TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
     };
     use windows_sys::Win32::Security::{
-        ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl, SE_DACL_PROTECTED,
-        UNPROTECTED_DACL_SECURITY_INFORMATION,
+        ACL, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl,
+        OBJECT_INHERIT_ACE, SE_DACL_PROTECTED, UNPROTECTED_DACL_SECURITY_INFORMATION,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, READ_CONTROL, WRITE_DAC,
@@ -922,8 +939,18 @@ mod test_support {
     use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_MOUNT_POINT;
 
     use super::{
-        AUTHENTICATED_USERS_SID, Descriptor, EVERYONE_SID, NT_PREFIX, Sid, win32_bool, win32_code,
+        AUTHENTICATED_USERS_SID, Descriptor, EVERYONE_SID, NT_PREFIX, OWNER_RIGHTS_SID, Sid,
+        win32_bool, win32_code,
     };
+
+    thread_local! {
+        pub(super) static FAIL_FOLDER_SYNCS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Make Windows refuse every folder sync of this thread, until set back
+    pub fn fail_folder_syncs(fail: bool) {
+        FAIL_FOLDER_SYNCS.set(fail);
+    }
 
     /// The Everyone group (S-1-1-0)
     pub fn everyone() -> Sid {
@@ -933,6 +960,11 @@ mod test_support {
     /// The Authenticated Users group (S-1-5-11)
     pub fn authenticated_users() -> Sid {
         Sid(AUTHENTICATED_USERS_SID.to_vec())
+    }
+
+    /// OWNER RIGHTS (S-1-3-4)
+    pub fn owner_rights() -> Sid {
+        Sid(OWNER_RIGHTS_SID.to_vec())
     }
 
     /// Make `link` a junction to the folder `target`
@@ -987,6 +1019,15 @@ mod test_support {
 
     /// Add one allow entry for Everyone to the path's access list
     pub fn grant_everyone(path: &Path, mask: u32) -> io::Result<()> {
+        add_everyone(path, mask, 0)
+    }
+
+    /// Add one allow entry for Everyone that new files and folders inside inherit
+    pub fn grant_everyone_inherited(path: &Path, mask: u32) -> io::Result<()> {
+        add_everyone(path, mask, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)
+    }
+
+    fn add_everyone(path: &Path, mask: u32, inheritance: u32) -> io::Result<()> {
         let file = OpenOptions::new()
             .access_mode(READ_CONTROL | WRITE_DAC)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
@@ -996,7 +1037,7 @@ mod test_support {
         let entry = EXPLICIT_ACCESS_W {
             grfAccessPermissions: mask,
             grfAccessMode: GRANT_ACCESS,
-            grfInheritance: 0,
+            grfInheritance: inheritance,
             Trustee: TRUSTEE_W {
                 pMultipleTrustee: ptr::null_mut(),
                 MultipleTrusteeOperation: 0,
@@ -1042,7 +1083,8 @@ mod test_support {
 
 #[cfg(feature = "test-support")]
 pub use test_support::{
-    authenticated_users, dacl_protected, everyone, grant_everyone, plant_junction,
+    authenticated_users, dacl_protected, everyone, fail_folder_syncs, grant_everyone,
+    grant_everyone_inherited, owner_rights, plant_junction,
 };
 
 mod process;

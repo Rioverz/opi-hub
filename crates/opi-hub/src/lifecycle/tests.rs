@@ -875,15 +875,11 @@ fn a_second_state_acquire_is_refused_until_the_first_drops() {
         matches!(&refused, LifecycleError::StateInUse { state_dir, .. } if *state_dir == dir),
         "{refused:?}"
     );
-    #[cfg(unix)]
-    {
-        // Unix lock is advisory so holder pid reads
-        let pid = std::process::id();
-        assert!(
-            matches!(&refused, LifecycleError::StateInUse { pid: Some(found), .. } if *found == pid),
-            "{refused:?}"
-        );
-    }
+    let pid = std::process::id();
+    assert!(
+        matches!(&refused, LifecycleError::StateInUse { pid: Some(found), .. } if *found == pid),
+        "{refused:?}"
+    );
     let text = refused.to_string();
     assert!(text.contains(&dir.display().to_string()), "{text}");
     assert!(text.contains("--data-dir"), "{text}");
@@ -899,6 +895,43 @@ fn a_second_state_acquire_is_refused_until_the_first_drops() {
         assert_eq!(mode & 0o777, 0o600);
     }
     drop(again);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+// Child of the state lock test across processes (state folder to take)
+const STATE_CHILD: &str = "OPI_HUB_TEST_STATE_LOCK_CHILD";
+
+// A hub refused by another process's state lock names that process's
+// pid (not unknown, not its own), and leaves the holder's pid file
+#[test]
+fn a_state_lock_held_by_another_process_names_that_process() {
+    const TEST: &str = "lifecycle::tests::a_state_lock_held_by_another_process_names_that_process";
+    const REFUSED: &str = "refused: ";
+    if let Some(dir) = std::env::var_os(STATE_CHILD) {
+        let refused = StateGuard::acquire(Path::new(&dir)).unwrap_err();
+        eprintln!("{REFUSED}{refused}");
+        return;
+    }
+    let dir = temporary_dir("state-other-process");
+    let first = StateGuard::acquire(&dir).unwrap();
+    let child = opi_spawn::rerun_test(TEST, &[(STATE_CHILD, dir.as_os_str())]).unwrap();
+    let child_pid = child.id();
+    let output = opi_spawn::wait_rerun(child, crate::test_child::CHILD_BOUND)
+        .expect("the test child did not finish");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let line = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix(REFUSED))
+        .unwrap_or_else(|| panic!("{stderr}"));
+    let pid = std::process::id();
+    assert!(line.contains(&format!("(pid {pid})")), "{line}");
+    assert!(!line.contains("pid unknown"), "{line}");
+    assert!(!line.contains(&format!("pid {child_pid}")), "{line}");
+    let pid_file = dir.join(opi_identity::STATE_PID_FILE);
+    assert_eq!(fs::read_to_string(&pid_file).unwrap(), format!("{pid}\n"));
+    drop(first);
+    assert_eq!(fs::read_to_string(&pid_file).unwrap(), format!("{pid}\n"));
     fs::remove_dir_all(dir).unwrap();
 }
 
