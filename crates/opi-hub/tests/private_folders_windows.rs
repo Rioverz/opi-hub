@@ -99,12 +99,12 @@ const PYTHON_PRIVATE_LIST: [&str; 3] = [
 // Written here so the test does not depend on which Python the machine has;
 // run_hub runs any program once to its end, the only bounded one-shot spawn tests have
 fn python_private_list(path: &Path) {
-    let mut args = vec![
-        path.as_os_str(),
-        OsStr::new("/inheritance:r"),
-        OsStr::new("/grant:r"),
-    ];
+    // Whatever entries the folder had, now one for the user, taken out below
+    make_owner_only(&look(path)).unwrap();
+    let user = format!("*{}", user_sid().unwrap().text());
+    let mut args = vec![path.as_os_str(), OsStr::new("/grant:r")];
     args.extend(PYTHON_PRIVATE_LIST.map(OsStr::new));
+    args.extend(["/remove:g", &user].map(OsStr::new));
     let made = opi_spawn::run_hub(PathBuf::from("icacls"), &args).unwrap();
     assert!(made.success, "{}", String::from_utf8_lossy(&made.stdout));
     let file = look(path);
