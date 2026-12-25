@@ -228,6 +228,8 @@ impl SessionFacts {
             erase_all_regions,
             ram_regions,
             speed_khz,
+            // Not a fact: a failed CPUID read must not fail a rebuild
+            core_mismatch: _,
         } = reply
         else {
             return None;

@@ -1869,7 +1869,7 @@ async fn monitor_reset_and_reset_halt_send_one_command_each() {
     let (line, last) = monitored(&mut client, "bogus").await;
     assert_eq!(
         console(&line),
-        "Supported monitor commands: reset, reset halt, accept-user-file [check], load-warnings\n"
+        "Supported monitor commands: reset, reset halt, halt, accept-user-file [check], load-warnings\n"
     );
     assert_eq!(last, "$E16#ac");
     assert_eq!(commands(&bench.log), before);
@@ -2813,7 +2813,7 @@ async fn packets_outside_the_matrix_answer_empty_or_an_errno_and_change_nothing(
             let (line, last) = monitored(&mut client, "info").await;
             assert_eq!(
                 console(&line),
-                "Supported monitor commands: reset, reset halt, accept-user-file [check], load-warnings\n"
+                "Supported monitor commands: reset, reset halt, halt, accept-user-file [check], load-warnings\n"
             );
             format!("+{last}")
         } else {
@@ -5162,4 +5162,128 @@ async fn refused_then_armed_load() {
     monitor_text(&mut client, "accept-user-file sectors_do_not_tile").await;
     assert_eq!(load(&mut client, "+$OK#9a").await, "+$OK#9a");
     finish_user_file_bench(bench, user_targets).await;
+}
+
+// Help line of the hub for an unknown monitor command
+const MONITOR_HELP_LINE: &str = "Supported monitor commands: reset, reset halt, halt, accept-user-file [check], load-warnings\n";
+
+// monitor halt sends one halt, as debug.halt does (default timeout, no reset),
+// prints Target halted and answers OK, also on a core already halted
+// halt with an argument, upper case or a trailing space is unknown: help, E16, nothing sent
+#[tokio::test]
+async fn monitor_halt_sends_one_halt_and_answers_target_halted() {
+    let (bench, mut client) = attended("success", "monitor-halt").await;
+    for _ in 0..2 {
+        let mut expected = commands(&bench.log);
+        // The worker log has a name line and an argument line per halt command
+        expected.extend(["halt", "halt 1000"].map(str::to_owned));
+        let (line, last) = monitored(&mut client, "halt").await;
+        assert_eq!(console(&line), "Target halted\n");
+        assert_eq!(last, "$OK#9a");
+        assert_eq!(commands(&bench.log), expected);
+    }
+    let before = commands(&bench.log);
+    for text in ["halt 100", "HALT", "halt "] {
+        let (line, last) = monitored(&mut client, text).await;
+        assert_eq!(console(&line), MONITOR_HELP_LINE, "{text}");
+        assert_eq!(last, "$E16#ac", "{text}");
+    }
+    assert_eq!(commands(&bench.log), before);
+    bench.finish().await;
+}
+
+// A halt the worker refuses prints the error line with its message, then OK
+// (GDB enters a core that halted by itself, so the entry sends no halt)
+#[tokio::test]
+async fn a_refused_monitor_halt_prints_the_error_line_and_answers_ok() {
+    let mut bench = Bench::polled(
+        "refused-on-halt",
+        &["--self-halt", "breakpoint"],
+        "monitor-halt-refused",
+    )
+    .await;
+    let deadline = Instant::now() + ANSWER_BOUND;
+    while bench.run_state().await != "halted" {
+        assert!(Instant::now() < deadline, "the core did not halt by itself");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let address = bench.open().await;
+    let (mut client, _) = seized(&mut bench, &address).await;
+    assert_eq!(count(&bench.log, "halt 1000"), 0);
+    let (line, last) = monitored(&mut client, "halt").await;
+    let text = console(&line);
+    let message = text
+        .strip_prefix("Error while halting target: ")
+        .and_then(|rest| rest.strip_suffix('\n'))
+        .unwrap_or_else(|| panic!("{text:?}"));
+    assert!(!message.is_empty(), "{text:?}");
+    assert_eq!(last, "$OK#9a");
+    assert_eq!(count(&bench.log, "halt 1000"), 1);
+    assert!(ask(&mut client, &packet("?")).await.starts_with("+$T05"));
+    bench.finish().await;
+}
+
+// monitor halt after c is not run: no reply while the core runs,
+// E16 after the stop reply (the halt is Ctrl-C's only)
+#[tokio::test]
+async fn a_monitor_halt_after_c_is_answered_e16_after_the_stop_reply() {
+    let mut bench = Bench::polled("success", &[], "monitor-halt-running").await;
+    let address = bench.open().await;
+    let (mut client, _) = seized(&mut bench, &address).await;
+    let resumed = Instant::now();
+    client.write_all(&packet("c")).await.unwrap();
+    acked(&mut client, resumed).await;
+    sent(&bench.log, "run").await;
+    let halts = count(&bench.log, "halt 1000");
+    let extra = Instant::now();
+    client.write_all(&monitor("halt")).await.unwrap();
+    acked(&mut client, extra).await;
+    assert_eq!(
+        next_byte(&mut client, Instant::now() + QUIET_PERIOD).await,
+        None,
+        "a reply came while the core runs"
+    );
+    assert_eq!(count(&bench.log, "halt 1000"), halts);
+    client.write_all(&[0x03]).await.unwrap();
+    assert_eq!(
+        bare_body(&bare_reply(&mut client, ANSWER_BOUND).await),
+        "S02"
+    );
+    assert_eq!(bare_reply(&mut client, ANSWER_BOUND).await, "$E16#ac");
+    assert_eq!(count(&bench.log, "halt 1000"), halts + 1);
+    bench.finish().await;
+}
+
+// After monitor reset (core runs), monitor halt halts it: status halted,
+// and other clients see the same state change debug.halt gives
+#[tokio::test]
+async fn monitor_halt_after_monitor_reset_halts_as_debug_halt_does() {
+    let mut bench = Bench::polled("success", &[], "monitor-halt-reset").await;
+    let address = bench.open().await;
+    let (mut client, _) = seized(&mut bench, &address).await;
+    let (line, last) = monitored(&mut client, "reset").await;
+    assert_eq!(console(&line), "Resetting target\n");
+    assert_eq!(last, "$OK#9a");
+    notifications(&mut bench.watcher).await;
+    assert_eq!(bench.run_state().await, "running");
+    let (line, last) = monitored(&mut client, "halt").await;
+    assert_eq!(console(&line), "Target halted\n");
+    assert_eq!(last, "$OK#9a");
+    let by_gdb = run_states(&notifications(&mut bench.watcher).await);
+    assert_eq!(bench.run_state().await, "halted");
+    // Same over RPC once GDB gone and control back
+    assert_eq!(ask(&mut client, &packet("D")).await, "+$OK#9a");
+    closed_by_the_hub(&mut client).await;
+    retaken(&mut bench, &address).await;
+    let named = bench.named();
+    rpc(&mut bench.owner, "debug.run", named.clone()).await;
+    notifications(&mut bench.watcher).await;
+    rpc(&mut bench.owner, "debug.halt", named).await;
+    let by_rpc = run_states(&notifications(&mut bench.watcher).await);
+    assert_eq!(by_gdb, by_rpc);
+    assert_eq!(
+        by_gdb,
+        [(serde_json::json!("halted"), serde_json::json!("user_halt"))]
+    );
+    bench.finish().await;
 }

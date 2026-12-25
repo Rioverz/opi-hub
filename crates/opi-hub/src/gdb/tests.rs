@@ -311,12 +311,12 @@ fn d_and_its_multiprocess_form_answer_ok_and_detach() {
 }
 
 // Hub answers unserved monitor command, as gdbstub would end client
-// Line naming the four served commands, then E16
+// Line naming the five served commands, then E16
 #[test]
 fn an_unknown_monitor_command_is_refused_by_the_hub() {
     let mut stub = stub();
-    // Hex of served monitor command list (reset, reset halt, accept-user-file, load-warnings)
-    let line = "O537570706f72746564206d6f6e69746f7220636f6d6d616e64733a2072657365742c2072657365742068616c742c206163636570742d757365722d66696c65205b636865636b5d2c206c6f61642d7761726e696e67730a";
+    // Hex of served monitor command list (reset, reset halt, halt, accept-user-file, load-warnings)
+    let line = "O537570706f72746564206d6f6e69746f7220636f6d6d616e64733a2072657365742c2072657365742068616c742c2068616c742c206163636570742d757365722d66696c65205b636865636b5d2c206c6f61642d7761726e696e67730a";
     // Hex of bogus
     assert_eq!(
         answer(&mut stub, "qRcmd,626f677573"),
@@ -324,6 +324,48 @@ fn an_unknown_monitor_command_is_refused_by_the_hub() {
             format!("${line}#{:02x}$E16#ac", body_checksum(line.as_bytes())),
             false
         )
+    );
+}
+
+// Only the exact text halt is served: an argument, upper case or a trailing space
+// gets the help line and E16, as any unknown command
+#[test]
+fn halt_with_an_argument_or_another_case_is_an_unknown_monitor_command() {
+    let mut stub = stub();
+    let (help, detached) = answer(&mut stub, "qRcmd,626f677573");
+    assert!(!detached);
+    // halt 100, HALT, halt with a trailing space
+    for hex in ["68616c7420313030", "48414c54", "68616c7420"] {
+        assert_eq!(
+            answer(&mut stub, &format!("qRcmd,{hex}")),
+            (help.clone(), false),
+            "{hex}"
+        );
+    }
+}
+
+// halt is served: with no session behind the link the halt fails, and the
+// hub prints the error line, then OK (never the help line or E16)
+#[test]
+fn a_failed_monitor_halt_prints_the_error_line_and_answers_ok() {
+    let mut stub = stub();
+    let (sent, detached) = answer(&mut stub, "qRcmd,68616c74");
+    assert!(!detached);
+    let (console, last) = sent.split_at(sent.find("$OK#9a").unwrap_or_else(|| panic!("{sent}")));
+    assert_eq!(last, "$OK#9a");
+    let hex = console
+        .strip_prefix("$O")
+        .and_then(|rest| rest.split('#').next())
+        .unwrap_or_else(|| panic!("{sent}"));
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+        .collect();
+    let text = String::from_utf8(bytes).unwrap();
+    assert!(text.starts_with("Error while halting target: "), "{text}");
+    assert!(
+        text.ends_with('\n') && text.len() > "Error while halting target: \n".len(),
+        "{text}"
     );
 }
 

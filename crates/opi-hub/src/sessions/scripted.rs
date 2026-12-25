@@ -111,6 +111,8 @@ pub enum ScriptedAttach {
     /// Probe drives cJTAG: attached on the asked cJTAG form, cJTAG for
     /// JTAG or no transport asked (probe-rs scan mode), else SWD
     CjtagProbe,
+    /// Attached as asked, the worker says the named core is not the chip's
+    CoreMismatch,
 }
 
 /// Shared worker script (attach reply, every command received)
@@ -658,6 +660,10 @@ impl WorkerScript {
 
 impl ScriptedWorker {
     // Attached reply as the script attach mode asks
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one match arm per scripted attach mode"
+    )]
     fn attached(
         &self,
         target: Option<String>,
@@ -686,6 +692,7 @@ impl ScriptedWorker {
             ram_regions: self.script.ram_regions(),
             // Asked clock echoed (as CMSIS-DAP reports it), else scripted clock
             speed_khz: speed_khz.or(*self.script.speed_khz.lock().unwrap()),
+            core_mismatch: None,
         };
         match self.script.attach.lock().unwrap().clone() {
             ScriptedAttach::Echo => Ok(attached(self.probe_serial.clone())),
@@ -750,6 +757,13 @@ impl ScriptedWorker {
                 message: "scripted speed refusal".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
             }),
+            ScriptedAttach::CoreMismatch => {
+                let mut reply = attached(self.probe_serial.clone());
+                if let WorkerReply::Attached { core_mismatch, .. } = &mut reply {
+                    *core_mismatch = Some("target core Armv6m, chip CPUID part 0xC24".into());
+                }
+                Ok(reply)
+            }
             ScriptedAttach::CjtagProbe => {
                 let mut reply = attached(self.probe_serial.clone());
                 if let WorkerReply::Attached {

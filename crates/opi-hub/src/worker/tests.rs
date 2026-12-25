@@ -302,16 +302,16 @@ fn progress_is_read_past_for_a_flash_and_malformed_for_anything_else() {
     assert_eq!(final_reply(&erase, result.clone()).unwrap(), Some(result));
 }
 
-// Hello at IPC 19 refused
+// Hello at IPC 20 refused
 #[test]
-fn a_hello_answered_at_the_previous_ipc_version_19_is_refused() {
-    assert_eq!(WORKER_IPC_VERSION, 20);
+fn a_hello_answered_at_the_previous_ipc_version_20_is_refused() {
+    assert_eq!(WORKER_IPC_VERSION, 21);
     let mut ready: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../contracts/fixtures/worker_reply_ready.json"
     ))
     .unwrap();
     assert!(reply_envelope(&ready.to_string()).is_ok(), "{ready}");
-    ready["version"] = 19.into();
+    ready["version"] = 20.into();
     assert!(
         matches!(
             reply_envelope(&ready.to_string()),
