@@ -48,6 +48,9 @@ fn flash(format: ImageFormat, base_address: Option<u64>, image_path: &str) -> Wo
         reset: ResetAfterProgram::Run,
         skip_erase: false,
         restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
     }
 }
 
@@ -124,6 +127,8 @@ fn admitted_shapes() -> Vec<(Option<Vec<u8>>, WorkerCommand)> {
         let command = WorkerCommand::FlashErase {
             region,
             authorize_destructive: true,
+            range: None,
+            restore_unwritten: false,
         };
         shapes.push((None, command));
     }

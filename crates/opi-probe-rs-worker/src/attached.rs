@@ -2,7 +2,7 @@
 use std::ops::Range;
 
 use opi_protocol::TargetStateKnowledge::Known;
-use opi_protocol::{ResetAfterProgram, WorkerErrorCode, WorkerReply};
+use opi_protocol::{FlashRange, ResetAfterProgram, WorkerErrorCode, WorkerReply};
 use opi_worker_runtime::Running;
 use probe_rs::flashing::{EraseOptions, FlashProgress, erase_with_options};
 use probe_rs::{CoreStatus, Session};
@@ -15,34 +15,33 @@ use crate::core_state::{
 };
 use crate::failure::{CoreCall, chain_message, classify_call, error, error_text};
 use crate::flash::{
-    OutsideMain, ProgramImage, RESTORE_NEEDS_SECTOR_ERASE, chunk_warnings, erase_kept,
-    erase_range_of, erase_ranges, erases_sectors, image_loader, outside_main, program_reply,
-    skips_erase,
+    LoadedImage, OutsideMain, ProgramFlags, ProgramImage, RESTORE_NEEDS_SECTOR_ERASE,
+    chunk_warnings, erase_kept, erase_range_of, erase_ranges, erases_sectors, image_loader,
+    outside_main, program_reply, sectors_of, skips_erase,
 };
 use crate::gdb_description::{build_target_description, gdb_memory_map};
 use crate::probe_time::probed;
 use crate::progress::reporting_options;
 use crate::semihosting::Console;
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the program command fields plus the erase mark"
-)]
 pub(crate) fn flash_program(
     session: &mut Session,
     running: &Running<'_>,
     image: &ProgramImage<'_>,
-    verify: bool,
+    mut flags: ProgramFlags,
     reset: ResetAfterProgram,
-    skip_erase: bool,
-    restore_unwritten: bool,
     erased: Option<&[Range<u64>]>,
     last: Option<u64>,
 ) -> WorkerReply {
-    let (loader, rtt_block) = match image_loader(session, image) {
+    let LoadedImage {
+        loader,
+        rtt_block,
+        skipped,
+    } = match image_loader(session, image) {
         Ok(loaded) => loaded,
         Err(refused) => return *refused,
     };
+    let verify = flags.verify;
     let chunks: Vec<_> = loader
         .data()
         .map(|(address, bytes)| address..address + bytes.len() as u64)
@@ -75,11 +74,12 @@ pub(crate) fn flash_program(
         }
         None => {}
     }
-    let lines = chunk_warnings(&chunks, &target.memory_map);
+    let mut lines = chunk_warnings(&chunks, &target.memory_map);
+    lines.extend(skipped);
     // Chunks are the bytes the commit writes
-    let skip_erase = skips_erase(skip_erase, verify, &chunks, erased);
+    flags.skip_erase = skips_erase(flags.skip_erase, verify, &chunks, erased);
     // probe-rs erases a whole-chip flash before it reads what to keep
-    if restore_unwritten && !skip_erase && !erases_sectors(target) {
+    if flags.restore_unwritten && !flags.skip_erase && !erases_sectors(target) {
         return error_text(
             WorkerErrorCode::UnsupportedOperation,
             RESTORE_NEEDS_SECTOR_ERASE.to_owned(),
@@ -90,7 +90,7 @@ pub(crate) fn flash_program(
     if let Some(stopped) = running.safe_point() {
         return stopped;
     }
-    let options = reporting_options(verify, skip_erase, restore_unwritten, |report| {
+    let options = reporting_options(flags, |report| {
         send(running, report);
     });
     let written = loader.data().map(|(_, bytes)| bytes.len() as u64).sum();
@@ -110,8 +110,8 @@ pub(crate) fn flash_program(
     reply
 }
 
-// Attach chunk warnings to any flash result, verify mismatch too
-// Chunk lines go first, so a reset line stays last
+// Attach warning lines to any flash result, verify mismatch too
+// They go first, so a reset line stays last
 pub(crate) fn attach_chunk_warnings(reply: &mut WorkerReply, lines: Vec<String>) {
     if let WorkerReply::FlashResult { warnings, .. } = reply {
         warnings.splice(0..0, lines);
@@ -130,12 +130,37 @@ pub(crate) fn flash_erase(session: &mut Session, running: &Running<'_>) -> Worke
     erase_reported(session, running, &ranges)
 }
 
-/// GDB range erase of the boot flash sectors the range meets
+/// Client range erase, its reply names the sectors erased
+pub(crate) fn flash_erase_sectors(
+    session: &mut Session,
+    running: &Running<'_>,
+    range: FlashRange,
+    restore: bool,
+) -> WorkerReply {
+    let FlashRange { start, end } = range;
+    let sectors = sectors_of(session.target(), &(start..end));
+    let length = end.saturating_sub(start);
+    let mut reply = flash_erase_range(session, running, start, length, restore);
+    let mut line = format!(
+        "erased whole sectors {:#010x}..{:#010x}",
+        sectors.start, sectors.end
+    );
+    if restore {
+        line.push_str(", bytes outside the range written back");
+    }
+    attach_chunk_warnings(&mut reply, vec![line]);
+    reply
+}
+
+/// Range erase of the boot flash sectors the range meets
+///
+///   restore: write back the bytes of those sectors outside the range
 pub(crate) fn flash_erase_range(
     session: &mut Session,
     running: &Running<'_>,
     address: u64,
     length: u64,
+    restore: bool,
 ) -> WorkerReply {
     let range = match erase_range_of(&session.target().memory_map, address, length) {
         Ok(range) => range,
@@ -145,7 +170,14 @@ pub(crate) fn flash_erase_range(
     if let Some(stopped) = running.safe_point() {
         return stopped;
     }
-    erase_reported(session, running, &[range])
+    // Reports count whole sectors, so their total does too
+    let sectors = sectors_of(session.target(), &range);
+    let erased_with =
+        |progress: &mut FlashProgress<'_>, _: &Range<u64>, mut options: EraseOptions| {
+            options.restore = restore;
+            probed(|| erase_with_options(session, progress, range.start, range.end, options))
+        };
+    erase_kept(&[sectors], |report| send(running, report), erased_with)
 }
 
 // Erase each range with its progress and answer for the whole erase

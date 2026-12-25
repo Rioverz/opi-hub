@@ -732,6 +732,9 @@ fn program_command() -> WorkerCommand {
         reset: opi_protocol::ResetAfterProgram::Run,
         skip_erase: false,
         restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
     }
 }
 
@@ -740,6 +743,8 @@ fn main_erase() -> WorkerCommand {
     WorkerCommand::FlashErase {
         region: FlashRegion::Main,
         authorize_destructive: true,
+        range: None,
+        restore_unwritten: false,
     }
 }
 
@@ -748,6 +753,7 @@ fn erase_token(target: &str, region: FlashRegion) -> EraseToken {
         target: target.into(),
         region,
         identity_unverified: false,
+        range: None,
     }
 }
 
@@ -994,6 +1000,8 @@ fn persistent_mutation_erases_the_option_region_only_with_its_token() {
     let option_erase = || WorkerCommand::FlashErase {
         region: FlashRegion::Option,
         authorize_destructive: true,
+        range: None,
+        restore_unwritten: false,
     };
     assert_eq!(
         test_driver::execute_authorized(
@@ -12621,6 +12629,8 @@ fn a_flash_on_a_session_with_no_step_is_refused_before_it_queues() {
     let erase = WorkerCommand::FlashErase {
         region: FlashRegion::Main,
         authorize_destructive: true,
+        range: None,
+        restore_unwritten: false,
     };
     assert_eq!(
         test_driver::execute_authorized(
@@ -12707,6 +12717,9 @@ fn program_with_block(
             reset,
             skip_erase,
             restore_unwritten,
+            preverify: false,
+            disable_double_buffering: false,
+            skip_sections: Vec::new(),
         },
         other => other,
     };

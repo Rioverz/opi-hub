@@ -65,6 +65,12 @@ IMAGE_OR_UPLOAD = ("Give exactly one of {} and upload: upload names an "
                    "else -32602.")
 IMAGE_FORMATS = ["elf", "hex", "raw"]
 FLASH_OUTCOMES = ["programmed", "verified", "verify_failed", "erased"]
+# Stages of flash.progress (the worker also has fill)
+FLASH_STAGES = ["compare", "erase", "program", "verify"]
+# Flash addresses, end not included
+FLASH_RANGE = {"type": "object", "additionalProperties": False,
+               "required": ["start", "end"],
+               "properties": {"start": HEX_ADDR, "end": HEX_ADDR}}
 BREAKPOINT_KINDS = ["hardware", "software"]
 WATCH_ACCESSES = ["read", "write", "access"]
 # How session.control_changed says key changed hands
@@ -705,7 +711,8 @@ SCHEMAS_DEFS: dict[str, dict] = {
             "affected_region": {"oneOf": [sref("FlashRegionKind"),
                                           {"type": "null"}]},
             "bytes_written": U64,
-            # Optional warning lines of a program outside boot flash
+            # Optional lines on a program outside boot flash, skipped
+            # sections and the sectors of a range erase
             "warnings": {"type": "array", "items": {"type": "string"}},
         },
     },
@@ -816,7 +823,7 @@ SCHEMAS_DEFS: dict[str, dict] = {
         "type": "object", "additionalProperties": False,
         "required": ["stage", "bytes_done", "total_bytes"],
         "properties": {"stage": {"type": "string",
-                                 "enum": ["erase", "program", "verify"]},
+                                 "enum": FLASH_STAGES},
                        "bytes_done": U64, "total_bytes": U64},
     },
     # Call budgets an accepting hub.negotiate carries (open, a later hub
@@ -1703,8 +1710,17 @@ METHODS: list[tuple] = [
      "-32012 (data.code unsupported_operation) before anything is "
      "erased. A restore_unwritten that is not a boolean or null is refused "
      "-32602 (null reads as false). "
+     "preverify, disable_double_buffering and skip_sections are probe-rs's "
+     "options of those names. With preverify true each sector is compared with "
+     "the image first and one that matches is not erased or written; the "
+     "compare reports flash.progress stage compare, and bytes_written still "
+     "counts the whole image. skip_sections names ELF sections not to write; "
+     "the result's warnings say what became of each name, and a hex or raw "
+     "image is refused -32012 (data.code unsupported_operation) before "
+     "anything is erased. "
      "A program that finished (and verified, when asked) "
-     "resets the core and leaves it running. An ELF image whose header "
+     "resets the core and leaves it running, or with reset halt leaves it "
+     "halted at the reset vector. An ELF image whose header "
      "(class, encoding, machine) is not one any of the session's core types "
      "runs, or whose Arm build attributes name an architecture the session's "
      "core cannot run, is refused -32019 before any erase. A session whose status has no flash_step_ms is refused "
@@ -1718,6 +1734,11 @@ METHODS: list[tuple] = [
             "base_address": {"oneOf": [HEX_ADDR, {"type": "null"}]},
             "verify": {"type": "boolean", "default": True},
             "restore_unwritten": {"type": "boolean", "default": False},
+            "preverify": {"type": "boolean", "default": False},
+            "disable_double_buffering": {"type": "boolean", "default": False},
+            "skip_sections": {"type": "array", "items": {"type": "string"}},
+            "reset": {"type": "string", "enum": ["run", "halt"],
+                      "default": "run"},
             "accept_failed_checks": USER_FILE_ACCEPTANCE},
            ["format"]),
      sref("FlashResult"),
@@ -1727,17 +1748,29 @@ METHODS: list[tuple] = [
      "e.g. STM32F072RB; a client fills it from the status, not from user input) "
      "and the requested region, and carry identity_unverified true exactly when "
      "the status target carries identity_warning identity_unverified; without "
-     "a matching token opi-hub refuses the erase. Chip erase and special regions stay with the worker's region "
+     "a matching token opi-hub refuses the erase. With start and end (end is "
+     "the first address after the range) only the flash sectors the range "
+     "touches are erased, whole; the range must lie in main flash, region must "
+     "be main and the token must carry the same range. The result's warnings "
+     "name the sectors erased. With restore_unwritten true the bytes of those "
+     "sectors outside the range are read first and written back; they live "
+     "only in host memory meanwhile, so an erase that fails can lose them. One "
+     "of start and end without the other, an empty range or restore_unwritten "
+     "without a range is refused -32602. Chip erase and special regions stay with the worker's region "
      "policy. A session whose status has no flash_step_ms is refused -32021 "
      "(data.code no_flash_step), as flash.program. " + USER_FILE_GATE,
      _sess({"region": sref("FlashRegionKind"),
+            "start": HEX_ADDR,
+            "end": HEX_ADDR,
+            "restore_unwritten": {"type": "boolean", "default": False},
             "erase_token": {"type": "object", "additionalProperties": False,
                             "required": ["target", "region"],
                             "properties": {"target": {"type": "string"},
                                            "region": sref("FlashRegionKind"),
                                            "identity_unverified": {
                                                "type": "boolean",
-                                               "default": False}}},
+                                               "default": False},
+                                           "range": FLASH_RANGE}},
             "accept_failed_checks": USER_FILE_ACCEPTANCE},
            ["region"]),
      sref("FlashResult"), MUTATE_ERRS + ["FlashGateRejected", "CapabilityUnavailable"]),
@@ -2034,12 +2067,18 @@ WORKER_COMMANDS = [
                            "runs": {"type": "array", "items": IMAGE_RUN},
                            "reset": {"type": "string", "enum": ["run", "halt"]},
                            "skip_erase": {"type": "boolean"},
-                           "restore_unwritten": {"type": "boolean"}},
+                           "restore_unwritten": {"type": "boolean"},
+                           "preverify": {"type": "boolean"},
+                           "disable_double_buffering": {"type": "boolean"},
+                           "skip_sections": {"type": "array",
+                                             "items": {"type": "string"}}},
          ["format", "image_path", "verify", "reset"]),
     _cmd("flash_erase", {"region": {"type": "string",
                                     "enum": ["main", "option", "otp",
                                              "external"]},
-                         "authorize_destructive": {"type": "boolean"}},
+                         "authorize_destructive": {"type": "boolean"},
+                         "range": FLASH_RANGE,
+                         "restore_unwritten": {"type": "boolean"}},
          ["region", "authorize_destructive"]),
     # GDB vFlashErase range in boot flash (since IPC version 14)
     _cmd("flash_erase_range", {"address": U64, "length": U64},
@@ -2125,8 +2164,7 @@ WORKER_REPLIES = [
     # Flash progress before one final reply (same request and generation)
     # Fill is worker-only, client flash.progress has no fill
     _rep("flash_progress", {"stage": {"type": "string",
-                                      "enum": ["fill", "erase", "program",
-                                               "verify"]},
+                                      "enum": ["fill", *FLASH_STAGES]},
                             "bytes_done": U64, "total_bytes": U64},
          ["stage", "bytes_done", "total_bytes"]),
     _rep("flash_result", {"outcome": {"type": "string",
@@ -2327,8 +2365,7 @@ NOTIFICATIONS: list[tuple] = [
       "properties": {"event_seq": U64, "time_ms": TIME_MS,
                      "session_id": sref("SessionId"),
                      "operation_id": U64,
-                     "stage": {"type": "string",
-                               "enum": ["erase", "program", "verify"]},
+                     "stage": {"type": "string", "enum": FLASH_STAGES},
                      "bytes_done": U64, "total_bytes": U64}}),
     ("session.target_recovered", "Session rebuilt after loss.",
      {"type": "object", "additionalProperties": False,
@@ -3024,6 +3061,20 @@ def _rpc_fixtures() -> dict[str, dict]:
         "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",
                    "format": "raw", "image": "3q2+7w==",
                    "base_address": 134217728, "verify": True}}
+    fx["req_flash_program_options"] = {
+        "jsonrpc": "2.0", "id": 44, "method": "flash.program",
+        "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",
+                   "format": "elf", "upload": 3, "preverify": True,
+                   "disable_double_buffering": True,
+                   "skip_sections": [".extflash"], "reset": "halt"}}
+    fx["req_flash_erase_range"] = {
+        "jsonrpc": "2.0", "id": 45, "method": "flash.erase",
+        "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",
+                   "region": "main", "start": 0x081E0000, "end": 0x08200000,
+                   "restore_unwritten": True,
+                   "erase_token": {"target": "STM32H743VITx", "region": "main",
+                                   "range": {"start": 0x081E0000,
+                                             "end": 0x08200000}}}}
     fx["ntf_flash_progress"] = {
         "jsonrpc": "2.0", "method": "flash.progress",
         "params": {"event_seq": 50, "time_ms": _EVENT_TIME_MS,
@@ -3347,6 +3398,20 @@ def _worker_fixtures() -> dict[str, dict]:
     fx["worker_cmd_flash_program_restore_unwritten"] = {
         "version": WORKER_IPC_VERSION, "generation": gen, "request_id": rid + 5,
         "body": {"command": "flash_program", **_WORKER_CMD_BODIES["flash_program"],
+                 "restore_unwritten": True}}
+    # Program with the probe-rs options it passes through
+    fx["worker_cmd_flash_program_options"] = {
+        "version": WORKER_IPC_VERSION, "generation": gen, "request_id": rid + 6,
+        "body": {"command": "flash_program", **_WORKER_CMD_BODIES["flash_program"],
+                 "format": "elf", "preverify": True,
+                 "disable_double_buffering": True,
+                 "skip_sections": [".extflash"]}}
+    # Client range erase that keeps the bordering bytes
+    fx["worker_cmd_flash_erase_sectors"] = {
+        "version": WORKER_IPC_VERSION, "generation": gen, "request_id": rid + 7,
+        "body": {"command": "flash_erase", "region": "main",
+                 "authorize_destructive": True,
+                 "range": {"start": 0x081E0000, "end": 0x08200000},
                  "restore_unwritten": True}}
     return fx
 

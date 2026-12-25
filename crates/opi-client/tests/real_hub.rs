@@ -569,6 +569,7 @@ async fn program_and_erase_give_typed_flash_results_from_a_real_hub() {
         target,
         region: FlashRegion::Main,
         identity_unverified: false,
+        range: None,
     };
     let erased = bounded(session.erase(FlashRegion::Main, Some(token)))
         .await
@@ -2410,6 +2411,10 @@ fn program_params(session_id: SessionId, byte: u8) -> FlashProgramParams {
         verify: None,
         restore_unwritten: None,
         accept_failed_checks: None,
+        preverify: None,
+        disable_double_buffering: None,
+        skip_sections: Vec::new(),
+        reset: None,
     }
 }
 

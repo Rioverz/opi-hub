@@ -1,0 +1,18 @@
+{
+  "body": {
+    "base_address": 134217728,
+    "command": "flash_program",
+    "disable_double_buffering": true,
+    "format": "elf",
+    "image_path": "/srv/opi/state/images/.tmpK3n9Qx",
+    "preverify": true,
+    "reset": "run",
+    "skip_sections": [
+      ".extflash"
+    ],
+    "verify": true
+  },
+  "generation": 1,
+  "request_id": 37,
+  "version": 20
+}

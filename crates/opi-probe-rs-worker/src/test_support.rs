@@ -103,10 +103,15 @@ pub(crate) fn every_worker_command() -> Vec<WorkerCommand> {
             reset: ResetAfterProgram::Run,
             skip_erase: false,
             restore_unwritten: false,
+            preverify: false,
+            disable_double_buffering: false,
+            skip_sections: Vec::new(),
         },
         WorkerCommand::FlashErase {
             region: FlashRegion::Main,
             authorize_destructive: false,
+            range: None,
+            restore_unwritten: false,
         },
         WorkerCommand::Cancel {
             target_request_id: 1,

@@ -404,6 +404,17 @@ Each is a contract fact of 1.0.
   `restore_unwritten: true` -32012 (`data.code` `unsupported_operation`) before anything is erased (a check that
   goes when probe-rs refuses it itself). A value that is not a boolean or null is refused -32602 (null reads as
   false). An additive change: an older hub refuses the param as unknown.
+- **Other probe-rs options of a program:** `flash.program` takes `preverify` (compare each sector with the image
+  first, and skip those that match), `disable_double_buffering` (for a program that times out) and `skip_sections`
+  (names of ELF sections not to write; the result's `warnings` say what became of each name). Their defaults are
+  probe-rs's: off, off and none. `reset` is `run` (the default) or `halt`, which leaves the core halted at the reset
+  vector. A compare sends `flash.progress` with the stage `compare`. `bytes_written` counts the whole image, skipped
+  sectors included.
+- **Erasing a range:** `flash.erase` takes `start` and `end` (`end` is the first address after the range) with region
+  `main`. The sectors the range touches are erased whole, and the result's `warnings` name them. The range must lie in
+  main flash. `restore_unwritten: true` reads the bytes of those sectors outside the range first and writes them back.
+  The erase token carries the same `range`, so a token for one range never erases another, nor the whole region. With
+  no range the erase is as before.
 - **A program whose run reset failed:** the success it answered becomes -32028 `FlashResetFailed`, a breaking outcome
   change allowed under 0.1.0, where every client moves with the hub pin (opi-cli and opi-mcp follow).
 - **A full worker queue at attach:** its -32015 answer takes `worker_busy`, the word `target.resolve` gives, and the

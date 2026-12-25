@@ -99,6 +99,49 @@ fn a_timeout_reaches_the_waiting_thread_after_its_reports() {
     assert!(matches!(read[2], Delivery::Done(Err(WorkerError::Timeout))));
 }
 
+// A long preverify compare moves the idle deadline with each new count
+// Repeated count does not, and clients get the stage
+#[test]
+fn compare_progress_moves_the_idle_deadline_and_is_forwarded() {
+    let (deliveries, received) = mpsc::channel();
+    let mut watch = CommandWatch::new(
+        IDLE,
+        CommandDeadlines::FROZEN.core,
+        Arc::default(),
+        deliveries,
+    );
+    let start = Instant::now();
+    watch.start(start);
+    let compared = |bytes_done| WorkerReply::FlashProgress {
+        stage: FlashStage::Compare,
+        bytes_done,
+        total_bytes: 8,
+    };
+    for step in 1..=4_u32 {
+        let at = start + REPORT_EVERY * step;
+        watch.report(&compared(u64::from(step)), at);
+        assert_eq!(watch.next(), at + IDLE, "report {step}");
+    }
+    let last = start + REPORT_EVERY * 4;
+    watch.report(&compared(4), last + REPORT_EVERY);
+    assert_eq!(watch.next(), last + IDLE);
+    drop(watch);
+    let stages: Vec<FlashProgressStage> = received
+        .try_iter()
+        .filter_map(|delivery| match delivery {
+            Delivery::Report(report) => Some(report.stage),
+            _ => None,
+        })
+        .collect();
+    assert!(!stages.is_empty());
+    assert!(
+        stages
+            .iter()
+            .all(|stage| *stage == FlashProgressStage::Compare),
+        "{stages:?}"
+    );
+}
+
 // Flash sends one cancel line however often asked (none unless asked)
 #[test]
 fn a_flash_sends_its_cancel_line_once() {

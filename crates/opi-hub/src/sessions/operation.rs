@@ -948,10 +948,14 @@ impl<W: SessionWorker> SessionHub<W> {
                 })
             }
         };
-        // Match erase token to target, region and unverified identity
+        // Match erase token to target, region, range and unverified identity
         let erase_token = grant.and_then(|grant| grant.erase_token.as_ref());
-        let authorized = if let WorkerCommand::FlashErase { region, .. } = command {
-            erase_token.is_some_and(|token| *token == EraseToken::for_target(target, *region))
+        let authorized = if let WorkerCommand::FlashErase { region, range, .. } = command {
+            let expected = EraseToken {
+                range: *range,
+                ..EraseToken::for_target(target, *region)
+            };
+            erase_token == Some(&expected)
         } else {
             true
         };
@@ -990,8 +994,10 @@ fn issued_summary(command: &WorkerCommand, image_bytes: Option<u64>) -> Option<O
             format: Some((*format).into()),
             ..OperationSummary::default()
         }),
-        WorkerCommand::FlashErase { region, .. } => Some(OperationSummary {
+        WorkerCommand::FlashErase { region, range, .. } => Some(OperationSummary {
             region: Some((*region).into()),
+            address: range.map(|range| range.start),
+            length: range.map(|range| range.end.saturating_sub(range.start)),
             ..OperationSummary::default()
         }),
         // GDB range erase is always of main flash

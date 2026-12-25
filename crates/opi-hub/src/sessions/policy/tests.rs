@@ -43,10 +43,15 @@ fn sent_command(method: Method) -> Option<WorkerCommand> {
             reset: opi_protocol::ResetAfterProgram::Run,
             skip_erase: false,
             restore_unwritten: false,
+            preverify: false,
+            disable_double_buffering: false,
+            skip_sections: Vec::new(),
         },
         Method::FlashErase => WorkerCommand::FlashErase {
             region: opi_protocol::FlashRegion::Main,
             authorize_destructive: true,
+            range: None,
+            restore_unwritten: false,
         },
         Method::SessionDetach => WorkerCommand::Detach,
         Method::DebugLoadDebugInfo => WorkerCommand::LoadDebugInfo {

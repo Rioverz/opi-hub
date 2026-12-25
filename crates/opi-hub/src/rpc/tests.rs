@@ -5595,6 +5595,9 @@ fn two_driver_flashes() -> (RpcState, DriverFlashes) {
         reset: opi_protocol::ResetAfterProgram::Run,
         skip_erase: false,
         restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
     };
     let mut pending = Vec::new();
     for probe in ["scripted-probe-0", "scripted-probe-1"] {
@@ -7080,6 +7083,8 @@ fn session_wire_matches_the_recorded_bytes() {
         command_policy(&WorkerCommand::FlashErase {
             region: FlashRegion::Main,
             authorize_destructive: true,
+            range: None,
+            restore_unwritten: false,
         }),
     )
     .unwrap();
@@ -7131,6 +7136,9 @@ fn session_wire_matches_the_recorded_bytes() {
             reset: opi_protocol::ResetAfterProgram::Run,
             skip_erase: false,
             restore_unwritten: false,
+            preverify: false,
+            disable_double_buffering: false,
+            skip_sections: Vec::new(),
         },
         1,
     )

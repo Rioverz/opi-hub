@@ -78,6 +78,14 @@ pub struct ImageRun {
     pub length: u64,
 }
 
+/// Flash addresses start..end (end not included)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlashRange {
+    pub start: u64,
+    pub end: u64,
+}
+
 /// Reset after a good flash write
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -218,10 +226,29 @@ pub enum WorkerCommand {
         /// probe-rs `keep_unwritten_bytes`
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         restore_unwritten: bool,
+        /// Skip the sectors that hold the image already
+        ///
+        /// probe-rs `preverify`
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        preverify: bool,
+        /// probe-rs `disable_double_buffering`
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        disable_double_buffering: bool,
+        /// ELF sections left out (probe-rs `skip_sections`)
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skip_sections: Vec<String>,
     },
     FlashErase {
         region: FlashRegion,
         authorize_destructive: bool,
+        /// Only the sectors that meet this range (none erases the region)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<FlashRange>,
+        /// Keep the bytes of those sectors outside the range
+        ///
+        /// probe-rs `restore`
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        restore_unwritten: bool,
     },
     /// Erase boot flash sectors that meet address..address + length
     ///
@@ -806,10 +833,12 @@ pub enum GdbRegisterSource {
 /// Flash stage
 ///
 /// `Fill` (read back bytes a program keeps) is worker-only
-/// Client stage is one of the other three
+/// Client stage is one of the other four
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FlashStage {
+    /// Flash compared with the image before the erase (preverify)
+    Compare,
     Fill,
     Erase,
     Program,

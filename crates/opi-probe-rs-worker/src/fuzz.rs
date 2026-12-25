@@ -235,6 +235,9 @@ fn staged(command: WorkerCommand, image: &[u8], file: &Path) -> WorkerCommand {
             reset,
             skip_erase,
             restore_unwritten,
+            preverify,
+            disable_double_buffering,
+            skip_sections,
         } => {
             // A failed write leaves the path, which answers ImageStagingFailed
             let _ = std::fs::write(file, image);
@@ -247,6 +250,9 @@ fn staged(command: WorkerCommand, image: &[u8], file: &Path) -> WorkerCommand {
                 reset,
                 skip_erase,
                 restore_unwritten,
+                preverify,
+                disable_double_buffering,
+                skip_sections,
             }
         }
         other => other,

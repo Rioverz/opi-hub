@@ -1419,6 +1419,21 @@ pub(crate) const FLASH_BYTES: u64 = 1;
 /// Program erases unless told to skip it, programs, verifies when asked
 /// Erase erases, any other command none
 pub(crate) fn flash_stages(command: &WorkerCommand) -> Vec<FlashStage> {
+    let mut stages = write_stages(command);
+    // Compared before anything else, never when the erase is skipped
+    if let WorkerCommand::FlashProgram {
+        preverify: true,
+        skip_erase: false,
+        ..
+    } = command
+    {
+        stages.insert(0, FlashStage::Compare);
+    }
+    stages
+}
+
+// Stages past the compare
+fn write_stages(command: &WorkerCommand) -> Vec<FlashStage> {
     match command {
         // Kept bytes are read before the erase (probe-rs fill)
         WorkerCommand::FlashProgram {

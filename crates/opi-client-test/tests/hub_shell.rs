@@ -29,6 +29,8 @@ use tokio_tungstenite::tungstenite::{Message, http};
 
 #[path = "hub_shell/action_log.rs"]
 mod action_log;
+#[path = "hub_shell/flash_options.rs"]
+mod flash_options;
 #[path = "common/hub_log_child.rs"]
 mod hub_log_child;
 use hub_log_child::hub_log_of_child;
@@ -1026,6 +1028,8 @@ fn flash_commands_wait_for_the_flash_deadline() {
         worker.request(WorkerCommand::FlashErase {
             region: opi_protocol::FlashRegion::Main,
             authorize_destructive: true,
+            range: None,
+            restore_unwritten: false
         }),
         Ok(WorkerReply::FlashResult { .. })
     ));
@@ -1076,6 +1080,8 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
             WorkerCommand::FlashErase {
                 region: opi_protocol::FlashRegion::Main,
                 authorize_destructive: true,
+                range: None,
+                restore_unwritten: false,
             },
             WorkerReply::FlashResult {
                 bytes_written: 0,
@@ -2198,6 +2204,9 @@ fn program_image(image: &Path, verify: bool) -> WorkerCommand {
         reset: opi_protocol::ResetAfterProgram::Run,
         skip_erase: false,
         restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
     }
 }
 

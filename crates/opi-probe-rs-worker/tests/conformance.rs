@@ -83,6 +83,8 @@ fn rows() -> Vec<Row> {
     let erase = |region, authorize_destructive| WorkerCommand::FlashErase {
         region,
         authorize_destructive,
+        range: None,
+        restore_unwritten: false,
     };
     let mut rows = vec![
         // Shared runtime answers (cancel of nothing answers at once, stops none)
@@ -176,6 +178,9 @@ fn rows() -> Vec<Row> {
                 reset: opi_protocol::ResetAfterProgram::Run,
                 skip_erase: false,
                 restore_unwritten: false,
+                preverify: false,
+                disable_double_buffering: false,
+                skip_sections: Vec::new(),
             },
         ),
         row("authorised erase", erase(FlashRegion::Main, true)),

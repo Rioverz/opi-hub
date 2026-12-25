@@ -5,8 +5,8 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    FlashOutcome, FlashRegion, ImageFormat, Lenient, SessionId, TargetIdentity, UploadId,
-    UserFileCheck,
+    FlashOutcome, FlashRange, FlashRegion, ImageFormat, Lenient, ResetAfterProgram, SessionId,
+    TargetIdentity, UploadId, UserFileCheck,
 };
 
 /// `flash.program` params (image base64 on the wire)
@@ -37,11 +37,25 @@ pub struct FlashProgramParams {
     /// Keep the bytes of each erased sector the image does not write
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore_unwritten: Option<bool>,
+    /// Skip the sectors that hold the image already
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preverify: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disable_double_buffering: Option<bool>,
+    /// ELF sections not written
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip_sections: Vec<String>,
+    /// Run or halt at the reset vector after the write (run when None)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset: Option<ResetAfterProgram>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept_failed_checks: Option<UserFileAcceptance>,
 }
 
 /// `flash.erase` params
+///
+/// `start` and `end` come together and narrow the erase to the sectors
+/// they touch, `restore_unwritten` needs them
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FlashEraseParams {
@@ -51,6 +65,14 @@ pub struct FlashEraseParams {
     pub client_id: Option<String>,
     pub region: FlashRegion,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<u64>,
+    /// First address after the range
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<u64>,
+    /// Keep the bytes of the erased sectors outside the range
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_unwritten: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub erase_token: Option<EraseToken>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept_failed_checks: Option<UserFileAcceptance>,
@@ -58,7 +80,7 @@ pub struct FlashEraseParams {
 
 /// Erase token of `flash.erase` (closed)
 ///
-/// Session target as status reports it, and region the request erases
+/// Session target as status reports it, and region or range the request erases
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EraseToken {
@@ -67,6 +89,9 @@ pub struct EraseToken {
     /// Session identity unverified, as status reports it
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub identity_unverified: bool,
+    /// Range of a range erase (none for the whole region)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<FlashRange>,
 }
 
 impl EraseToken {
@@ -78,6 +103,15 @@ impl EraseToken {
             target: target.probe_rs_target.clone(),
             region,
             identity_unverified: target.identity_unverified(),
+            range: None,
+        }
+    }
+
+    /// Token for a range erase of main flash of this session target
+    pub fn for_range(target: &TargetIdentity, range: FlashRange) -> Self {
+        Self {
+            range: Some(range),
+            ..Self::for_target(target, FlashRegion::Main)
         }
     }
 }
@@ -107,6 +141,7 @@ pub struct FlashResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes_written: Option<u64>,
     /// Warning lines of a program outside boot flash,
+    /// of the sections a program skipped, of the sectors a range erase cleared,
     /// of a failed reset halt after a program (last line)
     /// or of an erase that could not keep the core
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -160,10 +195,12 @@ pub fn outside_boot_warnings(
 
 /// Stage a client sees in `flash.progress`
 ///
-/// The three of the contract, never the worker-only fill
+/// The four of the contract, never the worker-only fill
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FlashProgressStage {
+    /// Flash compared with the image before the erase (preverify)
+    Compare,
     Erase,
     Program,
     Verify,
@@ -176,6 +213,7 @@ impl FlashProgressStage {
     /// Contract word of the stage (an unknown one as sent)
     pub fn as_str(&self) -> &str {
         match self {
+            Self::Compare => "compare",
             Self::Erase => "erase",
             Self::Program => "program",
             Self::Verify => "verify",

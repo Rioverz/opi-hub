@@ -403,6 +403,8 @@ fn erase(region: FlashRegion, authorize_destructive: bool) -> WorkerReply {
     ProbeRsAdapter::default().execute(WorkerCommand::FlashErase {
         region,
         authorize_destructive,
+        range: None,
+        restore_unwritten: false,
     })
 }
 
@@ -688,12 +690,20 @@ fn a_range_erase_outside_boot_or_empty_or_overflowing_is_refused() {
 #[test]
 fn skip_erase_options_erase_nothing_and_keep_no_bytes() {
     for verify in [false, true] {
-        let options = program_options(verify, true, false);
+        let options = program_options(crate::flash::ProgramFlags {
+            verify,
+            skip_erase: true,
+            ..Default::default()
+        });
         assert!(options.skip_erase, "verify {verify}");
         assert!(!options.keep_unwritten_bytes, "verify {verify}");
         assert_eq!(options.verify, verify);
         assert!(
-            !program_options(verify, false, false).skip_erase,
+            !program_options(crate::flash::ProgramFlags {
+                verify,
+                ..Default::default()
+            })
+            .skip_erase,
             "verify {verify}"
         );
     }
@@ -1301,6 +1311,9 @@ fn flash(
         reset: ResetAfterProgram::Run,
         skip_erase: false,
         restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
     });
     let _ = std::fs::remove_file(&path);
     reply
@@ -1324,11 +1337,12 @@ fn loaded(
         format,
         base_address,
         runs,
+        skip_sections: &[],
     };
     let loader = image_loader(&mut session, &image);
     let _ = std::fs::remove_file(&path);
     let mut data: Vec<(u64, Vec<u8>)> = loader?
-        .0
+        .loader
         .data()
         .map(|(address, bytes)| (address, bytes.to_vec()))
         .collect();
@@ -1927,7 +1941,10 @@ fn an_image_built_for_this_core_or_an_older_m_profile_goes_to_the_programmer() {
 #[test]
 fn every_program_erases_its_sectors_whole_and_keeps_no_bytes_unless_restore_unwritten() {
     for verify in [false, true] {
-        let options = program_options(verify, false, false);
+        let options = program_options(crate::flash::ProgramFlags {
+            verify,
+            ..Default::default()
+        });
         assert!(!options.keep_unwritten_bytes, "verify {verify}");
         assert!(!options.skip_erase, "verify {verify}");
         assert_eq!(options.verify, verify);
@@ -1939,11 +1956,20 @@ fn every_program_erases_its_sectors_whole_and_keeps_no_bytes_unless_restore_unwr
 #[test]
 fn restore_unwritten_keeps_the_bytes_only_when_the_erase_runs() {
     for verify in [false, true] {
-        let options = program_options(verify, false, true);
+        let options = program_options(crate::flash::ProgramFlags {
+            verify,
+            restore_unwritten: true,
+            ..Default::default()
+        });
         assert!(options.keep_unwritten_bytes, "verify {verify}");
         assert!(!options.skip_erase, "verify {verify}");
         assert_eq!(options.verify, verify);
-        let skipped = program_options(verify, true, true);
+        let skipped = program_options(crate::flash::ProgramFlags {
+            verify,
+            skip_erase: true,
+            restore_unwritten: true,
+            ..Default::default()
+        });
         assert!(!skipped.keep_unwritten_bytes, "verify {verify}");
         assert!(skipped.skip_erase, "verify {verify}");
     }
@@ -1975,6 +2001,9 @@ fn restore_unwritten_is_refused_before_any_erase_where_the_flash_erases_only_the
             reset: ResetAfterProgram::Run,
             skip_erase,
             restore_unwritten,
+            preverify: false,
+            disable_double_buffering: false,
+            skip_sections: Vec::new(),
         }))
     };
     assert_eq!(
@@ -2065,6 +2094,8 @@ fn an_erase_on_a_chip_with_no_main_flash_is_refused_before_any_erase() {
         refusal(adapter.execute(WorkerCommand::FlashErase {
             region: FlashRegion::Main,
             authorize_destructive: true,
+            range: None,
+            restore_unwritten: false
         })),
         (
             WorkerErrorCode::AmbiguousMainFlash,
@@ -3696,10 +3727,15 @@ fn every_commanded_reset_clears_a_latched_reset_even_when_refused() {
             reset: ResetAfterProgram::Run,
             skip_erase: false,
             restore_unwritten: false,
+            preverify: false,
+            disable_double_buffering: false,
+            skip_sections: Vec::new(),
         },
         WorkerCommand::FlashErase {
             region: FlashRegion::Main,
             authorize_destructive: false,
+            range: None,
+            restore_unwritten: false,
         },
     ];
     for command in commands {
@@ -4369,11 +4405,12 @@ fn loaded_block(bytes: &[u8], format: ImageFormat, base_address: Option<u64>) ->
         format,
         base_address,
         runs: &[],
+        skip_sections: &[],
     };
     let loader = image_loader(&mut session, &image);
     let _ = std::fs::remove_file(&path);
     match loader {
-        Ok((_, block)) => block,
+        Ok(parsed) => parsed.rtt_block,
         Err(reply) => panic!("{reply:?}"),
     }
 }

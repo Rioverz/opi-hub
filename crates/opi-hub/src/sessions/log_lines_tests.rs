@@ -95,6 +95,9 @@ fn program_command() -> WorkerCommand {
         reset: opi_protocol::ResetAfterProgram::Run,
         skip_erase: false,
         restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
     }
 }
 
