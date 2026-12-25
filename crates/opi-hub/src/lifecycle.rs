@@ -10,8 +10,10 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use opi_crash::private::{EntryOpen, FolderKind, FolderRefusal};
+#[cfg(all(test, unix))]
+use opi_identity::STATE_LOCK_FILE;
 use opi_identity::{
-    Fingerprint, HubIdentity, IdentityError, PinnedKey, STATE_LOCK_FILE, lock_kept, lock_state,
+    Fingerprint, HubIdentity, IdentityError, PinnedKey, STATE_PID_FILE, lock_kept, lock_state,
     pin_of_pem, pinned_config,
 };
 use opi_protocol::{
@@ -568,8 +570,8 @@ pub struct StateGuard {
 impl StateGuard {
     /// Take OS lock on state lock file
     ///
-    /// Held by other hub gives `StateInUse` (with pid written in file)
-    /// Free lock gets this pid as only content
+    /// Held by other hub gives `StateInUse` (with the holder's pid)
+    /// Free lock writes this pid to the file beside it
     pub fn acquire(state_dir: &Path) -> Result<Self, LifecycleError> {
         Self::acquire_in(PrivateFolder::inner(state_dir, Some(FolderKind::State))?)
     }
@@ -579,7 +581,7 @@ impl StateGuard {
         let Some(state) = lock_state(&folder)? else {
             return Err(LifecycleError::StateInUse {
                 state_dir: folder.path().to_path_buf(),
-                pid: holder_pid(&folder, STATE_LOCK_FILE),
+                pid: holder_pid(&folder, STATE_PID_FILE),
             });
         };
         Ok(Self {
