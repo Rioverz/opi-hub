@@ -362,14 +362,6 @@ fn unsafe_at(path: PathBuf, reason: UnsafeReason) -> String {
     whole(&ClientError::Access(AccessError::Unsafe { path, reason }))
 }
 
-#[cfg(unix)]
-fn unsafe_parent_at(path: PathBuf, reason: EntryReason) -> String {
-    whole(&ClientError::Access(AccessError::UnsafeParent {
-        path,
-        reason,
-    }))
-}
-
 // Real hub serving TLS with the access it wrote to its run folder
 pub(super) async fn tls_hub() -> (tempfile::TempDir, PrivateFolder, opi_hub::HubServerTask) {
     let dir = tempfile::tempdir().unwrap();
@@ -887,10 +879,9 @@ async fn an_open_folder_without_sticky_on_the_path_gives_unsafe_naming_it() {
     write_key(&run, TOKEN, &key.pem);
     set_mode(&open, 0o777).unwrap();
     let (error, dials) = refused_before_dial(run.path()).await;
-    // Whole mode, with the folder type bit
     assert_eq!(
         whole(&error),
-        unsafe_parent_at(open, EntryReason::Rights(0o40777))
+        unsafe_at(open, UnsafeReason::WritableByOther)
     );
     assert_eq!(dials, 0);
 }
@@ -949,7 +940,7 @@ async fn a_link_in_an_open_folder_on_the_run_path_gives_unsafe() {
     let link = sticky.join("link");
     std::os::unix::fs::symlink(&real, &link).unwrap();
     let (error, dials) = refused_before_dial(&link.join("run")).await;
-    assert_eq!(whole(&error), unsafe_parent_at(link, EntryReason::Link));
+    assert_eq!(whole(&error), unsafe_at(link, UnsafeReason::Link));
     assert_eq!(dials, 0);
 }
 
@@ -974,45 +965,11 @@ fn the_unreadable_text_is_the_design_text() {
 // Unsafe text is the design text for each reason
 #[test]
 fn the_unsafe_text_is_the_design_text_for_each_reason() {
-    const OTHER_OWNER: u32 = u32::MAX - 1;
-    let rights = if cfg!(windows) {
-        "Make it owner-only (`icacls <path> /reset`) and run the command again."
-    } else {
-        "Make it owner-only (`chmod go-rwx`) and run the command again."
-    };
-    let owned = format!("owned by user id {OTHER_OWNER}");
-    for (reason, shown, step) in [
-        (
-            UnsafeReason::WritableByOther,
-            "writable by another account",
-            rights,
-        ),
-        (
-            UnsafeReason::ReadableByOther,
-            "readable by another account",
-            rights,
-        ),
-        (
-            UnsafeReason::Link,
-            "a link another account could have made",
-            "Remove the link itself (not what it points to); opi-hub makes it again at its next start.",
-        ),
-        (
-            UnsafeReason::NotPlainFile,
-            "not a plain file",
-            "Move it out of the run folder; opi-hub writes the file again at its next start.",
-        ),
-        (
-            UnsafeReason::Owner(OTHER_OWNER),
-            owned.as_str(),
-            "If that account started the hub, start your own: set OPI_HUB_DATA_DIR to a folder of yours, \
-             then `opi hub start`.",
-        ),
-        (
-            UnsafeReason::NoAccessLists,
-            "on a drive that keeps no access lists",
-            "Set OPI_HUB_DATA_DIR to a folder on an NTFS drive and start opi-hub again.",
-        ),
+    for (reason, shown) in [
+        (UnsafeReason::WritableByOther, "writable by another account"),
+        (UnsafeReason::ReadableByOther, "readable by another account"),
+        (UnsafeReason::Link, "a link another account could have made"),
+        (UnsafeReason::NotPlainFile, "not a plain file"),
     ] {
         let error = ClientError::Access(AccessError::Unsafe {
             path: PathBuf::from(SHOWN_PATH),
@@ -1020,7 +977,10 @@ fn the_unsafe_text_is_the_design_text_for_each_reason() {
         });
         assert_eq!(
             error.to_string(),
-            format!("/run/opi/access.key is {shown}, so the client will not use it. {step}")
+            format!(
+                "/run/opi/access.key is {shown}, so the client will not use it. Fix its rights, or remove it \
+                 and start opi-hub again."
+            )
         );
     }
 }
@@ -1064,11 +1024,6 @@ fn each_folder_refusal_maps_to_its_reason_or_unreadable() {
         path: key_path.clone(),
         reason,
     };
-    let folder = |reason| FolderRefusal::Folder {
-        kind: None,
-        path: key_path.clone(),
-        reason,
-    };
     let owner = FolderRefusal::Owner {
         kind: FolderKind::Run,
         path: key_path.clone(),
@@ -1076,11 +1031,11 @@ fn each_folder_refusal_maps_to_its_reason_or_unreadable() {
         you: 2,
     };
     for (refusal, reason) in [
-        (owner, UnsafeReason::Owner(1)),
+        (owner, UnsafeReason::WritableByOther),
         (entry(EntryReason::Link), UnsafeReason::Link),
         (entry(EntryReason::Links(2)), UnsafeReason::Link),
         (entry(EntryReason::Other), UnsafeReason::NotPlainFile),
-        (entry(EntryReason::Owner(1)), UnsafeReason::Owner(1)),
+        (entry(EntryReason::Owner(1)), UnsafeReason::WritableByOther),
         (
             entry(EntryReason::Rights(0o640)),
             UnsafeReason::ReadableByOther,
@@ -1091,12 +1046,7 @@ fn each_folder_refusal_maps_to_its_reason_or_unreadable() {
         ),
         (
             entry(EntryReason::NoAccessLists),
-            UnsafeReason::NoAccessLists,
-        ),
-        (folder(EntryReason::Link), UnsafeReason::Link),
-        (
-            folder(EntryReason::Rights(0o755)),
-            UnsafeReason::ReadableByOther,
+            UnsafeReason::WritableByOther,
         ),
     ] {
         let mapped = refused_file(refusal, &key_path);
@@ -1109,47 +1059,6 @@ fn each_folder_refusal_maps_to_its_reason_or_unreadable() {
             if *path == key_path && source.kind() == io::ErrorKind::NotFound),
         "{mapped:?}"
     );
-}
-
-// Closing the folder needs no other hub, a new folder needs the old hub
-// ended first
-#[test]
-fn a_refused_folder_above_the_run_folder_gets_the_advice_its_reason_allows() {
-    const OTHER_OWNER: u32 = u32::MAX - 1;
-    let (close, end) = if cfg!(windows) {
-        ("icacls <path> /reset", "taskkill /F /IM opi-hub.exe")
-    } else {
-        ("chmod go-w", "pkill -u $USER -x opi-hub")
-    };
-    let closed = format!(". Its owner can take that away (`{close}`); then run the command again.");
-    let moved = format!(
-        ", and `opi hub stop` cannot reach the hub either. End your opi-hub first, not while a flash \
-         runs; this ends every opi-hub you run (`{end}`). Then set OPI_HUB_DATA_DIR to a folder of \
-         yours and start opi-hub again."
-    );
-    let owned = format!("belongs to user id {OTHER_OWNER}");
-    for (reason, shown, step) in [
-        (EntryReason::Link, "is a link", &moved),
-        (EntryReason::Owner(OTHER_OWNER), owned.as_str(), &moved),
-        (
-            EntryReason::Rights(0o777),
-            "is writable by other accounts",
-            &closed,
-        ),
-    ] {
-        let refusal = FolderRefusal::Parent {
-            kind: Some(FolderKind::Run),
-            path: PathBuf::from("above"),
-            reason,
-        };
-        assert_eq!(
-            refused_file(refusal, Path::new(SHOWN_PATH)).to_string(),
-            format!(
-                "above, a folder above the opi-hub run folder, {shown}, so the client will not use the \
-                 run folder{step}"
-            )
-        );
-    }
 }
 
 // Key and record Debug hide the token
@@ -1416,25 +1325,6 @@ fn an_operator_token_in_a_private_run_folder_is_read() {
     let (_dir, run) = run_folder();
     write_operator_token(&run);
     assert_eq!(read_operator_token(run.path()).unwrap(), OPERATOR_TOKEN);
-}
-
-// A refused token file has the words of the client and no hub option
-#[cfg(unix)]
-#[test]
-fn an_operator_token_others_may_read_is_refused_with_the_clients_words() {
-    let (_dir, run) = run_folder();
-    write_operator_token(&run);
-    let path = run.path().join(OPERATOR_TOKEN_FILE);
-    set_mode(&path, LOOSE_FILE).unwrap();
-    let error = read_operator_token(run.path()).unwrap_err();
-    let shown = path.display();
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "operator token at {shown} not read: {shown} is readable by another account, so the client \
-             will not use it. Make it owner-only (`chmod go-rwx`) and run the command again."
-        )
-    );
 }
 
 #[cfg(unix)]

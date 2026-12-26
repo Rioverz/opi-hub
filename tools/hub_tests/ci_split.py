@@ -10,7 +10,7 @@ exactly once and the rest job printed the adapter identity. Prints
 lines> <summed passed>`, then `CI SPLIT PASS` or `CI SPLIT FAILED`
 
 --platform windows reads the logs of the Windows jobs, which have no
-POSIX_STEPS case
+POSIX_STEPS case and the only WINDOWS_STEPS ones
 """
 from __future__ import annotations
 
@@ -20,15 +20,15 @@ import re
 import sys
 from pathlib import Path
 
-from .mock import CASE_LINE, IDENTITY_LINE, POSIX_STEPS, SUITE_STEPS
+from .mock import CASE_LINE, IDENTITY_LINE, POSIX_STEPS, SUITE_STEPS, WINDOWS_STEPS
 
 PROGRAMS_LINE = re.compile(r"^HUB PROGRAMS ([a-z]+): ?(.*)$")
 PASSED_LINE = re.compile(r"^HUB MOCK (?:LINUX|WINDOWS) INNER TESTS: ([0-9]+)$")
 RUN_PASS = "HUB MOCK LINUX INNER PASS"
 WINDOWS_RUN_PASS = "HUB MOCK WINDOWS INNER PASS"
 # The identity is printed, not a case; the spawn-boundary proof runs in checks
-EXPECTED_CASES = sorted(SUITE_STEPS - {"identity"})
-WINDOWS_CASES = sorted(set(EXPECTED_CASES) - POSIX_STEPS)
+EXPECTED_CASES = sorted(SUITE_STEPS - {"identity"} - WINDOWS_STEPS)
+WINDOWS_CASES = sorted(SUITE_STEPS - {"identity"} - POSIX_STEPS)
 IDENTITY_GROUP = "rest"
 
 

@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use opi_crash::private::{CLOSE_PARENT, EntryReason, FolderKind, FolderRefusal, PrivateFolder};
+use opi_crash::private::{FolderKind, FolderRefusal, PrivateFolder};
 use opi_crash::{Durability, Temporary};
 use opi_identity::{Fingerprint, lock_kept};
 use opi_protocol::HostOs;
@@ -96,7 +96,7 @@ fn saved_pin_on(
         Err(FolderRefusal::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(None);
         }
-        Err(refusal) => return Err(refused_store(&store_path, refusal)),
+        Err(refusal) => return Err(pin_store(&store_path, refusal.into())),
     };
     let Some(store) = read_store(&folder, &store_path)? else {
         return Ok(None);
@@ -127,13 +127,10 @@ fn save_pin_on(
 ) -> Result<(), AccessError> {
     let store_path = state_dir.join(CLIENT_PINS_FILE);
     let folder = PrivateFolder::check(state_dir, FolderKind::State)
-        .map_err(|refusal| refused_store(&store_path, refusal))?;
+        .map_err(|refusal| pin_store(&store_path, refusal.into()))?;
     let lock_path = state_dir.join(CLIENT_PINS_LOCK);
-    let Some(_lock) = lock_kept(&folder, CLIENT_PINS_LOCK).map_err(|error| {
-        // A refused lock file comes back inside the I/O error
-        let refusal = error.downcast().unwrap_or_else(FolderRefusal::Io);
-        refused_store(&lock_path, refusal)
-    })?
+    let Some(_lock) =
+        lock_kept(&folder, CLIENT_PINS_LOCK).map_err(|error| pin_store(&lock_path, error))?
     else {
         let held = io::Error::new(io::ErrorKind::WouldBlock, PINS_HELD);
         return Err(pin_store(&lock_path, held));
@@ -165,7 +162,7 @@ fn save_pin_on(
 fn read_store(folder: &PrivateFolder, store_path: &Path) -> Result<Option<Store>, AccessError> {
     let read = folder
         .read_entry(CLIENT_PINS_FILE)
-        .map_err(|refusal| refused_store(store_path, refusal))?;
+        .map_err(|refusal| pin_store(store_path, refusal.into()))?;
     read.map(|bytes| parse_store(&bytes, store_path))
         .transpose()
 }
@@ -188,35 +185,7 @@ pub(crate) fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>
 pub(crate) fn pin_store(path: &Path, source: io::Error) -> AccessError {
     AccessError::PinStore {
         path: path.to_path_buf(),
-        advice: None,
         source: Arc::new(source),
-    }
-}
-
-// Refused pins file or folder (no hub setting moves the pins)
-fn refused_store(path: &Path, refusal: FolderRefusal) -> AccessError {
-    let folder = |path: &Path, reason| format!("the folder {} {reason}", path.display());
-    let (shown, advice) = match &refusal {
-        FolderRefusal::Owner { path, owner, .. } => {
-            let reason = EntryReason::Owner(*owner);
-            (folder(path, reason), Some(reason.advice()))
-        }
-        FolderRefusal::Folder { path, reason, .. } => {
-            (folder(path, *reason), Some(reason.advice()))
-        }
-        FolderRefusal::Entry { reason, .. } => (format!("it {reason}"), Some(reason.advice())),
-        FolderRefusal::Parent { path, reason, .. } => (
-            format!("{}, a folder above it, {reason}", path.display()),
-            matches!(reason, EntryReason::Rights(_)).then_some(CLOSE_PARENT),
-        ),
-        FolderRefusal::OwnerOnly { .. } | FolderRefusal::Io(_) => {
-            return pin_store(path, refusal.into());
-        }
-    };
-    AccessError::PinStore {
-        path: path.to_path_buf(),
-        advice,
-        source: Arc::new(io::Error::new(io::ErrorKind::PermissionDenied, shown)),
     }
 }
 

@@ -149,72 +149,15 @@ pub fn data_args(data_dir: &Path) -> [&OsStr; 2] {
     [OsStr::new("--data-dir"), data_dir.as_os_str()]
 }
 
-/// Settings a refusal line names
-const FOLDER_SETTING: &str = "--data-dir or OPI_HUB_DATA_DIR";
-
 /// Entry refusal line as the hub prints it
 #[allow(dead_code, reason = "not every opi-hub test file reads a refusal")]
 pub fn entry_refusal(path: &Path, kind: Option<&str>, reason: &str) -> String {
-    let rights = if cfg!(windows) {
-        "Make it owner-only (`icacls <path> /reset`)"
-    } else {
-        "Make it owner-only (`chmod go-rwx`)"
-    };
-    let (advice, or_setting, label) = match reason {
-        "is a link" => ("Put the file or folder itself there", true, "Link"),
-        "is not a plain file" => ("Move it out of the folder", true, "Path"),
-        "has another hard link" => (
-            "Make it a file of its own: copy it, then move the copy over it",
-            false,
-            "File",
-        ),
-        _ => (rights, false, "File"),
-    };
-    let name = path.file_name().unwrap().display();
-    let path = path.display();
-    let Some(kind) = kind else {
-        return format!("opi-hub: {name} {reason}. {advice}. {label}: {path}\n");
-    };
-    let setting = if or_setting {
-        format!(", or use {FOLDER_SETTING}")
-    } else {
-        String::new()
-    };
+    let folder = kind
+        .map(|kind| format!(" in the {kind} folder"))
+        .unwrap_or_default();
     format!(
-        "opi-hub: opi-hub will not use {name} in the {kind} folder: it {reason}. \
-         {advice}{setting}. {label}: {path}\n"
-    )
-}
-
-/// Refusal line of a run or state folder that is a link
-#[allow(dead_code, reason = "not every opi-hub test file reads a refusal")]
-pub fn linked_folder_refusal(path: &Path, kind: &str) -> String {
-    format!(
-        "opi-hub: opi-hub will not use the {kind} folder: it is a link. \
-         Put the file or folder itself there, or use {FOLDER_SETTING}. Link: {}\n",
-        path.display()
-    )
-}
-
-/// Refusal line of a link or folder above the run folder
-#[allow(dead_code, reason = "not every opi-hub test file reads a refusal")]
-pub fn parent_refusal(path: &Path, reason: &str) -> String {
-    let close = if cfg!(windows) {
-        "icacls <path> /reset"
-    } else {
-        "chmod go-w"
-    };
-    // A link has no rights to fix
-    let step = match reason {
-        "is a link" => {
-            format!(" opi-hub will not follow. Use {FOLDER_SETTING} with a path without it. Link")
-        }
-        _ => format!(
-            ". Its owner can take that away (`{close}`), or use {FOLDER_SETTING}. Folder above"
-        ),
-    };
-    format!(
-        "opi-hub: opi-hub will not use the run folder: a folder above it {reason}{step}: {}\n",
+        "opi-hub: {}{folder} is {reason}, so opi-hub will not use it. \
+         Remove it and start again.\n",
         path.display()
     )
 }

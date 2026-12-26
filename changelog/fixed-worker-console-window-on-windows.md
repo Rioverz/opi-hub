@@ -1,0 +1,1 @@
+On Windows, a hub that has no console of its own, like one that opi-cli starts, no longer opens a console window for each worker. When you stop a hub in a terminal with Ctrl+Break, the workers no longer get the key press too, so the hub can stop them in order.

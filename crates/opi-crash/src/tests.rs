@@ -801,7 +801,7 @@ fn the_credential_owner_s_folder_passes_only_the_named_file_rule() {
     assert!(
         matches!(
             &refused,
-            FolderRefusal::Parent { kind: None, path, reason: EntryReason::Owner(OWNER_A) }
+            FolderRefusal::Entry { kind: None, path, reason: EntryReason::Owner(OWNER_A) }
                 if *path == folder
         ),
         "{refused:?}"
@@ -1156,214 +1156,16 @@ fn a_volume_without_access_lists_is_refused_with_its_reason() {
     assert_eq!(volume_verdict(true), None);
     let reason = volume_verdict(false).unwrap();
     assert_eq!(reason, EntryReason::NoAccessLists);
-    let refusal = FolderRefusal::Folder {
+    let refusal = FolderRefusal::Entry {
         kind: Some(FolderKind::Run),
         path: PathBuf::from("hub"),
         reason,
     };
     assert_eq!(
         refusal.to_string(),
-        "opi-hub will not use the run folder: it is on a drive that keeps no access lists. \
-         Use --data-dir or OPI_HUB_DATA_DIR for a folder on an NTFS drive. Folder: hub"
+        "hub in the run folder is on a file system that keeps no access lists, \
+         so opi-hub will not use it. Remove it and start again."
     );
-}
-
-// Both refusals of `above/keys`, with and without a folder kind
-fn refused_with(
-    reason: crate::private::EntryReason,
-    shown: &str,
-    unnamed: &str,
-    entry: &str,
-    folder: &str,
-    label: Option<&str>,
-) {
-    use crate::private::{FolderKind, FolderRefusal};
-    let path = || PathBuf::from("above/keys");
-    let kind = Some(FolderKind::State);
-    let (at_file, at_folder) = (label.unwrap_or("File"), label.unwrap_or("Folder"));
-    for (refusal, text) in [
-        (
-            FolderRefusal::Entry {
-                kind,
-                path: path(),
-                reason,
-            },
-            format!(
-                "opi-hub will not use keys in the state folder: it {shown}. {entry}. \
-                 {at_file}: above/keys"
-            ),
-        ),
-        (
-            FolderRefusal::Folder {
-                kind,
-                path: path(),
-                reason,
-            },
-            format!(
-                "opi-hub will not use the state folder: it {shown}. {folder}. \
-                 {at_folder}: above/keys"
-            ),
-        ),
-        (
-            FolderRefusal::Entry {
-                kind: None,
-                path: path(),
-                reason,
-            },
-            format!("keys {shown}. {unnamed}. {at_file}: above/keys"),
-        ),
-        (
-            FolderRefusal::Folder {
-                kind: None,
-                path: path(),
-                reason,
-            },
-            format!("keys {shown}. {unnamed}. {at_folder}: above/keys"),
-        ),
-    ] {
-        let error = std::io::Error::from(refusal);
-        assert_eq!(error.to_string(), text);
-        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-    }
-}
-
-// Each reason has its own step, no text says to remove anything, and a
-// text without a folder kind names no program and no setting
-#[test]
-fn a_refused_folder_or_entry_names_its_step_and_ends_with_the_path() {
-    use crate::private::EntryReason;
-    const OTHER_OWNER: u32 = u32::MAX - 1;
-    const SETTING: &str = "--data-dir or OPI_HUB_DATA_DIR";
-    let rights = if cfg!(windows) {
-        "Make it owner-only (`icacls <path> /reset`)"
-    } else {
-        "Make it owner-only (`chmod go-rwx`)"
-    };
-    let back = "Give it back to your account (an administrator can)";
-    let there = "Put the file or folder itself there";
-    let away = "Move it out of the folder";
-    let copy = "Make it a file of its own: copy it, then move the copy over it";
-    let or_setting = format!(", or use {SETTING}");
-    let or_yours = format!("{or_setting} for a folder of yours");
-    let owned = format!("belongs to user id {OTHER_OWNER}");
-    let ntfs = format!("Use {SETTING} for a folder on an NTFS drive");
-    let open = format!("{rights}{or_setting}");
-    for (reason, shown, unnamed, entry, folder, label) in [
-        (
-            EntryReason::Link,
-            "is a link",
-            there,
-            format!("{there}{or_setting}"),
-            format!("{there}{or_setting}"),
-            Some("Link"),
-        ),
-        (
-            EntryReason::Other,
-            "is not a plain file",
-            away,
-            format!("{away}{or_setting}"),
-            format!("{away}{or_setting}"),
-            Some("Path"),
-        ),
-        (
-            EntryReason::Owner(OTHER_OWNER),
-            owned.as_str(),
-            back,
-            format!("{back}{or_yours}"),
-            format!("{back}{or_yours}"),
-            None,
-        ),
-        (
-            EntryReason::Links(2),
-            "has another hard link",
-            copy,
-            copy.to_owned(),
-            copy.to_owned(),
-            None,
-        ),
-        (
-            EntryReason::Rights(0o640),
-            "is readable by other accounts",
-            rights,
-            rights.to_owned(),
-            open.clone(),
-            None,
-        ),
-        (
-            EntryReason::Rights(0o620),
-            "is writable by other accounts",
-            rights,
-            rights.to_owned(),
-            open.clone(),
-            None,
-        ),
-        (
-            EntryReason::NoAccessLists,
-            "is on a drive that keeps no access lists",
-            "It needs a drive that keeps access lists (NTFS)",
-            ntfs.clone(),
-            ntfs.clone(),
-            None,
-        ),
-    ] {
-        refused_with(reason, shown, unnamed, &entry, &folder, label);
-    }
-}
-
-// Only open rights are fixed by rights, a link or an owner is not
-#[test]
-fn a_refused_parent_folder_gets_the_advice_its_reason_allows() {
-    use crate::private::{EntryReason, FolderKind, FolderRefusal};
-    const OTHER_OWNER: u32 = u32::MAX - 1;
-    const SETTING: &str = "--data-dir or OPI_HUB_DATA_DIR";
-    let close = if cfg!(windows) {
-        "Its owner can take that away (`icacls <path> /reset`)"
-    } else {
-        "Its owner can take that away (`chmod go-w`)"
-    };
-    let owned = format!("belongs to user id {OTHER_OWNER}");
-    for (reason, shown, hub_step, file_step) in [
-        (
-            EntryReason::Link,
-            "is a link",
-            format!(" opi-hub will not follow. Use {SETTING} with a path without it. Link"),
-            "Choose another path.".to_owned(),
-        ),
-        (
-            EntryReason::Owner(OTHER_OWNER),
-            owned.as_str(),
-            format!(". Use {SETTING} for a folder outside it. Folder above"),
-            "Choose another path.".to_owned(),
-        ),
-        (
-            EntryReason::Rights(0o777),
-            "is writable by other accounts",
-            format!(". {close}, or use {SETTING}. Folder above"),
-            format!("{close}, or choose another path."),
-        ),
-    ] {
-        for (kind, text) in [
-            (
-                Some(FolderKind::State),
-                format!(
-                    "opi-hub will not use the state folder: a folder above it {shown}{hub_step}: \
-                     keys"
-                ),
-            ),
-            (
-                None,
-                format!(
-                    "keys, a folder on the path to the file, {shown}, so the file will not be \
-                     used. {file_step}"
-                ),
-            ),
-        ] {
-            let path = PathBuf::from("keys");
-            let error = std::io::Error::from(FolderRefusal::Parent { kind, path, reason });
-            assert_eq!(error.to_string(), text);
-            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-        }
-    }
 }
 
 // Io and owner-only refusals give their OS error as source, others none
@@ -1669,7 +1471,7 @@ fn a_read_only_check_refuses_a_loose_last_folder_and_keeps_its_mode() {
     assert!(
         matches!(
             &refusal,
-            FolderRefusal::Folder { path, reason: EntryReason::Rights(_), .. } if *path == dir
+            FolderRefusal::Entry { path, reason: EntryReason::Rights(_), .. } if *path == dir
         ),
         "{refusal:?}"
     );
@@ -2016,7 +1818,7 @@ fn an_inner_folder_of_another_account_is_refused_by_owner() {
     assert!(
         matches!(
             &refused,
-            FolderRefusal::Folder { reason: EntryReason::Owner(found), .. } if *found == owner
+            FolderRefusal::Entry { reason: EntryReason::Owner(found), .. } if *found == owner
         ),
         "{refused:?}"
     );

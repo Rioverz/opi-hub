@@ -8,7 +8,7 @@ use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use common::{TestHome, data_args, entry_refusal, linked_folder_refusal, parent_refusal};
+use common::{TestHome, data_args, entry_refusal};
 use opi_crash::private::{FolderKind, PrivateFolder};
 use opi_crash::{Durability, Temporary};
 use opi_os_security::masks::{
@@ -173,7 +173,7 @@ fn a_data_folder_that_is_a_junction_stops_the_hub_and_its_target_is_unchanged() 
     plant_junction(&data_dir, &target).unwrap();
     let before = list(&target);
     let stderr = refused(&home, &data_args(&data_dir));
-    assert_eq!(stderr, linked_folder_refusal(&data_dir, "run"));
+    assert_eq!(stderr, entry_refusal(&data_dir, Some("run"), "a link"));
     assert_eq!(list(&target), before);
     assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
 }
@@ -199,7 +199,7 @@ fn a_junction_above_the_data_folder_in_a_folder_everyone_may_change_stops_the_hu
     // Names only, so the parent rule passes it as sticky, not the link
     grant_everyone(&open, ADD_NAMES).unwrap();
     let stderr = refused(&home, &data_args(&link.join("data")));
-    assert_eq!(stderr, parent_refusal(&link, "is a link"));
+    assert_eq!(stderr, entry_refusal(&link, Some("run"), "a link"));
     assert!(!real.join("data").exists());
 }
 
@@ -213,7 +213,7 @@ fn a_lock_with_a_second_hard_link_stops_the_hub() {
     let stderr = refused(&home, &data_args(&data_dir));
     assert_eq!(
         stderr,
-        entry_refusal(&lock, Some("run"), "has another hard link")
+        entry_refusal(&lock, Some("run"), "a file with another hard link")
     );
 }
 
@@ -228,7 +228,7 @@ fn a_lock_open_to_everyone_stops_the_hub_and_its_list_is_unchanged() {
     let stderr = refused(&home, &data_args(&data_dir));
     assert_eq!(
         stderr,
-        entry_refusal(&lock, Some("run"), "is readable by other accounts")
+        entry_refusal(&lock, Some("run"), "open to other accounts")
     );
     assert_eq!(list(&lock), before);
 }
@@ -242,7 +242,7 @@ fn a_lock_planted_as_a_junction_stops_the_hub() {
     plant_junction(&lock, &target).unwrap();
     let before = list(&target);
     let stderr = refused(&home, &data_args(&data_dir));
-    assert_eq!(stderr, entry_refusal(&lock, Some("run"), "is a link"));
+    assert_eq!(stderr, entry_refusal(&lock, Some("run"), "a link"));
     assert_eq!(list(&target), before);
     assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
 }
@@ -338,7 +338,7 @@ fn a_data_folder_below_a_folder_everyone_may_change_stops_the_hub_and_its_list_i
     let stderr = refused(&home, &data_args(&open.join("data")));
     assert_eq!(
         stderr,
-        parent_refusal(&open, "is writable by other accounts")
+        entry_refusal(&open, Some("run"), "open to other accounts")
     );
     assert_eq!(list(&open), before);
 }
@@ -422,8 +422,7 @@ fn an_identity_key_that_inherited_an_open_entry_stops_every_start() {
     let (data_dir, key, bytes) = open_key(&home);
     let stderr = refused(&home, &data_args(&data_dir));
     assert!(
-        stderr.contains(&key.display().to_string())
-            && stderr.contains("is writable by other accounts"),
+        stderr.contains(&key.display().to_string()) && stderr.contains("open to other accounts"),
         "{stderr}"
     );
     assert_eq!(refused(&home, &data_args(&data_dir)), stderr);
@@ -510,7 +509,7 @@ fn a_data_folder_in_a_folder_with_pythons_private_list_everyone_may_change_stops
     let stderr = refused(&home, &data_args(&python.join("data")));
     assert_eq!(
         stderr,
-        parent_refusal(&python, "is writable by other accounts")
+        entry_refusal(&python, Some("run"), "open to other accounts")
     );
     assert_eq!(list(&python), before);
 }

@@ -840,6 +840,7 @@ class WindowsInnerTests(unittest.TestCase):
                      patch.patch.object(mock, "two_shutdowns", lambda hub, env: []),
                      patch.patch.object(mock, "sigint_stop", lambda hub, env: []),
                      patch.patch.object(mock, "sigterm_stop", lambda hub, env: []),
+                     patch.patch.object(mock, "ctrl_break_stop", lambda hub, env: []),
                      patch.patch.object(mock, "state_lock", lambda hub, env: []),
                      patch.patch.object(mock, "catalog_startup_failures", lambda hub, env, folder: 6),
                      patch.patch.object(mock, "feature_suite", lambda result, worker, *, linux: None),
@@ -1099,7 +1100,7 @@ def _linux_only(check: str) -> list[str]:
 class HostOsTests(unittest.TestCase):
     def test_a_linux_host_names_each_windows_only_assertion_and_judges_the_rest(self) -> None:
         passing = ev.Verdict(True, "PASS")
-        for check, invalid, judged in (("mock-host-windows", 8, 271), ("static-tooling", 3, 18)):
+        for check, invalid, judged in (("mock-host-windows", 9, 271), ("static-tooling", 3, 18)):
             module = {"mock": mock}.get(registry.CHECK_SPECS[check][0], static)
             with patch.patch.object(module, "execute", return_value=ev.ExecutionResult()) as execute, \
                     patch.patch.object(hub_test.ev, "evaluate", return_value=passing):
