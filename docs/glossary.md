@@ -111,7 +111,9 @@ and are never called session files.
 
 **hub data folder**: the hub's own folder for its state, `$XDG_STATE_HOME/opi-hub` or `~/.local/state/opi-hub` on Linux.
 It holds `hub-config.json`, the session files and logs. Run files go in `$XDG_RUNTIME_DIR/opi-hub` when that is set,
-else in the data folder.
+else in `run` inside the data folder. With `--data-dir` or `OPI_HUB_DATA_DIR` they go in the folder you give. An
+empty variable counts as unset. A hub started without `XDG_RUNTIME_DIR`, such as from cron or a system service, uses
+`run` in the data folder. opi-cli looks there too when no hub answers in the first folder; other clients may.
 
 **key file** (`access.key`) and **owner token**: the key file sits in the hub's run folder and holds the owner token and
 the hub's certificate. Its contents are never written to a log. Clients keep the saved hub key; a restart rewrites the

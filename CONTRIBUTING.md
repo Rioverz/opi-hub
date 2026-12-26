@@ -40,7 +40,7 @@ $ cargo test --workspace --frozen
 
 `OPI_SCRIPTED_WORKER` names another scripted worker executable in its place.
 
-`tools/build_contract.py` generates `contracts/openrpc.json`; do not edit that file by hand. Change the builder, run it, then run `python3 tools/validate_contract.py`.
+`tools/build_contract.py` generates `contracts/openrpc.json`, `contracts/connect.json` and the tables in section 11 of `docs/CONTRACTS.md`; do not edit them by hand. Change the builder, run it, then run `python3 tools/validate_contract.py`.
 
 The static, build and mock suites need no hardware.
 

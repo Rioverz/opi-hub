@@ -26,7 +26,7 @@ use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
-use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
+use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, ORIGIN};
 
 use super::{
     CASE_BOUND, CONNECT_CASE_BOUND, CONNECT_SLACK, LONG_READ_TIMEOUT, TICK, answer_all,
@@ -228,7 +228,9 @@ async fn listen_at(address: SocketAddr, config: Arc<ServerConfig>, upgrade: Upgr
                         .unwrap_or_default();
                     authorizations.lock().unwrap().push(sent.clone());
                     let mut upgrade = upgrade.lock().unwrap();
-                    if matches!(*upgrade, Upgrade::Forbidden) {
+                    // A hub refuses a browser's upgrade, so a client sends no Origin
+                    let browser = request.headers().contains_key(ORIGIN);
+                    if browser || matches!(*upgrade, Upgrade::Forbidden) {
                         let forbidden: ErrorResponse = Response::builder()
                             .status(StatusCode::FORBIDDEN)
                             .body(None)
@@ -374,7 +376,7 @@ pub(super) async fn tls_hub() -> (tempfile::TempDir, PrivateFolder, opi_hub::Hub
 }
 
 // First byte of a TLS handshake record
-const TLS_HANDSHAKE_RECORD: u8 = 0x16;
+pub(super) const TLS_HANDSHAKE_RECORD: u8 = 0x16;
 
 // Other program with its own key on a loopback port, its capture kept
 async fn program_at(address: SocketAddr) -> Listener {

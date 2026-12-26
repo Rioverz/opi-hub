@@ -1,0 +1,2187 @@
+{
+  "cases": [
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "connect",
+        "server_gets": "token"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "run_folder",
+      "rules": [
+        "run_folder"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "readable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0750",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "run_folder_readable_by_group",
+      "rules": [
+        "run_folder"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "writable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0770",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "run_folder_writable_by_group",
+      "rules": [
+        "run_folder"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "readable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0705",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "run_folder_readable_by_others",
+      "rules": [
+        "run_folder"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "writable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0702",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "run_folder_writable_by_others",
+      "rules": [
+        "run_folder"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "readable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0711",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "run_folder_searchable_by_others",
+      "rules": [
+        "run_folder"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "link",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "real"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "real/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "real/access.key"
+        },
+        {
+          "kind": "link",
+          "path": "run",
+          "to": "real"
+        }
+      ],
+      "name": "run_folder_is_a_link",
+      "rules": [
+        "run_folder"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "writable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "owner": "other",
+          "path": "run"
+        }
+      ],
+      "name": "run_folder_of_another_account",
+      "rules": [
+        "run_folder"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "open/run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "writable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0757",
+          "path": "open"
+        },
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "open/run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "open/run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "open/run/access.key"
+        }
+      ],
+      "name": "parent_writable_by_others",
+      "rules": [
+        "folders_above"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "shared/run"
+      },
+      "expect": {
+        "outcome": "connect",
+        "server_gets": "token"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "1777",
+          "path": "shared"
+        },
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "shared/run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "shared/run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "shared/run/access.key"
+        }
+      ],
+      "name": "run_folder_in_sticky_folder",
+      "rules": [
+        "folders_above"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "shared/way/run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "link",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "1757",
+          "path": "shared"
+        },
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "real"
+        },
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "real/run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "real/run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "real/run/access.key"
+        },
+        {
+          "kind": "link",
+          "path": "shared/way",
+          "to": "real"
+        }
+      ],
+      "name": "path_link_in_shared_folder",
+      "rules": [
+        "folders_above"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "way/run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "writable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0757",
+          "path": "open"
+        },
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "open/real"
+        },
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "open/real/run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "open/real/run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "open/real/run/access.key"
+        },
+        {
+          "kind": "link",
+          "path": "way",
+          "to": "open/real"
+        }
+      ],
+      "name": "path_link_into_open_folder",
+      "rules": [
+        "folders_above"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "way/run"
+      },
+      "expect": {
+        "outcome": "connect",
+        "server_gets": "token"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "real"
+        },
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "real/run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "real/run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "real/run/access.key"
+        },
+        {
+          "kind": "link",
+          "path": "way",
+          "to": "real"
+        }
+      ],
+      "name": "path_link_to_follow",
+      "rules": [
+        "folders_above"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "readable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0640",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "access_key_readable_by_group",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "writable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0620",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "access_key_writable_by_group",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "readable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0604",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "access_key_readable_by_others",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "writable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0602",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "access_key_writable_by_others",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "link",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "real.key"
+        },
+        {
+          "kind": "link",
+          "path": "run/access.key",
+          "to": "real.key"
+        }
+      ],
+      "name": "access_key_is_a_link",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "link",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "real.key"
+        },
+        {
+          "kind": "hard_link",
+          "path": "run/access.key",
+          "to": "real.key"
+        }
+      ],
+      "name": "access_key_second_hard_link",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "not_plain_file",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "access_key_is_a_folder",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "missing",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        }
+      ],
+      "name": "access_key_missing",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "no_hub",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "endpoint_missing",
+      "rules": [
+        "no_hub"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "readable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0640",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "endpoint_readable_by_group",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "writable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0620",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "endpoint_writable_by_group",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "readable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0604",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "endpoint_readable_by_others",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "writable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0602",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "endpoint_writable_by_others",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "link",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "real.json"
+        },
+        {
+          "kind": "link",
+          "path": "run/endpoint.json",
+          "to": "real.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "endpoint_is_a_link",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "link",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "real.json"
+        },
+        {
+          "kind": "hard_link",
+          "path": "run/endpoint.json",
+          "to": "real.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "endpoint_second_hard_link",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "not_plain_file",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "endpoint_is_a_folder",
+      "rules": [
+        "private_files"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "key_file": "keys/hub.key",
+        "url": "<url>"
+      },
+      "expect": {
+        "outcome": "connect",
+        "server_gets": "token"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0755",
+          "path": "keys"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "keys/hub.key"
+        }
+      ],
+      "name": "url_and_key_file",
+      "rules": [
+        "key_file_by_path"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "key_file": "keys/hub.key",
+        "url": "<url>"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "readable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0755",
+          "path": "keys"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0640",
+          "path": "keys/hub.key"
+        }
+      ],
+      "name": "key_file_readable_by_group",
+      "rules": [
+        "key_file_by_path"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "key_file": "keys/hub.key",
+        "url": "<url>"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "writable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0755",
+          "path": "keys"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0620",
+          "path": "keys/hub.key"
+        }
+      ],
+      "name": "key_file_writable_by_group",
+      "rules": [
+        "key_file_by_path"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "key_file": "keys/hub.key",
+        "url": "<url>"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "readable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0755",
+          "path": "keys"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0604",
+          "path": "keys/hub.key"
+        }
+      ],
+      "name": "key_file_readable_by_others",
+      "rules": [
+        "key_file_by_path"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "key_file": "keys/hub.key",
+        "url": "<url>"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "writable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0755",
+          "path": "keys"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0602",
+          "path": "keys/hub.key"
+        }
+      ],
+      "name": "key_file_writable_by_others",
+      "rules": [
+        "key_file_by_path"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "key_file": "keys/hub.key",
+        "url": "<url>"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "writable_by_other",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0757",
+          "path": "keys"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "keys/hub.key"
+        }
+      ],
+      "name": "key_file_below_open_folder",
+      "rules": [
+        "folders_above",
+        "key_file_by_path"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "key_file": "keys/hub.key",
+        "url": "<url>"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "link",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "keys"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "keys/real.key"
+        },
+        {
+          "kind": "link",
+          "path": "keys/hub.key",
+          "to": "keys/real.key"
+        }
+      ],
+      "name": "key_file_is_a_link",
+      "rules": [
+        "key_file_by_path"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "key_file": "keys/hub.key",
+        "url": "<url>"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "link",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "keys"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "keys/real.key"
+        },
+        {
+          "kind": "hard_link",
+          "path": "keys/hub.key",
+          "to": "keys/real.key"
+        }
+      ],
+      "name": "key_file_second_hard_link",
+      "rules": [
+        "key_file_by_path"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "key_file": "keys/hub.key",
+        "url": "<url>"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "not_plain_file",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "keys"
+        },
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "keys/hub.key"
+        }
+      ],
+      "name": "key_file_is_a_folder",
+      "rules": [
+        "key_file_by_path"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "key_file": "keys/hub.key",
+        "url": "<url>"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "missing",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "keys"
+        }
+      ],
+      "name": "key_file_missing",
+      "rules": [
+        "key_file_by_path"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "key_file": "keys/hub.key",
+        "url": "<url>"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "not_a_key_file",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "keys"
+        },
+        {
+          "content": "not a key file\n",
+          "kind": "file",
+          "mode": "0600",
+          "path": "keys/hub.key"
+        }
+      ],
+      "name": "key_file_not_json",
+      "rules": [
+        "key_file_content"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "not_a_key_file",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": "not a key file\n",
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "access_key_not_json",
+      "rules": [
+        "key_file_content"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "not_a_key_file",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert><other cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "access_key_two_certificates",
+      "rules": [
+        "key_file_content"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "not_a_key_file",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>\r\nX-Added: 1"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "access_key_token_with_line_break",
+      "rules": [
+        "key_file_content"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "no_hub",
+        "server_gets": "nothing"
+      },
+      "layout": [],
+      "name": "run_folder_missing",
+      "rules": [
+        "no_hub"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "no_hub",
+        "server_gets": "nothing"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "nothing_listening",
+      "rules": [
+        "no_hub"
+      ],
+      "server": null
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "not_the_hub",
+        "server_gets": "hello"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "server_with_another_key",
+      "rules": [
+        "pinned_key",
+        "token_after_pin"
+      ],
+      "server": {
+        "cert": "other",
+        "signer": "other",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "not_the_hub",
+        "server_gets": "hello"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "server_replays_hub_cert",
+      "rules": [
+        "pinned_key",
+        "token_after_pin"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "other",
+        "tls": "1.3"
+      }
+    },
+    {
+      "client": {
+        "run_folder": "run"
+      },
+      "expect": {
+        "outcome": "refuse",
+        "reason": "no_secure_connection",
+        "server_gets": "hello"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "run"
+        },
+        {
+          "content": {
+            "api_version": "0.3.0",
+            "endpoint": "<url>",
+            "pid": 4242,
+            "started_at_ms": 1766620800000
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/endpoint.json"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "run/access.key"
+        }
+      ],
+      "name": "server_tls_1_2_only",
+      "rules": [
+        "tls_1_3"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.2"
+      }
+    },
+    {
+      "client": {
+        "key_file": "keys/hub.key",
+        "url": "ws://<address>"
+      },
+      "expect": {
+        "outcome": "connect",
+        "server_gets": "token"
+      },
+      "layout": [
+        {
+          "kind": "folder",
+          "mode": "0700",
+          "path": "keys"
+        },
+        {
+          "content": {
+            "cert": "<hub cert>",
+            "token": "<token>"
+          },
+          "kind": "file",
+          "mode": "0600",
+          "path": "keys/hub.key"
+        }
+      ],
+      "name": "url_with_ws_scheme",
+      "rules": [
+        "tls_1_3"
+      ],
+      "server": {
+        "cert": "hub",
+        "signer": "hub",
+        "tls": "1.3"
+      }
+    }
+  ],
+  "format": 1,
+  "reasons": {
+    "link": "a symbolic link, or a file with a second hard link",
+    "missing": "`access.key` or the key file the user named is not there",
+    "no_hub": "no run folder or no `endpoint.json` in it, or the endpoint refuses the TCP connect",
+    "no_secure_connection": "no TLS 1.3 connection came about",
+    "not_a_key_file": "the content is not an access key record",
+    "not_plain_file": "a folder, pipe or device where a file belongs",
+    "not_the_hub": "the listener did not prove the key in the key file",
+    "readable_by_other": "another account may read, or enter, the folder or file",
+    "writable_by_other": "another account owns, or may write, the folder or file"
+  },
+  "rules": [
+    {
+      "id": "run_folder",
+      "security": true,
+      "text": "The run folder is a real folder, not a link. This account owns it and no other account has any right on it (no group or other bit set in the mode, such as `0700`; the other bits do not matter). Check the owner before the mode. Remove a trailing `/` or `/.` from the path first: with one, the system follows the link."
+    },
+    {
+      "id": "folders_above",
+      "security": true,
+      "text": "This account or root owns every folder above the run folder or key file, and no other account may write in it unless its sticky bit is set. Follow a link on the way only when this account or root owns both the link and the folder that holds it, and no other account may write in that folder, sticky bit or not. The folders on the path of a link's target count too. Resolve `..` by opening the real parent, not by cutting it from the path text. `/` itself needs the check only when a link on the way sits in it or a `..` leads back to it. Refuse a path with more than 40 links. The account's primary group does not count as another account here when it lists no other member."
+    },
+    {
+      "id": "private_files",
+      "security": true,
+      "text": "`endpoint.json` and `access.key` are plain files with one hard link. This account owns them and no other account has any right on them (no group or other bit set in the mode, such as `0600`; the other bits do not matter). Check the path first and open only a plain file, without following a link and without blocking (`O_NONBLOCK`): the open of a pipe can wait forever. Then check the opened file too. Refuse when `access.key` is missing."
+    },
+    {
+      "id": "key_file_by_path",
+      "security": true,
+      "text": "A key file the user names by path passes the same file checks, the owner included. Other accounts may read the folders above it."
+    },
+    {
+      "id": "key_file_content",
+      "security": true,
+      "text": "The key file is a JSON object with a `token` and one certificate in `cert`. The token has no control character other than tab (no byte below 0x20 except tab, and no 0x7f): a line break could add lines to the upgrade request. Ignore members you do not know. Refuse any other content, and do not show it."
+    },
+    {
+      "id": "no_hub",
+      "security": false,
+      "text": "When the client was given no URL and the run folder is not there or has no `endpoint.json`, or when the TCP connect to the endpoint is refused, no hub is running there. Report that, and do not retry the connect. A TCP connect that times out is a timeout, not this."
+    },
+    {
+      "id": "pinned_key",
+      "security": true,
+      "text": "The listener proves in the TLS handshake that it holds the private key of the certificate in the key file. Trust that certificate and no other, not the system's CAs either: a listener with a certificate from one of them would get the token. Check the handshake signature, not only the certificate: anyone who can connect to the hub gets a copy of it."
+    },
+    {
+      "id": "token_after_pin",
+      "security": true,
+      "text": "The token goes out only after that proof, in the upgrade request, never as TLS early data."
+    },
+    {
+      "id": "tls_1_3",
+      "security": true,
+      "text": "The connection uses TLS 1.3 or later. Do not fall back to an older version or to a plain connection, not even for a URL that starts with `ws://`. A `ws://` URL still means a TLS 1.3 connect to its address; the scheme never lowers the connection."
+    }
+  ],
+  "server_gets": {
+    "hello": "one or more TLS hellos, never a request or a token",
+    "nothing": "no connection",
+    "token": "the upgrade request with the token"
+  }
+}
