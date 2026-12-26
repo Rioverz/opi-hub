@@ -185,6 +185,28 @@ pub(crate) fn last_rtt_block(forgets: bool, held: Option<u64>, last: Option<u64>
     if forgets { None } else { held.or(last) }
 }
 
+/// RTT block of the last image flashed that had one
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PreviousBlock(pub(crate) u64);
+
+/// Previous block after a reply (pure)
+///
+/// A reply without a block keeps it (data-only image leaves it in RAM)
+pub(crate) fn previous_block(
+    reply: &WorkerReply,
+    held: Option<PreviousBlock>,
+) -> Option<PreviousBlock> {
+    if let WorkerReply::FlashResult {
+        rtt_control_block: Some(block),
+        ..
+    } = reply
+    {
+        Some(PreviousBlock(*block))
+    } else {
+        held
+    }
+}
+
 /// Whether a command forgets the last attached RTT block
 pub(crate) fn forgets_last_rtt_block(command: &WorkerCommand) -> bool {
     match command {
@@ -268,6 +290,8 @@ pub(crate) struct ProbeRsAdapter {
     pub(crate) rtt: Option<Rtt>,
     // Block of the last RTT attach, kept after its handle drops
     pub(crate) rtt_last: Option<u64>,
+    // Block of the last image flashed that had one
+    pub(crate) rtt_previous: Option<PreviousBlock>,
     // probe-rs warnings since last command
     pub(crate) warns: Arc<WarnCounts>,
     // Reset read from DHCSR not yet reported by a status
@@ -356,6 +380,7 @@ impl WorkerAdapter for ProbeRsAdapter {
             self.reset_latch.clear();
         }
         self.rtt_last = last_rtt_block(forgets, self.rtt.as_ref().map(Rtt::ptr), self.rtt_last);
+        self.rtt_previous = previous_block(&reply, self.rtt_previous);
         reply
     }
 
@@ -722,12 +747,14 @@ impl ProbeRsAdapter {
                 };
                 flash_program(
                     session,
+                    self.registry.registry(),
                     running,
                     &image,
                     flags,
                     reset,
                     erased,
                     self.rtt_last,
+                    self.rtt_previous,
                 )
             }
             // Authorization and region checked in execute
@@ -797,18 +824,40 @@ pub(crate) fn reset_after_program(
     after: ResetAfterProgram,
     image: Option<u64>,
     last: Option<u64>,
+    previous: Option<PreviousBlock>,
     reply: WorkerReply,
 ) -> WorkerReply {
     let reset = probed(|| {
-        session
-            .core(0)
-            .and_then(|mut core| program_reset_on(&mut core, program_reset(after, image, last)))
+        session.core(0).and_then(|mut core| {
+            clear_then_reset(&mut core, previous, program_reset(after, image, last))
+        })
     });
     let (reply, line) = after_program_reset(after, reply, reset);
     if let Some(line) = line {
         stderr_line(&line);
     }
     reply
+}
+
+// Halt, clear the previous block, then reset as chosen
+// Failed halt or clear only logs, the reset still runs
+pub(crate) fn clear_then_reset(
+    core: &mut impl ResetCore,
+    previous: Option<PreviousBlock>,
+    choice: ProgramReset,
+) -> Result<Option<probe_rs::Error>, probe_rs::Error> {
+    if let Some(PreviousBlock(block)) = previous {
+        let cleared = core
+            .halt(Duration::from_millis(DEFAULT_HALT_TIMEOUT_MS))
+            .and_then(|()| core.clear_rtt_block(block));
+        if let Err(failure) = cleared {
+            stderr_line(&format!(
+                "opi-probe-rs-worker: clearing the RTT block of the previously flashed image failed, skipped: {}",
+                chain_message(&failure)
+            ));
+        }
+    }
+    program_reset_on(core, choice)
 }
 
 // Run the chosen post-program reset on core (Ok carries a skipped clear)

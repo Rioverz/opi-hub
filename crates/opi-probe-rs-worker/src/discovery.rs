@@ -45,7 +45,7 @@ pub(crate) fn select_one(
 pub(crate) fn usb_probe(probe: &DebugProbeInfo) -> Option<&UsbProbeInfo> {
     match &probe.transport {
         ProbeTransport::Usb(usb) => Some(usb),
-        ProbeTransport::Tcp(_) => None,
+        ProbeTransport::Tcp(_) | ProbeTransport::Unix(_) | ProbeTransport::Device(_) => None,
     }
 }
 

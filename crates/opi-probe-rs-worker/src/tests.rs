@@ -1347,7 +1347,7 @@ fn loaded(
         runs,
         skip_sections: &[],
     };
-    let loader = image_loader(&mut session, &image);
+    let loader = image_loader(&mut session, TargetRegistry::default().registry(), &image);
     let _ = std::fs::remove_file(&path);
     let mut data: Vec<(u64, Vec<u8>)> = loader?
         .loader
@@ -1986,14 +1986,17 @@ fn restore_unwritten_keeps_the_bytes_only_when_the_erase_runs() {
 // restore_unwritten on a flash that erases only the whole chip
 // (CC2340R5) is refused before the commit, so nothing is erased.
 // Without it, or with the erase skipped, the program goes past the
-// refusal into the chip's own flash sequence, which the fake probe
-// cannot answer: it panics at that first register access.
+// refusal into the chip's own flash sequence, which refuses a
+// download without all configuration sectors before any probe
+// access: the fake probe expects none and would panic at one.
 // On a sector-erase flash the program reaches the programmer
 // (fake core: flash_failed)
 #[test]
 fn restore_unwritten_is_refused_before_any_erase_where_the_flash_erases_only_the_whole_chip() {
     const WHOLE_CHIP: &str = "CC2340R5";
-    const FAKE_PROBE_EXHAUSTED: &str = "No more operations expected";
+    const SACI_REFUSAL: &str = "Something during the interaction with the core went wrong: \
+        CC23xx/CC27xx: flashing through SACI starts with a chip erase, which erases the \
+        configuration sectors, but the download doesn't hold them all";
     let path = image_file(&[0x5A; 16]);
     let program = |chip: &str, base: u64, skip_erase: bool, restore_unwritten: bool| {
         let mut adapter = ProbeRsAdapter {
@@ -2025,10 +2028,15 @@ fn restore_unwritten_is_refused_before_any_erase_where_the_flash_erases_only_the
     );
     for (skip_erase, restore) in [(false, false), (true, true)] {
         let row = format!("{WHOLE_CHIP} skip_erase {skip_erase} restore {restore}");
-        let reached = std::panic::catch_unwind(|| program(WHOLE_CHIP, 0, skip_erase, restore));
-        let panic = reached.expect_err(&row);
-        let text = panic.downcast_ref::<String>().map_or("", String::as_str);
-        assert!(text.contains(FAKE_PROBE_EXHAUSTED), "{row}: {text}");
+        assert_eq!(
+            program(WHOLE_CHIP, 0, skip_erase, restore),
+            (
+                WorkerErrorCode::FlashFailed,
+                TargetStateKnowledge::Uncertain,
+                SACI_REFUSAL.to_owned(),
+            ),
+            "{row}"
+        );
     }
     let (code, knowledge, message) = program("STM32F072RB", 0x0800_0000, false, true);
     assert_eq!(code, WorkerErrorCode::FlashFailed, "{message}");
@@ -4240,6 +4248,30 @@ fn a_tcp_probe_is_never_listed_or_selected() {
     );
 }
 
+// Probes the engine reaches over a Unix socket or a host device are not
+// USB probes: never listed, never selected
+#[test]
+fn a_unix_socket_or_host_device_probe_is_never_listed_or_selected() {
+    let mut unix = listed_probe(Some("U"), None);
+    unix.transport = probe_rs::probe::ProbeTransport::Unix(probe_rs::probe::UnixAddress {
+        driver: "glasgow".into(),
+        path: "/run/probe.sock".into(),
+    });
+    let mut device = listed_probe(Some("D"), None);
+    device.transport = probe_rs::probe::ProbeTransport::Device(probe_rs::probe::DeviceAddress {
+        driver: "spidev".into(),
+        address: "/dev/spidev0.0".into(),
+    });
+    for probe in [&unix, &device] {
+        assert_eq!(stable_selector(probe), None, "{probe:?}");
+    }
+    let chosen = select_one(vec![unix, device, listed_probe(Some("A"), None)], None).unwrap();
+    assert_eq!(
+        usb_probe(&chosen).unwrap().serial_number.as_deref(),
+        Some("A")
+    );
+}
+
 #[test]
 fn the_used_transport_is_the_routes_protocol_checked_against_the_one_asked() {
     use crate::adapter::{SessionRoute, used_transport};
@@ -4419,7 +4451,7 @@ fn loaded_block(bytes: &[u8], format: ImageFormat, base_address: Option<u64>) ->
         runs: &[],
         skip_sections: &[],
     };
-    let loader = image_loader(&mut session, &image);
+    let loader = image_loader(&mut session, TargetRegistry::default().registry(), &image);
     let _ = std::fs::remove_file(&path);
     match loader {
         Ok(parsed) => parsed.rtt_block,
@@ -4538,7 +4570,7 @@ fn the_attach_lists_the_cores_non_alias_ram_in_address_order() {
 }
 
 // Families file under own hash name: user and corrected families
-fn families_registry() -> TargetRegistry {
+pub(crate) fn families_registry() -> TargetRegistry {
     let bytes: &[u8] =
         include_bytes!("../../opi-target-catalog/tests/fixtures/catalog/target-families.bin");
     let unique = std::time::SystemTime::now()
@@ -5186,4 +5218,288 @@ fn a_core_that_cannot_be_compared_gives_no_mismatch_and_a_non_cortex_m_name_read
         assert_eq!(text, None, "{named:?}");
         assert!(!read.get(), "{named:?} read CPUID");
     }
+}
+
+// RTT block of the image flashed before, in the previous-block tests
+const PREVIOUS_BLOCK: u64 = 0x2400_2000;
+// Text of the scripted refusals in the previous-block tests
+const REFUSED_RESET_HALT: &str = "scripted reset halt refusal";
+const REFUSED_HALT: &str = "scripted halt refusal";
+const REFUSED_CLEAR: &str = "scripted clear refusal";
+
+// Core for the previous-block tests, halted or running as last asked
+// Can refuse a halt, a reset-halt and the clears of chosen blocks
+#[derive(Debug, Default)]
+struct PreviousCore {
+    calls: Vec<CoreStep>,
+    halted: bool,
+    refuse_halt: bool,
+    refuse_reset_halt: bool,
+    refuse_clear_of: Vec<u64>,
+}
+
+impl PreviousCore {
+    fn refusing(refuse_reset_halt: bool, refuse_clear_of: &[u64]) -> Self {
+        Self {
+            refuse_reset_halt,
+            refuse_clear_of: refuse_clear_of.to_vec(),
+            ..Self::default()
+        }
+    }
+}
+
+impl crate::adapter::RunCore for PreviousCore {
+    fn status(&mut self) -> Result<probe_rs::CoreStatus, probe_rs::Error> {
+        self.calls.push(CoreStep::Status);
+        Ok(if self.halted {
+            probe_rs::CoreStatus::Halted(probe_rs::HaltReason::Request)
+        } else {
+            probe_rs::CoreStatus::Running
+        })
+    }
+
+    fn resume(&mut self) -> Result<(), probe_rs::Error> {
+        self.calls.push(CoreStep::Resume);
+        self.halted = false;
+        Ok(())
+    }
+}
+
+impl crate::adapter::ResetCore for PreviousCore {
+    fn reset(&mut self) -> Result<(), probe_rs::Error> {
+        self.calls.push(CoreStep::Reset);
+        self.halted = false;
+        Ok(())
+    }
+
+    fn reset_and_halt(&mut self, timeout: Duration) -> Result<(), probe_rs::Error> {
+        self.calls.push(CoreStep::ResetAndHalt(timeout));
+        if self.refuse_reset_halt {
+            return Err(probe_rs::Error::Other(REFUSED_RESET_HALT.into()));
+        }
+        self.halted = true;
+        Ok(())
+    }
+
+    fn halt(&mut self, timeout: Duration) -> Result<(), probe_rs::Error> {
+        self.calls.push(CoreStep::Halt(timeout));
+        if self.refuse_halt {
+            return Err(probe_rs::Error::Other(REFUSED_HALT.into()));
+        }
+        self.halted = true;
+        Ok(())
+    }
+
+    fn clear_rtt_block(&mut self, block: u64) -> Result<(), probe_rs::Error> {
+        self.calls.push(CoreStep::ClearRtt(block));
+        if self.refuse_clear_of.contains(&block) {
+            return Err(probe_rs::Error::Other(REFUSED_CLEAR.into()));
+        }
+        Ok(())
+    }
+}
+
+// Every post-program reset choice
+fn every_program_reset() -> [crate::adapter::ProgramReset; 6] {
+    use crate::adapter::ProgramReset;
+    [
+        ProgramReset::Plain,
+        ProgramReset::Block(HELD_BLOCK),
+        ProgramReset::Clear {
+            image: Some(HELD_BLOCK),
+            last: LAST_BLOCK,
+        },
+        ProgramReset::Clear {
+            image: None,
+            last: LAST_BLOCK,
+        },
+        ProgramReset::Halt,
+        ProgramReset::HaltClear(LAST_BLOCK),
+    ]
+}
+
+// Post-program reset result as text (the skipped clear or the failure)
+type ResetText = Result<Option<String>, String>;
+
+fn reset_text(result: Result<Option<probe_rs::Error>, probe_rs::Error>) -> ResetText {
+    result
+        .map(|skipped| skipped.map(|failure| failure.to_string()))
+        .map_err(|failure| failure.to_string())
+}
+
+// Calls and result of today's reset on a core refusing as `core` does
+fn todays_reset(
+    choice: crate::adapter::ProgramReset,
+    refuse_reset_halt: bool,
+    refused: &[u64],
+) -> (Vec<CoreStep>, ResetText) {
+    let mut today = PreviousCore::refusing(refuse_reset_halt, refused);
+    let result = reset_text(crate::adapter::program_reset_on(&mut today, choice));
+    (today.calls, result)
+}
+
+// Without a previous block every reset choice is today's reset: same
+// calls, same result, whatever is refused
+#[test]
+fn a_reset_after_program_without_a_previous_block_is_todays_reset() {
+    use crate::adapter::clear_then_reset;
+    for choice in every_program_reset() {
+        for (refuse_reset_halt, refused) in [
+            (false, &[][..]),
+            (true, &[][..]),
+            (false, &[HELD_BLOCK][..]),
+            (false, &[LAST_BLOCK][..]),
+        ] {
+            let mut core = PreviousCore::refusing(refuse_reset_halt, refused);
+            let got = reset_text(clear_then_reset(&mut core, None, choice));
+            let case = format!(
+                "{choice:?} reset-halt refused {refuse_reset_halt} clears refused {refused:x?}"
+            );
+            assert_eq!(
+                (core.calls, got),
+                todays_reset(choice, refuse_reset_halt, refused),
+                "{case}"
+            );
+        }
+    }
+}
+
+// With a previous block every choice first halts and clears it, then
+// resets as today, whatever the reset then does or refuses
+#[test]
+fn a_previous_block_is_cleared_after_a_halt_and_before_every_reset_after_program() {
+    use crate::adapter::{PreviousBlock, clear_then_reset};
+    use CoreStep::{ClearRtt, Halt};
+    for choice in every_program_reset() {
+        for refuse_reset_halt in [false, true] {
+            let mut core = PreviousCore::refusing(refuse_reset_halt, &[]);
+            let got = reset_text(clear_then_reset(
+                &mut core,
+                Some(PreviousBlock(PREVIOUS_BLOCK)),
+                choice,
+            ));
+            let (today, result) = todays_reset(choice, refuse_reset_halt, &[]);
+            let mut expected = vec![Halt(DEFAULT_HALT), ClearRtt(PREVIOUS_BLOCK)];
+            expected.extend(today);
+            let case = format!("{choice:?} reset-halt refused {refuse_reset_halt}");
+            assert_eq!((core.calls, got), (expected, result), "{case}");
+        }
+    }
+}
+
+// A refused halt sends no clear, a refused clear is skipped: in both the
+// reset after it makes today's calls and gives today's result
+#[test]
+fn a_failed_previous_clear_is_skipped_and_the_reset_goes_on() {
+    use crate::adapter::{PreviousBlock, clear_then_reset};
+    use CoreStep::{ClearRtt, Halt};
+    for choice in every_program_reset() {
+        for halt_refused in [false, true] {
+            let mut core = PreviousCore::refusing(false, &[PREVIOUS_BLOCK]);
+            core.refuse_halt = halt_refused;
+            let got = reset_text(clear_then_reset(
+                &mut core,
+                Some(PreviousBlock(PREVIOUS_BLOCK)),
+                choice,
+            ));
+            let (today, result) = todays_reset(choice, false, &[PREVIOUS_BLOCK]);
+            let mut expected = vec![Halt(DEFAULT_HALT)];
+            if !halt_refused {
+                expected.push(ClearRtt(PREVIOUS_BLOCK));
+            }
+            expected.extend(today);
+            let case = format!("{choice:?} halt refused {halt_refused}");
+            assert_eq!((core.calls, got), (expected, result), "{case}");
+        }
+    }
+}
+
+// Two flashes through the worker on a simulated board, no RTT attach
+#[test]
+fn a_flash_clears_the_rtt_block_of_the_image_flashed_before() {
+    const IMAGE: [u8; 16] = [0; 16];
+    const FLASH: u32 = 0x0800_0000;
+    // Last KiB of the chip's 16 KiB RAM, above the flash algorithm
+    const BLOCK: u32 = 0x2000_3C00;
+    let with_rtt = elf_with_symbols(FLASH, &IMAGE, &[("_SEGGER_RTT", BLOCK, 1)]);
+    let without_rtt = elf_at(FLASH, &IMAGE);
+    let (mut adapter, bench) = crate::semihosting_tests::attached(false, true);
+    let mut flash = |image: &[u8]| {
+        let path = image_file(image);
+        let reply = adapter.execute(WorkerCommand::FlashProgram {
+            chip_erase: false,
+            image_path: path.to_str().unwrap().into(),
+            format: ImageFormat::Elf,
+            base_address: None,
+            verify: false,
+            runs: Vec::new(),
+            reset: ResetAfterProgram::Run,
+            skip_erase: false,
+            restore_unwritten: false,
+            preverify: false,
+            disable_double_buffering: false,
+            skip_sections: Vec::new(),
+        });
+        std::fs::remove_file(&path).unwrap();
+        match reply {
+            WorkerReply::FlashResult {
+                rtt_control_block, ..
+            } => rtt_control_block,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(flash(&with_rtt), Some(u64::from(BLOCK)));
+    // The first firmware runs and sets up its block
+    bench.board().poke(BLOCK, &probe_rs::rtt::Rtt::RTT_ID);
+    assert_eq!(flash(&without_rtt), None);
+    assert_eq!(bench.board().word(BLOCK), 0);
+}
+
+// Flash result with a given RTT block
+fn flash_result(outcome: FlashOutcome, rtt_control_block: Option<u64>) -> WorkerReply {
+    WorkerReply::FlashResult {
+        bytes_written: 1,
+        outcome,
+        restarted: true,
+        rtt_control_block,
+        warnings: Vec::new(),
+    }
+}
+
+// Previous block is the one of the last flash result that had one
+// Any other reply keeps it, so a raw image after an ELF does too
+#[test]
+fn the_flashed_block_is_the_last_flash_result_that_named_one() {
+    use crate::adapter::{PreviousBlock, previous_block};
+    let held = Some(PreviousBlock(HELD_BLOCK));
+    let elf_a = flash_result(FlashOutcome::Verified, Some(HELD_BLOCK));
+    let elf_b = flash_result(FlashOutcome::Programmed, Some(PREVIOUS_BLOCK));
+    let raw = flash_result(FlashOutcome::Verified, None);
+    let error = WorkerReply::Error {
+        code: WorkerErrorCode::FlashFailed,
+        message: "program failed".into(),
+        target_state_uncertain: TargetStateKnowledge::Known,
+    };
+    let verify_failed = flash_result(FlashOutcome::VerifyFailed, None);
+    let ack = WorkerReply::Ack { stop_reason: None };
+    assert_eq!(previous_block(&elf_a, None), held);
+    assert_eq!(
+        previous_block(&elf_b, held),
+        Some(PreviousBlock(PREVIOUS_BLOCK))
+    );
+    for kept in [
+        &raw,
+        &verify_failed,
+        &error,
+        &ack,
+        &WorkerReply::erased(Vec::new()),
+    ] {
+        assert_eq!(previous_block(kept, held), held, "{kept:?}");
+        assert_eq!(previous_block(kept, None), None, "{kept:?}");
+    }
+    let mut previous = None;
+    for reply in [&elf_a, &raw, &raw] {
+        previous = previous_block(reply, previous);
+    }
+    assert_eq!(previous, held);
 }

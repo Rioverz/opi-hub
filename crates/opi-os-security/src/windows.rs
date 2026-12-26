@@ -22,17 +22,15 @@ use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_NO_MORE_FILES, HANDLE, HLOCAL, LocalFree,
     NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING, WIN32_ERROR,
 };
-use windows_sys::Win32::Security::Authorization::{
-    GetSecurityInfo, SE_FILE_OBJECT, SetSecurityInfo,
-};
+use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
 use windows_sys::Win32::Security::{
     ACL, ACL_REVISION, AddAccessAllowedAceEx, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION,
     GetLengthSid, GetTokenInformation, INHERIT_ONLY_ACE, INHERITED_ACE, InitializeAcl,
     InitializeSecurityDescriptor, LookupAccountSidW, OBJECT_INHERIT_ACE,
     OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
     SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SID_NAME_USE,
-    SetSecurityDescriptorControl, SetSecurityDescriptorDacl, SetSecurityDescriptorOwner,
-    TOKEN_QUERY, TOKEN_USER, TokenUser,
+    SetKernelObjectSecurity, SetSecurityDescriptorControl, SetSecurityDescriptorDacl,
+    SetSecurityDescriptorOwner, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, DELETE, FILE_ALL_ACCESS,
@@ -69,6 +67,8 @@ pub mod masks {
 const SYSTEM_SID: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0];
 // SID of the Administrators group (S-1-5-32-544)
 const ADMINISTRATORS_SID: [u8; 16] = [1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x20, 0x02, 0, 0];
+// SID of OWNER RIGHTS (S-1-3-4), whoever owns the object
+const OWNER_RIGHTS_SID: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 3, 4, 0, 0, 0];
 // SID of Everyone (S-1-1-0)
 #[cfg(feature = "test-support")]
 const EVERYONE_SID: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
@@ -204,6 +204,10 @@ impl Sid {
         self.0 == ADMINISTRATORS_SID
     }
 
+    pub fn is_owner_rights(&self) -> bool {
+        self.0 == OWNER_RIGHTS_SID
+    }
+
     // SID at the start of bytes, cut to its own length (None when short)
     fn parsed(bytes: &[u8]) -> Option<Self> {
         let parts = usize::from(*bytes.get(1)?);
@@ -317,7 +321,7 @@ pub fn open_at(folder: &File, name: &OsStr, how: OpenAt) -> io::Result<File> {
     };
     let name = plain_name(name)?;
     match made {
-        Some(folder_made) => with_owner_only(folder_made, |descriptor, _, _| {
+        Some(folder_made) => with_owner_only(folder_made, |descriptor| {
             native_open(folder, name, access, disposition, options, descriptor)
         }),
         None => native_open(folder, name, access, disposition, options, ptr::null()),
@@ -423,10 +427,10 @@ fn nt_result(status: NTSTATUS) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(code.cast_signed()))
 }
 
-// Owner-only descriptor, its list and owner SID, passed to call
+// Owner-only descriptor (protected list, user as owner) passed to call
 fn with_owner_only<T>(
     folder: bool,
-    call: impl FnOnce(*const SECURITY_DESCRIPTOR, *const ACL, PSID) -> io::Result<T>,
+    call: impl FnOnce(*const SECURITY_DESCRIPTOR) -> io::Result<T>,
 ) -> io::Result<T> {
     let mut sid = user_sid()?.0;
     let sid_ptr: PSID = sid.as_mut_ptr().cast();
@@ -460,7 +464,7 @@ fn with_owner_only<T>(
     if !set {
         return Err(io::Error::last_os_error());
     }
-    call(&raw const descriptor, acl_ptr, sid_ptr)
+    call(&raw const descriptor)
 }
 
 // Descriptor GetSecurityInfo gave, freed on every path
@@ -626,23 +630,21 @@ fn reopen(file: &File, access: u32) -> io::Result<File> {
 }
 
 /// Set the protected owner-only access list on a handle's object
+///
+/// Files inside a folder keep their entries, so an open one is still refused
+/// Microsoft advises `SetSecurityInfo` for files, not used here on purpose:
+/// it would take the inherited entries of the files inside away
 pub fn make_owner_only(file: &File) -> io::Result<()> {
     let writable = reopen(file, READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES)?;
-    with_owner_only(writable.metadata()?.is_dir(), |_, acl, _| {
-        // SAFETY: handle has READ_CONTROL and WRITE_DAC, acl lives for the call
-        let code = unsafe {
-            SetSecurityInfo(
+    with_owner_only(writable.metadata()?.is_dir(), |descriptor| {
+        // SAFETY: handle has WRITE_DAC, descriptor and its list live for the call
+        win32_bool(unsafe {
+            SetKernelObjectSecurity(
                 writable.as_raw_handle(),
-                SE_FILE_OBJECT,
                 DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                acl,
-                ptr::null(),
+                descriptor.cast_mut().cast(),
             )
-        };
-        win32_code(code)?;
-        Ok(())
+        })
     })
 }
 
@@ -772,6 +774,27 @@ pub fn rename_at(folder: &File, from: &OsStr, to: &OsStr) -> io::Result<()> {
     nt_result(status)
 }
 
+/// Flush the folder to the disk, on a second handle that may write to it
+pub fn sync_folder(folder: &File) -> io::Result<()> {
+    reopen(folder, folder_sync_access())?.sync_all()
+}
+
+// The right to add a file, which the flush accepts as write access
+#[cfg(not(feature = "test-support"))]
+fn folder_sync_access() -> u32 {
+    FILE_WRITE_DATA
+}
+
+// Without the write right the flush itself is refused
+#[cfg(feature = "test-support")]
+fn folder_sync_access() -> u32 {
+    if test_support::FAIL_FOLDER_SYNCS.get() {
+        FILE_READ_ATTRIBUTES
+    } else {
+        FILE_WRITE_DATA
+    }
+}
+
 /// Remove `name` itself (never a link's target)
 pub fn remove_at(folder: &File, name: &OsStr) -> io::Result<()> {
     let gone = native_open(
@@ -863,7 +886,7 @@ pub fn create_folders(path: &Path) -> io::Result<()> {
         .collect();
     for folder in missing.into_iter().rev() {
         let wide: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
-        with_owner_only(true, |descriptor, _, _| {
+        with_owner_only(true, |descriptor| {
             let attributes = SECURITY_ATTRIBUTES {
                 nLength: struct_bytes::<SECURITY_ATTRIBUTES>(),
                 lpSecurityDescriptor: descriptor.cast_mut().cast(),
@@ -886,6 +909,7 @@ pub fn create_folders(path: &Path) -> io::Result<()> {
 
 #[cfg(feature = "test-support")]
 mod test_support {
+    use std::cell::Cell;
     use std::fs::{File, OpenOptions};
     use std::io;
     use std::os::windows::ffi::OsStrExt;
@@ -911,8 +935,18 @@ mod test_support {
     use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_MOUNT_POINT;
 
     use super::{
-        AUTHENTICATED_USERS_SID, Descriptor, EVERYONE_SID, NT_PREFIX, Sid, win32_bool, win32_code,
+        AUTHENTICATED_USERS_SID, Descriptor, EVERYONE_SID, NT_PREFIX, OWNER_RIGHTS_SID, Sid,
+        win32_bool, win32_code,
     };
+
+    thread_local! {
+        pub(super) static FAIL_FOLDER_SYNCS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Make Windows refuse every folder sync of this thread, until set back
+    pub fn fail_folder_syncs(fail: bool) {
+        FAIL_FOLDER_SYNCS.set(fail);
+    }
 
     /// The Everyone group (S-1-1-0)
     pub fn everyone() -> Sid {
@@ -922,6 +956,11 @@ mod test_support {
     /// The Authenticated Users group (S-1-5-11)
     pub fn authenticated_users() -> Sid {
         Sid(AUTHENTICATED_USERS_SID.to_vec())
+    }
+
+    /// OWNER RIGHTS (S-1-3-4)
+    pub fn owner_rights() -> Sid {
+        Sid(OWNER_RIGHTS_SID.to_vec())
     }
 
     /// Make `link` a junction to the folder `target`
@@ -1040,8 +1079,8 @@ mod test_support {
 
 #[cfg(feature = "test-support")]
 pub use test_support::{
-    authenticated_users, dacl_protected, everyone, grant_everyone, grant_everyone_inherited,
-    plant_junction,
+    authenticated_users, dacl_protected, everyone, fail_folder_syncs, grant_everyone,
+    grant_everyone_inherited, owner_rights, plant_junction,
 };
 
 mod process;

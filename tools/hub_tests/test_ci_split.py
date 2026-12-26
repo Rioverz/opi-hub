@@ -130,7 +130,8 @@ class CiSplitTests(unittest.TestCase):
 
     def test_a_green_windows_split_passes_without_the_posix_cases(self) -> None:
         self.assertEqual(ci_split.WINDOWS_CASES,
-                         ["discovery-before-ready", "readiness-smoke", "startup-failures", "two-shutdowns"])
+                         ["ctrl-break-stop", "discovery-before-ready", "readiness-smoke", "startup-failures",
+                          "two-shutdowns"])
         self.assertEqual(ci_split.problems(NEEDS, EVERY, green(windows=True), windows=True), [])
         self.assertEqual(ci_split.counts(green(windows=True)), (len(EVERY), len(EVERY)))
 

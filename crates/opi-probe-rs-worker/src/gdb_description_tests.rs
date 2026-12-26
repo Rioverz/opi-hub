@@ -113,7 +113,7 @@ fn a_core_with_an_fpu_gets_its_d_registers_from_s_pairs() {
 const CPU: &str = "org.gnu.gdb.riscv.cpu";
 const FPU: &str = "org.gnu.gdb.riscv.fpu";
 const CSR: &str = "org.gnu.gdb.riscv.csr";
-const TRAP_CSRS: [&str; 3] = ["mepc", "mcause", "mstatus"];
+const TRAP_CSRS: [&str; 4] = ["mepc", "mcause", "mstatus", "mscratch"];
 const RV32: InstructionSet = InstructionSet::Riscv {
     xlen: Xlen::X32,
     c: true,

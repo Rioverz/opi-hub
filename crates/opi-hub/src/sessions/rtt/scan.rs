@@ -110,7 +110,7 @@ impl RttPass {
             (None, _) => RttNextAttach::Answer(Err(self
                 .corrupt
                 .clone()
-                .unwrap_or_else(|| not_found(self.searched, list)))),
+                .map_or_else(|| not_found(self.searched, list), with_stale_hint))),
             (Some((address, block)), None) if self.held == Some(*address) => {
                 RttNextAttach::Answer(Ok(block.channels.clone()))
             }
@@ -267,6 +267,26 @@ fn not_found(searched: u64, list: &[RamRegion]) -> WorkerError {
     }
 }
 
+/// Scan hint where an old block may be what the scan met
+const STALE_BLOCK_HINT: &str = "this may be an old RTT block left in RAM by earlier firmware; \
+                                pass control_block or opi rtt --elf";
+
+// Corrupt step answer with the hint after its message (code kept)
+fn with_stale_hint(error: WorkerError) -> WorkerError {
+    match error {
+        WorkerError::Typed {
+            code,
+            message,
+            target_state_uncertain,
+        } => WorkerError::Typed {
+            code,
+            message: format!("{message}; {STALE_BLOCK_HINT}"),
+            target_state_uncertain,
+        },
+        other => other,
+    }
+}
+
 fn ambiguous(found: &BTreeMap<u64, RttFound>) -> WorkerError {
     let addresses: Vec<String> = found
         .keys()
@@ -275,7 +295,7 @@ fn ambiguous(found: &BTreeMap<u64, RttFound>) -> WorkerError {
     WorkerError::Typed {
         code: WorkerErrorCode::RttAmbiguous,
         message: format!(
-            "RTT control blocks at {}; pass control_block",
+            "RTT control blocks at {}; {STALE_BLOCK_HINT}",
             addresses.join(", ")
         ),
         target_state_uncertain: TargetStateKnowledge::Known,

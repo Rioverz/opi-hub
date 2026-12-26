@@ -6,11 +6,12 @@ use opi_protocol::{
     CHIP_ERASE_BY_SECTOR_WARNING, FlashRange, ResetAfterProgram, WorkerErrorCode, WorkerReply,
 };
 use opi_worker_runtime::Running;
+use probe_rs::config::Registry;
 use probe_rs::flashing::{EraseOptions, FlashProgress, erase_all_with_options, erase_with_options};
 use probe_rs::{CoreStatus, Session};
 use probe_rs_debug::{DebugError, SteppingMode};
 
-use crate::adapter::{reset_after_program, send};
+use crate::adapter::{PreviousBlock, reset_after_program, send};
 use crate::core_state::{
     ResetLatch, find_register, note_core_reset, restore_after_reset, status_reply, stop_reason,
     with_core, with_core_read,
@@ -26,20 +27,27 @@ use crate::probe_time::probed;
 use crate::progress::reporting_options;
 use crate::semihosting::Console;
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the image is checked against the registry the session was attached with, \
+              and the reset clears the last attached and the previous image's block"
+)]
 pub(crate) fn flash_program(
     session: &mut Session,
+    registry: &Registry,
     running: &Running<'_>,
     image: &ProgramImage<'_>,
     mut flags: ProgramFlags,
     reset: ResetAfterProgram,
     erased: Option<&[Range<u64>]>,
     last: Option<u64>,
+    previous: Option<PreviousBlock>,
 ) -> WorkerReply {
     let LoadedImage {
         loader,
         rtt_block,
         skipped,
-    } = match image_loader(session, image) {
+    } = match image_loader(session, registry, image) {
         Ok(loaded) => loaded,
         Err(refused) => return *refused,
     };
@@ -109,6 +117,7 @@ pub(crate) fn flash_program(
             reset,
             rtt_block,
             last,
+            previous,
             program_reply(Ok(()), verify, written, rtt_block),
         ),
         failed => program_reply(failed, verify, written, None),

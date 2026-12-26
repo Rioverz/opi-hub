@@ -286,7 +286,6 @@ fn a_start_entry_that_is_a_link_stops_the_hub() {
         "hub.lock",
         "endpoint.json",
         "hub.state.lock",
-        "hub.state.pid",
     ] {
         let floor = Floor::new();
         let data_dir = floor.folder("data");

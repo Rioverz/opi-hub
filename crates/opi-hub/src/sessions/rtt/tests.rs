@@ -737,6 +737,15 @@ fn corrupt(message: &str) -> WorkerError {
     refusal(opi_protocol::WorkerErrorCode::RttCorrupted, message)
 }
 
+// Advice a scan answer ends with where an old block may be the cause
+const OLD_BLOCK_ADVICE: &str = "; this may be an old RTT block left in RAM by earlier firmware; \
+                                pass control_block or opi rtt --elf";
+
+// Scan answer for a corrupt step with the given message
+fn corrupt_with_advice(message: &str) -> WorkerError {
+    corrupt(&format!("{message}{OLD_BLOCK_ADVICE}"))
+}
+
 // Step answer with a block at the given address (one channel)
 fn found(address: u64) -> (super::RttChannels, Option<u64>) {
     (up_only(vec![up_channel(0)]), Some(address))
@@ -995,8 +1004,69 @@ fn two_corrupt_steps_and_no_block_answer_the_first_corrupt_step() {
     steps_answered(&mut session, start, edge, results);
     assert_eq!(
         session.next_attach(start, TWO, Some(edge)),
-        RttNextAttach::Answer(Err(corrupt("first")))
+        RttNextAttach::Answer(Err(corrupt_with_advice("first")))
     );
+}
+
+// The advice leaves what the corrupt step knew of the target state
+#[test]
+fn a_corrupt_answer_keeps_the_target_state_its_step_reported() {
+    let start = Instant::now();
+    let edge = start + HubBounds::rtt_scan_budget();
+    let uncertain = |message: String| WorkerError::Typed {
+        code: opi_protocol::WorkerErrorCode::RttCorrupted,
+        message,
+        target_state_uncertain: opi_protocol::TargetStateKnowledge::Uncertain,
+    };
+    let mut session = ram_subscribe();
+    step_answered(&mut session, start, edge, Err(uncertain("bad id".into())));
+    assert_eq!(
+        session.next_attach(edge, TWO, Some(edge)),
+        RttNextAttach::Answer(Err(uncertain(format!("bad id{OLD_BLOCK_ADVICE}"))))
+    );
+}
+
+// Two blocks: both addresses, then the advice, corrupt step or not
+#[test]
+fn an_ambiguous_answer_names_both_blocks_and_ends_with_the_advice() {
+    let start = Instant::now();
+    let edge = start + HubBounds::rtt_scan_budget();
+    for first in [corrupt("bad id"), not_found()] {
+        let mut session = ram_subscribe();
+        let results = vec![Err(first), Ok(found(0x2001_0100))];
+        steps_answered(&mut session, start, edge, results);
+        let error = step_ended(&mut session, start, edge, Ok(found(0x2400_0100)));
+        assert_eq!(
+            ambiguous_message(&error),
+            format!("RTT control blocks at 0x20010100, 0x24000100{OLD_BLOCK_ADVICE}")
+        );
+    }
+}
+
+// An exact try answers the worker's error as it came (no scan ran)
+#[test]
+fn an_exact_try_answers_its_error_without_the_advice() {
+    let start = Instant::now();
+    let wait_over = start + HubBounds::rtt_exact_wait();
+    let elf = RttScan::Exact { address: ELF_BLOCK };
+    for (mut session, scan, error, at) in [
+        (client_sent_at(start), CLIENT, corrupt("bad id"), start),
+        (client_sent_at(start), CLIENT, not_found(), wait_over),
+        (
+            elf_subscribe(Some(ELF_BLOCK)),
+            elf,
+            corrupt("bad id"),
+            start,
+        ),
+    ] {
+        session.attach_sent(scan, start, RAM);
+        let pass = session.pass_for(1);
+        let answered = session.attach_answered(scan, pass, Err(error.clone()), RAM, at);
+        let super::RttAnswered::Answer(answer) = answered else {
+            panic!("tried again: {error:?}");
+        };
+        assert_eq!(answer, Err(error));
+    }
 }
 
 // A corrupt step and blocks in two regions are ambiguous
@@ -1064,7 +1134,7 @@ fn the_budget_edge_with_only_a_corrupt_step_answers_corrupted() {
     step_answered(&mut session, start, edge, Err(corrupt("bad id")));
     assert_eq!(
         session.next_attach(edge, TWO, Some(edge)),
-        RttNextAttach::Answer(Err(corrupt("bad id")))
+        RttNextAttach::Answer(Err(corrupt_with_advice("bad id")))
     );
 }
 
@@ -1075,9 +1145,17 @@ fn nothing_found_and_nothing_corrupt_answers_not_found() {
     let edge = start + HubBounds::rtt_scan_budget();
     let mut session = ram_subscribe();
     steps_answered(&mut session, start, edge, vec![Err(not_found()); 4]);
+    let message = format!(
+        "no RTT control block in {0} of {0} bytes searched in steps; \
+         pass control_block or opi rtt --elf",
+        4 * STEP
+    );
     assert_eq!(
-        code_of(&session.next_attach(start, TWO, Some(edge))),
-        Some(opi_protocol::WorkerErrorCode::RttNotFound)
+        session.next_attach(start, TWO, Some(edge)),
+        RttNextAttach::Answer(Err(refusal(
+            opi_protocol::WorkerErrorCode::RttNotFound,
+            &message
+        )))
     );
 }
 

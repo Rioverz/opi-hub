@@ -99,6 +99,7 @@ While anyone subscribes, the hub reads the target on every status-poll tick (eve
 
 - An `rtt.read` that waits (`wait_ms`, up to 10 s) holds its connection's next request, so read RTT on its own connection.
 - When the last subscriber leaves, the hub forgets the control block. The next `rtt.subscribe` attaches again and the reply's `epoch` rises.
+- After a flash, a RAM scan can find the old firmware's block and text. Only an exact block address avoids the scan: OPI also scans when the flashed image is not an ELF with the RTT symbol, and when the block of that ELF is not ready within about 4 s. After each finished flash OPI clears the RTT block of the last ELF with the RTT symbol that the same probe worker flashed. A new session, a lost probe or a flash that breaks off partway means a new worker, and it doesn't know the earlier block. Any other old block stays in RAM too, for example from a hex or raw image, a GDB `load` or another tool. A scan goes through RAM in 64 KiB steps and takes the first block in each step, so an old block at a lower address in the same step can keep winning after the new firmware has set up RTT. A broken old block can also hide the new one from the scan. If the scan finds no other block, the error says to pass `control_block` or `opi rtt --elf`. A reader that is already subscribed when the scan meets the broken block gets no hint; it keeps waiting for the block. While another reader is subscribed with a RAM scan, `control_block` or `--elf` at another address is refused until that reader stops. If a clear fails the worker logs it, and the next flash tries again unless the image flashed in between has a block of its own.
 - A target channel in block mode stalls the target while nobody is subscribed.
 
 The session's controller sends bytes to a down channel with `rtt.write`. `channel` defaults to 0, and `data` is base64, 1 to 16384 bytes.
@@ -109,7 +110,7 @@ One write takes only what fits in the target's buffer. `bytes_written` may be le
 
 ## Build from source
 
-You need Git, so Cargo can fetch its pinned git dependencies, and Rust. `rust-toolchain.toml` pins Rust 1.95.0 with clippy and rustfmt; rustup installs it on first use.
+You need Git, so Cargo can fetch its pinned git dependencies, and Rust. `rust-toolchain.toml` pins Rust 1.96.0 with clippy and rustfmt; rustup installs it on first use.
 
 ```console
 $ cargo fetch --locked      # once; the checks run offline

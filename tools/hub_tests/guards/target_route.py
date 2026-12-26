@@ -170,12 +170,19 @@ def adapter_arm_errors(adapter: str, variants: dict[str, str]) -> list[str]:
 
 # Flash arms check safe point before the call that changes target
 # Cancel answered will_stop true must stop it there
-SAFE_POINTS = {"FlashProgram": "loader.commit(", "FlashErase": "erase_reported(",
-               "FlashEraseRange": "erase_reported("}
-# Function in attached.rs holding the body of each flash arm
-FLASH_BODIES = {"FlashProgram": "flash_program", "FlashErase": "flash_erase",
-                "FlashEraseRange": "flash_erase_range"}
-# Shared erase both erase arms end in (never resets either)
+# Write call of each body in attached.rs that has a safe point of its own
+SAFE_POINTS = {"flash_program": "loader.commit(", "flash_erase": "erase_reported(",
+               "flash_erase_all": "erase_all_kept(", "flash_erase_range": "erase_kept("}
+# Functions in attached.rs holding the bodies of each flash command
+# FlashErase takes one of three (main flash, every region, a range)
+FLASH_BODIES = {"FlashProgram": ("flash_program",),
+                "FlashErase": ("flash_erase", "flash_erase_all", "flash_erase_sectors"),
+                "FlashEraseRange": ("flash_erase_range",)}
+# Range erase of a client, writes only through the body it hands over to
+RANGE_ERASE, RANGE_ERASE_BODY = "flash_erase_sectors", "flash_erase_range"
+# Every call in attached.rs that writes flash
+FLASH_WRITE = re.compile(r"\bloader\.commit\(|\berase_(?:reported|kept|all_kept|with_options|all_with_options)\(")
+# Shared erase of the main flash erase (never resets either)
 SHARED_ERASE = "erase_reported"
 # Whole check (a call whose answer is dropped stops no flash)
 SAFE_POINT_CHECK = re.compile(r"if let Some\(stopped\) = running\.safe_point\(\) \{\s*return stopped;\s*\}")
@@ -193,43 +200,50 @@ def function_body(source: str, name: str) -> str | None:
 
 
 def flash_call_errors(adapter: str) -> list[str]:
-    """Each flash arm of execute_attached calls its attached.rs function once
+    """Each flash command of execute_attached calls each of its attached.rs functions once
 
-    Arms are FlashProgram, FlashErase and FlashEraseRange, and no other arm
-    calls any of those functions"""
+    Commands are FlashProgram, FlashErase and FlashEraseRange. Each arm of one
+    calls a function of its own, and no other arm calls any of them"""
+    arms = adapter_arms(adapter, "execute_attached")
     errors = []
-    for names, arm in adapter_arms(adapter, "execute_attached"):
-        for variant, function in FLASH_BODIES.items():
-            calls = len(re.findall(rf"\b{function}\(", arm))
-            if names == {variant} and calls != 1:
+    for variant, functions in FLASH_BODIES.items():
+        own = [arm for names, arm in arms if names == {variant}]
+        others = [arm for names, arm in arms if names != {variant}]
+        calls = {function: re.compile(rf"\b{function}\(") for function in functions}
+        for function, call in calls.items():
+            if sum(len(call.findall(arm)) for arm in own) != 1:
                 errors.append(f"ProbeRsAdapter's {variant} arm does not call {function} once")
-            elif names != {variant} and calls:
+            if any(call.search(arm) for arm in others):
                 errors.append(f"ProbeRsAdapter calls {function} outside its {variant} arm")
+        if not all(any(call.search(arm) for call in calls.values()) for arm in own):
+            errors.append(f"ProbeRsAdapter has a {variant} arm that calls none of {', '.join(functions)}")
     return errors
 
 
 def safe_point_errors(adapter: str, attached: str) -> list[str]:
-    """Flash arms return what running.safe_point() stops with before writing
+    """Flash bodies return what running.safe_point() stops with before writing
 
-    Arms are FlashProgram, FlashErase and FlashEraseRange of execute_attached,
-    their bodies in attached.rs, comments stripped"""
+    Bodies in attached.rs of the FlashProgram, FlashErase and FlashEraseRange
+    arms, comments stripped. The range erase of a client has no safe point of
+    its own, so it only hands over to a body that has one"""
     arms = adapter_arms(adapter, "execute_attached")
-    errors = []
-    for variant, write in SAFE_POINTS.items():
-        if not any(names == {variant} for names, _ in arms):
-            errors.append(f"ProbeRsAdapter has no {variant} arm in execute_attached")
+    errors = [f"ProbeRsAdapter has no {variant} arm in execute_attached"
+              for variant in FLASH_BODIES if not any(names == {variant} for names, _ in arms)]
+    for name in (name for functions in FLASH_BODIES.values() for name in functions):
+        body = function_body(attached, name)
+        if body is None:
+            errors.append(f"{ATTACHED.as_posix()} has no fn {name}")
             continue
-        arm = function_body(attached, FLASH_BODIES[variant])
-        if arm is None:
-            errors.append(f"{ATTACHED.as_posix()} has no fn {FLASH_BODIES[variant]}")
+        if name == RANGE_ERASE:
+            if body.count(f"{RANGE_ERASE_BODY}(") != 1 or FLASH_WRITE.search(body):
+                errors.append(f"{name} does not write through {RANGE_ERASE_BODY} alone")
             continue
-        found, start = SAFE_POINT_CHECK.search(arm), arm.find(write)
-        check = found.start() if found else -1
-        if start < 0:
-            errors.append(f"ProbeRsAdapter's {variant} arm does not call {write}")
-        elif not 0 <= check < start:
-            errors.append(f"ProbeRsAdapter's {variant} arm calls {write} before returning what "
-                          "running.safe_point() stops with")
+        write = SAFE_POINTS[name]
+        found, first = SAFE_POINT_CHECK.search(body), FLASH_WRITE.search(body)
+        if write not in body:
+            errors.append(f"{name} does not call {write}")
+        elif not found or first.start() < found.start():
+            errors.append(f"{name} calls {first.group(0)} before returning what running.safe_point() stops with")
     return errors
 
 
@@ -244,19 +258,17 @@ PROGRAM_RESET_ARM = re.compile(r"match probed\(\|\| loader\.commit\([^)]*\)\) \{
 def program_reset_errors(attached: str) -> list[str]:
     """FlashProgram body resets only in the Ok arm of loader.commit
 
-    Neither erase arm's body nor the shared erase ever resets, comments stripped
+    No erase body nor the shared erase ever resets, comments stripped
     A missing body is reported by safe_point_errors"""
-    program = function_body(attached, FLASH_BODIES["FlashProgram"])
+    program = function_body(attached, "flash_program")
     errors = []
     if program is not None and (program.count(PROGRAM_RESET) != 1 or not PROGRAM_RESET_ARM.search(program)):
         errors.append("ProbeRsAdapter's FlashProgram arm does not reset the core once, only when "
                       "loader.commit returns Ok")
-    erases = {f"{variant} arm": FLASH_BODIES[variant] for variant in ("FlashErase", "FlashEraseRange")}
-    erases["shared erase"] = SHARED_ERASE
-    for label, name in erases.items():
+    for name in (*FLASH_BODIES["FlashErase"], *FLASH_BODIES["FlashEraseRange"], SHARED_ERASE):
         body = function_body(attached, name)
         if body is not None and PROGRAM_RESET in body:
-            errors.append(f"ProbeRsAdapter's {label} resets the core")
+            errors.append(f"{name} resets the core")
     return errors
 
 
@@ -332,8 +344,15 @@ def adapter_arm_mutants(adapter: str, attached: str) -> list[tuple[str, Path, st
     no_program_check = replaced_once(attached, check + "    let options", "    let options")
     erase_call = "    erase_reported(session, running, &ranges)"
     no_erase_check = replaced_once(attached, check + erase_call, erase_call)
-    range_call = "    erase_reported(session, running, &[range])"
-    no_range_erase_check = replaced_once(attached, check + range_call, range_call)
+    full_call = "    erase_all_kept("
+    no_full_erase_check = replaced_once(attached, check + full_call, full_call)
+    range_next = "    // Reports count whole sectors"
+    no_range_erase_check = replaced_once(attached, check + range_next, range_next)
+    own_range_erase = replaced_once(attached, "flash_erase_range(session, running, start, length, restore)",
+                                    "erase_reported(session, running, &[start..end])")
+    swapped_erase = replaced_once(adapter, "flash_erase_all(session, running)", "flash_erase(session, running)")
+    bare_erase = replaced_once(adapter, "=> flash_erase_sectors(session, running, range, restore_unwritten)",
+                               "=> erase_reply()")
     dropped = "    let _ = running.safe_point();\n"
     dropped_program_check = replaced_once(attached, check + "    let options",
                                           dropped + "    let options")
@@ -348,20 +367,26 @@ def adapter_arm_mutants(adapter: str, attached: str) -> list[tuple[str, Path, st
     reset_first = replaced_once(no_reset, "    let options",
                                 "    reset_after_program(session, ResetAfterProgram::Run, None, None, WorkerReply::Ack { stop_reason: None });\n"
                                 "    let options")
-    erase_reset = replaced_once(attached, "    let erased",
-                                "    reset_after_program(session, ResetAfterProgram::Run, None, None, WorkerReply::Ack { stop_reason: None });\n"
-                                "    let erased")
+    reset = "    reset_after_program(session, ResetAfterProgram::Run, None, None, WorkerReply::Ack { stop_reason: None });\n"
+    shared_next = "    // One range erased by probe-rs"
+    erase_reset = replaced_once(attached, shared_next, reset + shared_next)
+    full_erase_reset = replaced_once(attached, full_call, reset + full_call)
     return [("the halt arm folded into the runtime-handled arm", AUTHORIZED, shared),
             ("the halt arm commented out", AUTHORIZED, commented),
             ("read_memory answered unsupported_operation", AUTHORIZED, refused),
             ("the program's safe point removed", ATTACHED, no_program_check),
             ("the erase's safe point removed", ATTACHED, no_erase_check),
+            ("the full erase's safe point removed", ATTACHED, no_full_erase_check),
             ("the range erase's safe point removed", ATTACHED, no_range_erase_check),
+            ("the client's range erase past the safe point", ATTACHED, own_range_erase),
+            ("the full erase answered by the main flash erase", AUTHORIZED, swapped_erase),
+            ("the client's range erase arm without its call", AUTHORIZED, bare_erase),
             ("the program's safe point answer dropped", ATTACHED, dropped_program_check),
             ("the program's reset removed", ATTACHED, no_reset),
             ("the program's reset on a failed commit too", ATTACHED, reset_on_failure),
             ("the program's reset before the write", ATTACHED, reset_first),
-            ("a reset after the erase", ATTACHED, erase_reset)]
+            ("a reset before the erase", ATTACHED, erase_reset),
+            ("a reset before the full erase", ATTACHED, full_erase_reset)]
 
 
 def reachability_self_test() -> int:
