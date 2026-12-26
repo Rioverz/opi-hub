@@ -61,6 +61,23 @@ class HubContractTests(unittest.TestCase):
         self.assertIs(validate_contract.Err, hub_contract.Err)
 
 
+class ConnectCaseTests(unittest.TestCase):
+    def test_a_security_rule_without_a_refusing_case_is_named(self) -> None:
+        generator = validate_contract._build_contract()
+        cases = generator.build_connect_cases()
+        generator.check_connect_cases(cases)
+        for rule in [rule for rule, security, _ in generator.CONNECT_RULES if security]:
+            left = []
+            for case in cases:
+                rules = [name for name in case["rules"]
+                         if name != rule or case["expect"]["outcome"] != "refuse"]
+                if rules:
+                    left.append({**case, "rules": rules})
+            with self.subTest(rule=rule), self.assertRaisesRegex(
+                    generator.ContractError, f"connect rule {rule}: no case proves it"):
+                generator.check_connect_cases(left)
+
+
 PROVENANCE = Path(__file__).resolve().parents[2] / "provenance" / "PROVENANCE.md"
 
 

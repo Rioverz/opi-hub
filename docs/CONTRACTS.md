@@ -51,7 +51,8 @@ Contract, within 1.x:
   loss").
 - **Session files:** the folder, file names, header `format` and reader rules in section 10.
 - **opi-hub discovery and connection:** the default address or socket, the Origin policy, the discovery file, and how a
-  client finds or starts the hub (today: `opi-cli/docs/configuration.md`, "Which hub" and "Auto-start").
+  client finds or starts the hub (today: `opi-cli/docs/configuration.md`, "Which hub" and "Auto-start"). What a client
+  checks before it sends its token is in section 11.
 - **GDB server:** the supported packets and their observable meanings.
 - **Values the debug engine owns:** target names, the user-target YAML schema, register names, which probes it
   detects, and the USB facts it reports for a probe (its serial text and interface number).
@@ -269,6 +270,7 @@ lands, the written specification and its independent check are the manual semant
 |---|---|---|
 | opi-hub/OpenRPC methods, params, results, events, error codes and names, reason rows and actions | [tools/build_contract.py](../tools/build_contract.py) | generated OpenRPC, schemas and fixtures under `contracts/` (deterministic copies) |
 | Worker IPC machine shapes and version | [tools/build_contract.py](../tools/build_contract.py) | the API, JSON-RPC and worker IPC literals in `crates/opi-protocol/src/version.rs` are duplicated in `tools/build_contract.py`, and `tools/validate_contract.py` compares all three |
+| Connect rules of a client and their cases | [tools/build_contract.py](../tools/build_contract.py) | generated `contracts/connect.json` and the tables in section 11 |
 | Non-schema semantics, invariants and rationale | the public page that states it, one page per value; other pages link to it. [ERRORS.md](ERRORS.md) for error meaning; for timing, the row below | none |
 | Timing values and side effects | the implementation; the public form is the budgets `hub.negotiate` reports | budgets reported by `hub.negotiate`. Undocumented timing behaviour is not contract merely by existing in code |
 | CLI machine surface | the released CLI baseline | CLI source definitions generate or are checked against it |
@@ -544,3 +546,200 @@ entry in section 1.
 
 Consequence: moving files into subfolders (for example by date) later is a breaking change, because current readers
 list the folder flat. Later log discovery or export goes through the hub (deferred).
+
+## 11. Connect rules
+
+The owner token gives full use of the hub, so a client has to know that it talks to the hub before it sends the
+token. `contracts/connect.json` holds the rules below with cases a client can run as tests; opi-client runs them too.
+
+**Files.** A running hub keeps two JSON files in its run folder ([glossary.md](glossary.md), "hub data folder",
+says where that is):
+- `endpoint.json`: `endpoint` is the hub's `wss://` URL. `pid`, `api_version` and `started_at_ms` (Unix time in ms)
+  describe the running hub. A client refuses a file that is not JSON or lacks one of the four, and does not connect.
+  The file is damaged then, which does not mean that no hub runs.
+- `access.key`: `token` is the owner token, `cert` is the hub's certificate as PEM text.
+
+Ignore members you do not know. Both files change when the hub starts again.
+
+**Order of a connect.**
+1. Check the run folder and the folders above it. Read `endpoint.json`, then `access.key`. A client that was given a
+   URL and a key file checks and reads that key file instead. One that was given only a URL can take `access.key` from
+   the run folder, with the same checks, and leave out `endpoint.json`.
+2. Open the TLS connection. The URL must carry a port. Take only a listener that proves the key in the key file. Do not
+   rely on the names, dates or issuer of its certificate.
+3. Send the WebSocket upgrade request with `Authorization: Bearer <token>`, then call `hub.negotiate`.
+
+If the listener proves another key, or the hub answers the upgrade with 401, the hub may have started again. Read
+the files once more and try once more, with every check again. Then give up and say which of the two it was.
+A refused TCP connect is not retried: no hub is listening there.
+
+Give the connect a time limit, from the TCP connect to the answer to the upgrade. Another program on the hub's old
+port may take the connection and never answer.
+
+**Key.** Two ways of checking the key are fine: compare the public key of the listener's certificate with the one in
+`cert`, or trust exactly the certificate in `cert`, in a trust store that holds nothing else. Some TLS libraries add the
+system's CAs by default. A client that trusts the exact certificate reads the key file again on each connect, so it
+never holds an old one. The hub's certificate is self-signed, has no host name or address in it and ends 9999-12-31, so
+a client checks neither name nor date.
+
+**Saved keys.** opi-client has a second way to connect with a key file: the user saves the hub's key once, and from then
+on the saved key counts, not the certificate in the file. In that mode it also takes a key file of another account. The
+rules and cases here do not cover it.
+
+**Host.** The `Host` header is `127.0.0.1`, `localhost` or the address the hub is bound to, always with the hub's port.
+Anything else is refused with 403. A client that connects to the URL in `endpoint.json` sends the right one.
+
+**Origin.** Send no `Origin` header. The hub refuses one it was not told to allow with 403, before it looks at `Host`.
+Some WebSocket libraries may add the header by themselves, so check yours.
+
+**Timing today.** The hub pings every 15 s and closes a connection it has heard nothing from for 60 s. A client that
+keeps reading answers the pings and stays connected. The hub drops a connection whose TLS handshake and upgrade take
+over 2 s. These values may change (section 6, timing).
+
+**Systems.** The key, token and TLS rules hold on every system. The folder and file rules below, and all the cases, are
+for Linux only. They look at owner and mode, and on macOS and other Unix systems an access list can let another account
+in without the mode showing it. The hub and opi-client do not work there. The Windows folder and file rules are not
+written yet. What opi-client does there today: it reads the access lists of the run folder, its files and the folders
+above, takes SYSTEM or Administrators as an owner like this account, and refuses a volume that keeps no access lists.
+A Windows client that skips these checks cannot know whether another account can read or replace its key file.
+Passing every case says nothing about a client's folder and file checks on any system but Linux.
+
+**Running a case.** Each case in `contracts/connect.json` is one connect:
+- `layout` is made in order inside a new private folder; every `path` and `to` is below that folder. Join both with that
+  folder first, so that a link's `to` is an absolute path. `kind` is `folder`, `file`, `link` (symbolic) or `hard_link`.
+  The two links have a `to` and no `mode`. Set each `mode` after creation, so the umask does not change it. A `content`
+  object is written as JSON, a string as it is; either is the whole file.
+- `"owner": "other"` is a folder of another account, left empty because the refusal comes first. Without the rights to
+  make one, use a folder root owns, such as `/usr`, as the run folder: root is another account here too. `/usr` would be
+  refused for other reasons too, so this case proves the owner check only when it runs as root.
+- `client` is what the client is given: a `run_folder`, or a `url` with a `key_file`.
+- `server` is the listener: the highest TLS version it speaks, the certificate it sends (`cert`) and whose private key
+  it signs the handshake with (`signer`). `hub` is the one in the key file. When the two differ, the listener sends a
+  certificate it does not hold the key of. Some TLS libraries refuse to load such a pair, Python's `ssl` among them.
+  Make that listener with one that takes it, such as rustls with its own certificate resolver. If you cannot, count
+  `server_replays_hub_cert` as not run, never as passed: no other case catches a client that compares the certificate
+  but not the handshake signature. The listener accepts the upgrade only with `Authorization: Bearer <token>`, and
+  answers a request that has an `Origin` header with 403. When `server` is null, nothing listens at `<address>`.
+- `<url>`, `<address>`, `<token>`, `<hub cert>` and `<other cert>` stand for values the test makes. They can be part of
+  a string. `<url>` is `wss://<address>`, and `<address>` is the listener's host and port. Make both certificates as the
+  hub does: self-signed, with a P-256 key, no host name or address, and 9999-12-31 as the end date.
+- `expect` is the result. `connect` means that the listener took the upgrade and accepted `hub.negotiate`, and the
+  client has a working connection. `reason` names the cause; a client may report it in its own form. `server_gets` is
+  the most the listener saw, retry included.
+
+These checks have no case. A client can miss them and still pass every case:
+- a client that trusts the system's CAs as well as `cert`. A case would need a certificate from a CA that the machine
+  trusts;
+- a file, a folder above or a link on the way that another account owns (only root can set that up);
+- the group rule for folders above, because the result would change with the groups of the machine. It does not see
+  another account that has the same primary group;
+- an access list on a folder above. Its mask shows as the group bits of the mode, so the group rule can let in an
+  account the list names. opi-client does not see that either;
+- a path with more than 40 links, or with `..` after a link;
+- a link with a relative target, which starts at the folder that holds the link;
+- a run folder path that ends in `/` or `/.`;
+- a pipe or device in place of a file, where a client that opens it may hang, or a file in place of the run folder;
+- a file swapped between the check of its path and the open;
+- a URL with the run folder, where `endpoint.json` is not read;
+- a URL without a port;
+- the order of the two reads, `endpoint.json` before `access.key`;
+- members a client does not know, in either file;
+- an `endpoint.json` that is not JSON or lacks one of its four members;
+- a key file with no `token` or no certificate;
+- an error that shows what is in the key file;
+- a token sent as TLS early data;
+- the `Host` header, which the listener of a case does not check;
+- the time limit of a connect;
+- the second read and one retry after a 401 or another key, and giving up after that;
+- a retry after a refused TCP connect;
+- answers to the hub's pings, and the close after 60 s without one.
+
+`format` is 1. The rules of section 3 apply to this file: a new case or reason is an addition, a changed outcome of a
+case is breaking. A change a case runner cannot ignore, such as a new `kind`, `client` form or placeholder, raises
+`format`.
+
+<!-- generated: connect rules, tools/build_contract.py -->
+
+| Rule | Security | What a client does |
+|---|---|---|
+| `run_folder` | yes | The run folder is a real folder, not a link. This account owns it and no other account has any right on it (no group or other bit set in the mode, such as `0700`; the other bits do not matter). Check the owner before the mode. Remove a trailing `/` or `/.` from the path first: with one, the system follows the link. |
+| `folders_above` | yes | This account or root owns every folder above the run folder or key file, and no other account may write in it unless its sticky bit is set. Follow a link on the way only when this account or root owns both the link and the folder that holds it, and no other account may write in that folder, sticky bit or not. The folders on the path of a link's target count too. Resolve `..` by opening the real parent, not by cutting it from the path text. `/` itself needs the check only when a link on the way sits in it or a `..` leads back to it. Refuse a path with more than 40 links. The account's primary group does not count as another account here when it lists no other member. |
+| `private_files` | yes | `endpoint.json` and `access.key` are plain files with one hard link. This account owns them and no other account has any right on them (no group or other bit set in the mode, such as `0600`; the other bits do not matter). Check the path first and open only a plain file, without following a link and without blocking (`O_NONBLOCK`): the open of a pipe can wait forever. Then check the opened file too. Refuse when `access.key` is missing. |
+| `key_file_by_path` | yes | A key file the user names by path passes the same file checks, the owner included. Other accounts may read the folders above it. |
+| `key_file_content` | yes | The key file is a JSON object with a `token` and one certificate in `cert`. The token has no control character other than tab (no byte below 0x20 except tab, and no 0x7f): a line break could add lines to the upgrade request. Ignore members you do not know. Refuse any other content, and do not show it. |
+| `no_hub` | no | When the client was given no URL and the run folder is not there or has no `endpoint.json`, or when the TCP connect to the endpoint is refused, no hub is running there. Report that, and do not retry the connect. A TCP connect that times out is a timeout, not this. |
+| `pinned_key` | yes | The listener proves in the TLS handshake that it holds the private key of the certificate in the key file. Trust that certificate and no other, not the system's CAs either: a listener with a certificate from one of them would get the token. Check the handshake signature, not only the certificate: anyone who can connect to the hub gets a copy of it. |
+| `token_after_pin` | yes | The token goes out only after that proof, in the upgrade request, never as TLS early data. |
+| `tls_1_3` | yes | The connection uses TLS 1.3 or later. Do not fall back to an older version or to a plain connection, not even for a URL that starts with `ws://`. A `ws://` URL still means a TLS 1.3 connect to its address; the scheme never lowers the connection. |
+
+| Case | Rule it proves | Outcome | Server gets |
+|---|---|---|---|
+| `run_folder` | `run_folder` | connect | `token` |
+| `run_folder_readable_by_group` | `run_folder` | refuse, `readable_by_other` | `nothing` |
+| `run_folder_writable_by_group` | `run_folder` | refuse, `writable_by_other` | `nothing` |
+| `run_folder_readable_by_others` | `run_folder` | refuse, `readable_by_other` | `nothing` |
+| `run_folder_writable_by_others` | `run_folder` | refuse, `writable_by_other` | `nothing` |
+| `run_folder_searchable_by_others` | `run_folder` | refuse, `readable_by_other` | `nothing` |
+| `run_folder_is_a_link` | `run_folder` | refuse, `link` | `nothing` |
+| `run_folder_of_another_account` | `run_folder` | refuse, `writable_by_other` | `nothing` |
+| `parent_writable_by_others` | `folders_above` | refuse, `writable_by_other` | `nothing` |
+| `run_folder_in_sticky_folder` | `folders_above` | connect | `token` |
+| `path_link_in_shared_folder` | `folders_above` | refuse, `link` | `nothing` |
+| `path_link_into_open_folder` | `folders_above` | refuse, `writable_by_other` | `nothing` |
+| `path_link_to_follow` | `folders_above` | connect | `token` |
+| `access_key_readable_by_group` | `private_files` | refuse, `readable_by_other` | `nothing` |
+| `access_key_writable_by_group` | `private_files` | refuse, `writable_by_other` | `nothing` |
+| `access_key_readable_by_others` | `private_files` | refuse, `readable_by_other` | `nothing` |
+| `access_key_writable_by_others` | `private_files` | refuse, `writable_by_other` | `nothing` |
+| `access_key_is_a_link` | `private_files` | refuse, `link` | `nothing` |
+| `access_key_second_hard_link` | `private_files` | refuse, `link` | `nothing` |
+| `access_key_is_a_folder` | `private_files` | refuse, `not_plain_file` | `nothing` |
+| `access_key_missing` | `private_files` | refuse, `missing` | `nothing` |
+| `endpoint_missing` | `no_hub` | refuse, `no_hub` | `nothing` |
+| `endpoint_readable_by_group` | `private_files` | refuse, `readable_by_other` | `nothing` |
+| `endpoint_writable_by_group` | `private_files` | refuse, `writable_by_other` | `nothing` |
+| `endpoint_readable_by_others` | `private_files` | refuse, `readable_by_other` | `nothing` |
+| `endpoint_writable_by_others` | `private_files` | refuse, `writable_by_other` | `nothing` |
+| `endpoint_is_a_link` | `private_files` | refuse, `link` | `nothing` |
+| `endpoint_second_hard_link` | `private_files` | refuse, `link` | `nothing` |
+| `endpoint_is_a_folder` | `private_files` | refuse, `not_plain_file` | `nothing` |
+| `url_and_key_file` | `key_file_by_path` | connect | `token` |
+| `key_file_readable_by_group` | `key_file_by_path` | refuse, `readable_by_other` | `nothing` |
+| `key_file_writable_by_group` | `key_file_by_path` | refuse, `writable_by_other` | `nothing` |
+| `key_file_readable_by_others` | `key_file_by_path` | refuse, `readable_by_other` | `nothing` |
+| `key_file_writable_by_others` | `key_file_by_path` | refuse, `writable_by_other` | `nothing` |
+| `key_file_below_open_folder` | `folders_above`, `key_file_by_path` | refuse, `writable_by_other` | `nothing` |
+| `key_file_is_a_link` | `key_file_by_path` | refuse, `link` | `nothing` |
+| `key_file_second_hard_link` | `key_file_by_path` | refuse, `link` | `nothing` |
+| `key_file_is_a_folder` | `key_file_by_path` | refuse, `not_plain_file` | `nothing` |
+| `key_file_missing` | `key_file_by_path` | refuse, `missing` | `nothing` |
+| `key_file_not_json` | `key_file_content` | refuse, `not_a_key_file` | `nothing` |
+| `access_key_not_json` | `key_file_content` | refuse, `not_a_key_file` | `nothing` |
+| `access_key_two_certificates` | `key_file_content` | refuse, `not_a_key_file` | `nothing` |
+| `access_key_token_with_line_break` | `key_file_content` | refuse, `not_a_key_file` | `nothing` |
+| `run_folder_missing` | `no_hub` | refuse, `no_hub` | `nothing` |
+| `nothing_listening` | `no_hub` | refuse, `no_hub` | `nothing` |
+| `server_with_another_key` | `pinned_key`, `token_after_pin` | refuse, `not_the_hub` | `hello` |
+| `server_replays_hub_cert` | `pinned_key`, `token_after_pin` | refuse, `not_the_hub` | `hello` |
+| `server_tls_1_2_only` | `tls_1_3` | refuse, `no_secure_connection` | `hello` |
+| `url_with_ws_scheme` | `tls_1_3` | connect | `token` |
+
+| Reason | Meaning |
+|---|---|
+| `readable_by_other` | another account may read, or enter, the folder or file |
+| `writable_by_other` | another account owns, or may write, the folder or file |
+| `link` | a symbolic link, or a file with a second hard link |
+| `not_plain_file` | a folder, pipe or device where a file belongs |
+| `missing` | `access.key` or the key file the user named is not there |
+| `not_a_key_file` | the content is not an access key record |
+| `no_hub` | no run folder or no `endpoint.json` in it, or the endpoint refuses the TCP connect |
+| `not_the_hub` | the listener did not prove the key in the key file |
+| `no_secure_connection` | no TLS 1.3 connection came about |
+
+| Server gets | Meaning |
+|---|---|
+| `nothing` | no connection |
+| `hello` | one or more TLS hellos, never a request or a token |
+| `token` | the upgrade request with the token |
+
+<!-- end generated: connect rules -->

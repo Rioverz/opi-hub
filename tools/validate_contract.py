@@ -564,7 +564,8 @@ def check_deterministic():
         bc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(bc)
         mismatches = []
-        renders = {CONTRACTS / "openrpc.json": bc.build_openrpc()}
+        renders = {CONTRACTS / "openrpc.json": bc.build_openrpc(),
+                   CONTRACTS / "connect.json": bc.build_connect()}
         for fn, sch in bc.build_standalone_schemas().items():
             renders[SCHEMAS / fn] = sch
         for nm, msg in bc.build_fixtures().items():
@@ -582,6 +583,10 @@ def check_deterministic():
             mismatches.append("docs/ERRORS.md (missing)")
         elif check_errors_md(bc, errors_md.read_text(encoding="utf-8")):
             mismatches.append("docs/ERRORS.md")
+        contracts_md = ROOT / "docs" / "CONTRACTS.md"
+        if _block_is_stale(bc, bc.render_contracts_md,
+                           contracts_md.read_text(encoding="utf-8")):
+            mismatches.append("docs/CONTRACTS.md")
         # Orphan detection (generated file no longer produced is stale)
         expected = set(renders)
         for d, pat in ((FIXTURES, "*.json"), (SCHEMAS, "*.json")):
@@ -597,8 +602,12 @@ def check_errors_md(bc, text):
     """True when the generated error table in ERRORS.md is stale
 
     A missing, doubled or misordered marker raises Err, text outside is not compared"""
+    return _block_is_stale(bc, bc.render_errors_md, text)
+
+
+def _block_is_stale(bc, render, text):
     try:
-        return bc.render_errors_md(text) != text
+        return render(text) != text
     except bc.ContractError as error:
         raise Err(str(error)) from error
 
