@@ -375,6 +375,8 @@ ASSERTIONS: tuple[Assertion, ...] = (
               ('opi-hub/stop_signal::a_sigterm_stops_the_hub_in_order_and_logs_the_signal',
                'opi-hub/stop_signal::the_tool_stop_wait_covers_the_hub_stop_bound', 'case:sigterm-stop'),
               'minutes', 'mock-host-linux'),
+    Assertion('hub.lifecycle.ctrl-break-stop', 'lifecycle', 'mock', ('windows',), 'workspace-suite', 'named-tests-ok',
+              ('case:ctrl-break-stop',), 'minutes', 'mock-host-windows'),
     Assertion('hub.lifecycle.signal-by-name', 'lifecycle', 'mock', ('linux',), 'linux-suite', 'named-tests-ok',
               ('opi-spawn::tests::a_term_sent_by_name_ends_a_waiting_child_by_signal_15',
                'opi-spawn::tests::an_int_sent_by_name_ends_a_waiting_child_by_signal_2',

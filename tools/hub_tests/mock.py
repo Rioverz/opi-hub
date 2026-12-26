@@ -51,9 +51,12 @@ LINUX_SUITE_HOSTS = "the Linux suite runs on a Linux host or in CI (linux-suite 
 # Whole-suite run extras besides cargo test
 # Focused run runs only what its assertions name (case:name, identity)
 SUITE_STEPS = frozenset({"readiness-smoke", "discovery-before-ready", "startup-failures", "identity",
-                         "sigint-stop", "sigterm-stop", "state-lock", "two-shutdowns"})
+                         "sigint-stop", "sigterm-stop", "state-lock", "two-shutdowns",
+                         "ctrl-break-stop"})
 # Steps a Windows run leaves out
 POSIX_STEPS = frozenset({"sigint-stop", "sigterm-stop", "state-lock"})
+# Steps only a Windows run takes
+WINDOWS_STEPS = frozenset({"ctrl-break-stop"})
 # Running hub start order (READY wait, stop wait once asked)
 READY_TIMEOUT_S = 30
 STOP_TIMEOUT_S = 10
@@ -323,10 +326,10 @@ def _start_until_ready(hub: str, env: dict[str, str]):
             return hub_process, match.group(1), output, reader
 
 
-def _stopped_errors(hub_process, data_dir: Path, how: str, logged: str | None = None) -> list[str]:
+def _stopped_errors(hub_process, data_dir: Path, how: str, *logged: str) -> list[str]:
     """What is wrong once the hub was asked to stop: it must exit 0 within
     STOP_TIMEOUT_S and leave the clean-exit state with one stop line, and
-    a line matching logged when that is given"""
+    a line matching each of logged"""
     try:
         hub_process.wait(timeout=STOP_TIMEOUT_S)
     except subprocess.TimeoutExpired:
@@ -338,13 +341,13 @@ def _stopped_errors(hub_process, data_dir: Path, how: str, logged: str | None = 
     stops = sum(1 for line in lines if re.fullmatch(r"\d+ opi-hub: stopped", line))
     if stops > 1:
         errors.append(f"{stops} stop lines in {log}, expected one")
-    if logged and not any(re.fullmatch(logged, line) for line in lines):
-        errors.append(f"no line matching {logged} in {log}")
+    errors += [f"no line matching {wanted} in {log}" for wanted in logged
+               if not any(re.fullmatch(wanted, line) for line in lines)]
     return errors
 
 
 def _stopped_case(hub: str, smoke_env: dict[str, str], name: str, stop,
-                  logged: str | None = None) -> list[str]:
+                  *logged: str) -> list[str]:
     """Run a hub to READY, stop it with stop(process, endpoint, data_dir)
     (which returns its own errors) and check the clean exit and logged"""
     data_dir = _case_folder(f"hub-{name}")
@@ -352,7 +355,7 @@ def _stopped_case(hub: str, smoke_env: dict[str, str], name: str, stop,
     try:
         if endpoint is None:
             return [f"no READY within {READY_TIMEOUT_S} s: {' | '.join(output)[-300:]}"]
-        errors = stop(hub_process, endpoint, data_dir) + _stopped_errors(hub_process, data_dir, name, logged)
+        errors = stop(hub_process, endpoint, data_dir) + _stopped_errors(hub_process, data_dir, name, *logged)
         # The log is deleted with the folder below
         if errors:
             print(f"hub.log of {name}:", *_hub_log(data_dir)[1], sep="\n")
@@ -385,6 +388,71 @@ def sigterm_stop(hub: str, smoke_env: dict[str, str]) -> list[str]:
     state as Ctrl-C, and the hub log names the signal"""
     return _stopped_case(hub, smoke_env, "sigterm-stop", _signal_stop(signal.SIGTERM),
                          r"\d+ opi-hub: stop signal: SIGTERM")
+
+
+# Runs break_with_worker on its arguments, errors on the last line
+BREAK_CASE = ("import json, sys; from hub_tests import mock; "
+              "print(json.dumps(mock.break_with_worker(*sys.argv[1:])))")
+
+
+def ctrl_break_stop(hub: str, smoke_env: dict[str, str]) -> list[str]:
+    """Windows only: Ctrl-Break in the console of a hub with a running worker
+    stops the hub, and the hub stops the worker
+
+    Every process of a console gets its Ctrl-Break, so the case runs in a
+    Python with a hidden console of its own"""
+    folder = Path(os.path.abspath(_case_folder("hub-ctrl-break")))
+    shutil.rmtree(folder, ignore_errors=True)
+    try:
+        ran = subprocess.run(
+            [sys.executable, "-c", BREAK_CASE, hub, str(worker_path(spawn_boundary.TARGET)), str(folder)],
+            cwd=TOOLS, env=smoke_env, text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, check=False, timeout=READY_TIMEOUT_S + 3 * STOP_TIMEOUT_S,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        *said, last = ran.stdout.splitlines() or [""]
+        print(*said, sep="\n")
+        return json.loads(last) if ran.returncode == 0 else [f"the case exited {ran.returncode}: {last}"]
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def break_with_worker(hub: str, worker: str, folder: str) -> list[str]:
+    """ctrl_break_stop inside its own console
+
+    The hub starts only the worker beside it, so a copy of the hub gets the
+    scripted worker under that name. slow-exit ends 1.5 s after the hub's
+    shutdown command and then writes the exit marker, which a worker ended by
+    the Ctrl-Break never does"""
+    global hub_case_root
+    hub_case_root = Path(folder)
+    signal.signal(signal.SIGBREAK, signal.SIG_IGN)
+    programs_dir = hub_case_root / "programs"
+    programs_dir.mkdir(parents=True)
+    marker = hub_case_root / "worker-exit"
+    hub_copy = shutil.copy2(hub, programs_dir)
+    shutil.copy2(worker, programs_dir / Path(worker).name.replace("scripted", "probe-rs"))
+    (programs_dir / "opi-scripted-worker.args").write_text(f"slow-exit\n--exit-marker\n{marker}\n", encoding="utf-8")
+    clients = []
+
+    def stop(_hub_process, endpoint: str, data_dir: Path) -> list[str]:
+        client = hub_ws.connect(endpoint, data_dir / hub_ws.ACCESS_KEY_FILE)
+        clients.append(client)
+        attached = client.call("session.attach", {"probe": "scripted-probe"})
+        if "result" not in attached:
+            return [f"session.attach answered {attached}"]
+        os.kill(0, signal.CTRL_BREAK_EVENT)
+        return []
+    try:
+        errors = _stopped_case(str(hub_copy), dict(os.environ), "ctrl-break-stop", stop,
+                               r"\d+ opi-hub: stop signal: Ctrl-Break",
+                               r"\d+ stop: worker generation 1 released after .*")
+    finally:
+        for client in clients:
+            client.close()
+    if not marker.exists():
+        errors.append("the worker ended before the hub stopped it")
+    return errors
 
 
 def state_lock(hub: str, smoke_env: dict[str, str]) -> list[str]:
@@ -748,6 +816,12 @@ def workspace_suite(*, linux: bool, focus: list | None = None, group: str | None
                 result.cases["sigterm-stop"] = Case(not errors, "; ".join(errors))
             except (OSError, subprocess.SubprocessError) as failure:
                 result.cases["sigterm-stop"] = Case(False, str(failure)[:300])
+        if "ctrl-break-stop" in steps and host_os() == "windows":
+            try:
+                errors = ctrl_break_stop(hub, smoke_env)
+                result.cases["ctrl-break-stop"] = Case(not errors, "; ".join(errors))
+            except (OSError, ValueError, subprocess.SubprocessError) as failure:
+                result.cases["ctrl-break-stop"] = Case(False, str(failure)[:300])
         if "state-lock" in steps and host_os() != "windows":
             try:
                 errors = state_lock(hub, smoke_env)
