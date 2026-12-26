@@ -26,6 +26,8 @@ use crate::client::connect;
 use crate::reader::ended;
 use crate::{BoundsSource, Client, ClientError, Event, Events, FallbackWhy, Options};
 
+#[cfg(all(test, target_os = "linux"))]
+mod connect_cases;
 #[cfg(test)]
 mod pinned;
 #[cfg(test)]

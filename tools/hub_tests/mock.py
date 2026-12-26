@@ -326,10 +326,10 @@ def _start_until_ready(hub: str, env: dict[str, str]):
             return hub_process, match.group(1), output, reader
 
 
-def _stopped_errors(hub_process, data_dir: Path, how: str, logged: str | None = None) -> list[str]:
+def _stopped_errors(hub_process, data_dir: Path, how: str, *logged: str) -> list[str]:
     """What is wrong once the hub was asked to stop: it must exit 0 within
     STOP_TIMEOUT_S and leave the clean-exit state with one stop line, and
-    a line matching logged when that is given"""
+    a line matching each of logged"""
     try:
         hub_process.wait(timeout=STOP_TIMEOUT_S)
     except subprocess.TimeoutExpired:
@@ -341,13 +341,13 @@ def _stopped_errors(hub_process, data_dir: Path, how: str, logged: str | None = 
     stops = sum(1 for line in lines if re.fullmatch(r"\d+ opi-hub: stopped", line))
     if stops > 1:
         errors.append(f"{stops} stop lines in {log}, expected one")
-    if logged and not any(re.fullmatch(logged, line) for line in lines):
-        errors.append(f"no line matching {logged} in {log}")
+    errors += [f"no line matching {wanted} in {log}" for wanted in logged
+               if not any(re.fullmatch(wanted, line) for line in lines)]
     return errors
 
 
 def _stopped_case(hub: str, smoke_env: dict[str, str], name: str, stop,
-                  logged: str | None = None) -> list[str]:
+                  *logged: str) -> list[str]:
     """Run a hub to READY, stop it with stop(process, endpoint, data_dir)
     (which returns its own errors) and check the clean exit and logged"""
     data_dir = _case_folder(f"hub-{name}")
@@ -355,7 +355,7 @@ def _stopped_case(hub: str, smoke_env: dict[str, str], name: str, stop,
     try:
         if endpoint is None:
             return [f"no READY within {READY_TIMEOUT_S} s: {' | '.join(output)[-300:]}"]
-        errors = stop(hub_process, endpoint, data_dir) + _stopped_errors(hub_process, data_dir, name, logged)
+        errors = stop(hub_process, endpoint, data_dir) + _stopped_errors(hub_process, data_dir, name, *logged)
         # The log is deleted with the folder below
         if errors:
             print(f"hub.log of {name}:", *_hub_log(data_dir)[1], sep="\n")
@@ -390,7 +390,7 @@ def sigterm_stop(hub: str, smoke_env: dict[str, str]) -> list[str]:
                          r"\d+ opi-hub: stop signal: SIGTERM")
 
 
-# Runs break_with_worker with the arguments after it, its errors on the last line
+# Runs break_with_worker on its arguments, errors on the last line
 BREAK_CASE = ("import json, sys; from hub_tests import mock; "
               "print(json.dumps(mock.break_with_worker(*sys.argv[1:])))")
 
@@ -445,7 +445,8 @@ def break_with_worker(hub: str, worker: str, folder: str) -> list[str]:
         return []
     try:
         errors = _stopped_case(str(hub_copy), dict(os.environ), "ctrl-break-stop", stop,
-                               r"\d+ opi-hub: stop signal: Ctrl-Break")
+                               r"\d+ opi-hub: stop signal: Ctrl-Break",
+                               r"\d+ stop: worker generation 1 released after .*")
     finally:
         for client in clients:
             client.close()

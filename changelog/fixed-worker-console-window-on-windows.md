@@ -1,0 +1,1 @@
+On Windows, workers no longer share the hub's console. When you stop a hub in a terminal with Ctrl+Break, the workers no longer get the key press too, so the hub can stop them in order. When you close the terminal window, a running flash is no longer cut: it goes on until it ends, and the probe stays in use until then.

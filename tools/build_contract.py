@@ -9,6 +9,9 @@ and docs/CONTRACTS.md governs policy, precedence and compatibility. It emits, by
                                    worker-ipc, version negotiation)
   contracts/fixtures/*.json       golden request/response/notification/error
                                    and worker-IPC fixtures
+  contracts/connect.json          connect rules of a client and their cases
+
+It also fills the generated tables of docs/ERRORS.md and docs/CONTRACTS.md
 
 Determinism: every file is json.dumps(..., sort_keys=True, indent=2) plus a
 trailing newline. Re-running must produce identical bytes, checked by
@@ -3758,6 +3761,352 @@ def build_standalone_schemas() -> dict[str, dict]:
     }
 
 
+# Connect rules of a client and their cases (CONTRACTS.md section 11)
+
+CONNECT_FORMAT = 1
+
+# Refusal reasons a case can expect
+CONNECT_REASONS = {
+    "readable_by_other": "another account may read, or enter, the folder or "
+                         "file",
+    "writable_by_other": "another account owns, or may write, the folder or "
+                         "file",
+    "link": "a symbolic link, or a file with a second hard link",
+    "not_plain_file": "a folder, pipe or device where a file belongs",
+    "missing": "`access.key` or the key file the user named is not there",
+    "not_a_key_file": "the content is not an access key record",
+    "no_hub": "no run folder or no `endpoint.json` in it, or the endpoint "
+              "refuses the TCP connect",
+    "not_the_hub": "the listener did not prove the key in the key file",
+    "no_secure_connection": "no TLS 1.3 connection came about",
+}
+
+# What the server saw, over every connection the client made
+CONNECT_SERVER_GETS = {
+    "nothing": "no connection",
+    "hello": "one or more TLS hellos, never a request or a token",
+    "token": "the upgrade request with the token",
+}
+
+# (id, security rule, text), a security rule needs a refuse case
+CONNECT_RULES = [
+    ("run_folder", True,
+     "The run folder is a real folder, not a link. This account owns it and "
+     "no other account has any right on it (no group or other bit set in the "
+     "mode, such as `0700`; the other bits do not matter). Check the owner "
+     "before the mode. Remove a trailing `/` or `/.` from the path first: with "
+     "one, the system follows the link."),
+    ("folders_above", True,
+     "This account or root owns every folder above the run folder or key "
+     "file, and no other account may write in it unless its sticky bit is "
+     "set. Follow a link on the way only when this account or root owns both "
+     "the link and the folder that holds it, and no other account may write "
+     "in that folder, sticky bit or not. The folders on the path of a link's "
+     "target count too. Resolve `..` by opening the real parent, not by "
+     "cutting it from the path text. `/` itself needs the check only when a "
+     "link on the way sits in it or a `..` leads back to it. Refuse a path with more than 40 links. The account's "
+     "primary group does not count as another account here when it lists no "
+     "other member."),
+    ("private_files", True,
+     "`endpoint.json` and `access.key` are plain files with one hard link. "
+     "This account owns them and no other account has any right on them (no "
+     "group or other bit set in the mode, such as `0600`; the other bits do "
+     "not matter). Check the path first and open only a plain file, without "
+     "following a link and without blocking (`O_NONBLOCK`): the open of a "
+     "pipe can wait forever. Then check the opened file too. Refuse when `access.key` is missing."),
+    ("key_file_by_path", True,
+     "A key file the user names by path passes the same file checks, the "
+     "owner included. Other accounts may read the folders above it."),
+    ("key_file_content", True,
+     "The key file is a JSON object with a `token` and one certificate in "
+     "`cert`. The token has no control character other than tab (no byte below "
+     "0x20 except tab, and no 0x7f): a line break could add lines to the "
+     "upgrade request. Ignore members you do not know. Refuse any other content, and "
+     "do not show it."),
+    ("no_hub", False,
+     "When the client was given no URL and the run folder is not there or has "
+     "no `endpoint.json`, or when the TCP connect to the endpoint is refused, "
+     "no hub is running there. Report "
+     "that, and do not retry the connect. A TCP connect that times out is a "
+     "timeout, not this."),
+    ("pinned_key", True,
+     "The listener proves in the TLS handshake that it holds the private key "
+     "of the certificate in the key file. Trust that certificate and no "
+     "other, not the system's CAs either: a listener with a certificate from "
+     "one of them would get the token. Check the handshake signature, not "
+     "only the certificate: anyone who can connect to the hub gets a copy of "
+     "it."),
+    ("token_after_pin", True,
+     "The token goes out only after that proof, in the upgrade request, "
+     "never as TLS early data."),
+    ("tls_1_3", True,
+     "The connection uses TLS 1.3 or later. Do not fall back to an older "
+     "version or to a plain connection, not even for a URL that starts with "
+     "`ws://`. A `ws://` URL still means a TLS 1.3 connect to its address; the "
+     "scheme never lowers the connection."),
+]
+
+
+def _folder(path: str, mode: str = "0700", **more) -> dict:
+    return {"path": path, "kind": "folder", "mode": mode, **more}
+
+
+def _file(path: str, content: dict | str, mode: str = "0600") -> dict:
+    return {"path": path, "kind": "file", "mode": mode, "content": content}
+
+
+def _link(path: str, to: str, kind: str = "link") -> dict:
+    return {"path": path, "kind": kind, "to": to}
+
+
+_ENDPOINT = {"pid": 4242, "endpoint": "<url>", "api_version": API_VERSION,
+             "started_at_ms": 1766620800000}
+_KEY = {"token": "<token>", "cert": "<hub cert>"}
+
+
+def _run(path: str = "run", folder: dict | None = None,
+         endpoint: list[dict] | None = None,
+         key: list[dict] | None = None) -> list[dict]:
+    """Layout of a correct run folder, the given parts in place of its own"""
+    return [folder or _folder(path),
+            *(endpoint or [_file(f"{path}/endpoint.json", _ENDPOINT)]),
+            *(key or [_file(f"{path}/access.key", _KEY)])]
+
+
+def _connect_case(name: str, rules: list[str], layout: list[dict],
+                  reason: str | None = None, server_gets: str = "nothing",
+                  client: dict | None = None,
+                  server: dict | None = None,
+                  listens: bool = True) -> dict:
+    """One case, a connect when no reason is given"""
+    expect = ({"outcome": "connect", "server_gets": "token"}
+              if reason is None else
+              {"outcome": "refuse", "reason": reason,
+               "server_gets": server_gets})
+    return {"name": name, "rules": rules, "layout": layout,
+            "client": client or {"run_folder": "run"},
+            "server": {"tls": "1.3", "cert": "hub", "signer": "hub",
+                       **(server or {})} if listens else None,
+            "expect": expect}
+
+
+def build_connect_cases() -> list[dict]:
+    case = _connect_case
+    key_file = {"url": "<url>", "key_file": "keys/hub.key"}
+    return [
+        case("run_folder", ["run_folder"], _run()),
+        case("run_folder_readable_by_group", ["run_folder"],
+             _run(folder=_folder("run", "0750")), "readable_by_other"),
+        case("run_folder_writable_by_group", ["run_folder"],
+             _run(folder=_folder("run", "0770")), "writable_by_other"),
+        case("run_folder_readable_by_others", ["run_folder"],
+             _run(folder=_folder("run", "0705")), "readable_by_other"),
+        case("run_folder_writable_by_others", ["run_folder"],
+             _run(folder=_folder("run", "0702")), "writable_by_other"),
+        case("run_folder_searchable_by_others", ["run_folder"],
+             _run(folder=_folder("run", "0711")), "readable_by_other"),
+        case("run_folder_is_a_link", ["run_folder"],
+             [*_run("real"), _link("run", "real")], "link"),
+        case("run_folder_of_another_account", ["run_folder"],
+             [_folder("run", owner="other")], "writable_by_other"),
+        case("parent_writable_by_others", ["folders_above"],
+             [_folder("open", "0757"), *_run("open/run")],
+             "writable_by_other", client={"run_folder": "open/run"}),
+        case("run_folder_in_sticky_folder", ["folders_above"],
+             [_folder("shared", "1777"), *_run("shared/run")],
+             client={"run_folder": "shared/run"}),
+        case("path_link_in_shared_folder", ["folders_above"],
+             [_folder("shared", "1757"), _folder("real"), *_run("real/run"),
+              _link("shared/way", "real")],
+             "link", client={"run_folder": "shared/way/run"}),
+        case("path_link_into_open_folder", ["folders_above"],
+             [_folder("open", "0757"), _folder("open/real"),
+              *_run("open/real/run"), _link("way", "open/real")],
+             "writable_by_other", client={"run_folder": "way/run"}),
+        case("path_link_to_follow", ["folders_above"],
+             [_folder("real"), *_run("real/run"), _link("way", "real")],
+             client={"run_folder": "way/run"}),
+        case("access_key_readable_by_group", ["private_files"],
+             _run(key=[_file("run/access.key", _KEY, "0640")]),
+             "readable_by_other"),
+        case("access_key_writable_by_group", ["private_files"],
+             _run(key=[_file("run/access.key", _KEY, "0620")]),
+             "writable_by_other"),
+        case("access_key_readable_by_others", ["private_files"],
+             _run(key=[_file("run/access.key", _KEY, "0604")]),
+             "readable_by_other"),
+        case("access_key_writable_by_others", ["private_files"],
+             _run(key=[_file("run/access.key", _KEY, "0602")]),
+             "writable_by_other"),
+        case("access_key_is_a_link", ["private_files"],
+             _run(key=[_file("real.key", _KEY),
+                       _link("run/access.key", "real.key")]), "link"),
+        case("access_key_second_hard_link", ["private_files"],
+             _run(key=[_file("real.key", _KEY),
+                       _link("run/access.key", "real.key", "hard_link")]),
+             "link"),
+        case("access_key_is_a_folder", ["private_files"],
+             _run(key=[_folder("run/access.key")]), "not_plain_file"),
+        case("access_key_missing", ["private_files"],
+             [_folder("run"), _file("run/endpoint.json", _ENDPOINT)],
+             "missing"),
+        case("endpoint_missing", ["no_hub"],
+             [_folder("run"), _file("run/access.key", _KEY)], "no_hub"),
+        case("endpoint_readable_by_group", ["private_files"],
+             _run(endpoint=[_file("run/endpoint.json", _ENDPOINT, "0640")]),
+             "readable_by_other"),
+        case("endpoint_writable_by_group", ["private_files"],
+             _run(endpoint=[_file("run/endpoint.json", _ENDPOINT, "0620")]),
+             "writable_by_other"),
+        case("endpoint_readable_by_others", ["private_files"],
+             _run(endpoint=[_file("run/endpoint.json", _ENDPOINT, "0604")]),
+             "readable_by_other"),
+        case("endpoint_writable_by_others", ["private_files"],
+             _run(endpoint=[_file("run/endpoint.json", _ENDPOINT, "0602")]),
+             "writable_by_other"),
+        case("endpoint_is_a_link", ["private_files"],
+             _run(endpoint=[_file("real.json", _ENDPOINT),
+                            _link("run/endpoint.json", "real.json")]),
+             "link"),
+        case("endpoint_second_hard_link", ["private_files"],
+             _run(endpoint=[_file("real.json", _ENDPOINT),
+                            _link("run/endpoint.json", "real.json",
+                                  "hard_link")]),
+             "link"),
+        case("endpoint_is_a_folder", ["private_files"],
+             _run(endpoint=[_folder("run/endpoint.json")]), "not_plain_file"),
+        case("url_and_key_file", ["key_file_by_path"],
+             [_folder("keys", "0755"), _file("keys/hub.key", _KEY)],
+             client=key_file),
+        case("key_file_readable_by_group", ["key_file_by_path"],
+             [_folder("keys", "0755"), _file("keys/hub.key", _KEY, "0640")],
+             "readable_by_other", client=key_file),
+        case("key_file_writable_by_group", ["key_file_by_path"],
+             [_folder("keys", "0755"), _file("keys/hub.key", _KEY, "0620")],
+             "writable_by_other", client=key_file),
+        case("key_file_readable_by_others", ["key_file_by_path"],
+             [_folder("keys", "0755"), _file("keys/hub.key", _KEY, "0604")],
+             "readable_by_other", client=key_file),
+        case("key_file_writable_by_others", ["key_file_by_path"],
+             [_folder("keys", "0755"), _file("keys/hub.key", _KEY, "0602")],
+             "writable_by_other", client=key_file),
+        case("key_file_below_open_folder",
+             ["folders_above", "key_file_by_path"],
+             [_folder("keys", "0757"), _file("keys/hub.key", _KEY)],
+             "writable_by_other", client=key_file),
+        case("key_file_is_a_link", ["key_file_by_path"],
+             [_folder("keys"), _file("keys/real.key", _KEY),
+              _link("keys/hub.key", "keys/real.key")],
+             "link", client=key_file),
+        case("key_file_second_hard_link", ["key_file_by_path"],
+             [_folder("keys"), _file("keys/real.key", _KEY),
+              _link("keys/hub.key", "keys/real.key", "hard_link")],
+             "link", client=key_file),
+        case("key_file_is_a_folder", ["key_file_by_path"],
+             [_folder("keys"), _folder("keys/hub.key")],
+             "not_plain_file", client=key_file),
+        case("key_file_missing", ["key_file_by_path"],
+             [_folder("keys")], "missing", client=key_file),
+        case("key_file_not_json", ["key_file_content"],
+             [_folder("keys"), _file("keys/hub.key", "not a key file\n")],
+             "not_a_key_file", client=key_file),
+        case("access_key_not_json", ["key_file_content"],
+             _run(key=[_file("run/access.key", "not a key file\n")]),
+             "not_a_key_file"),
+        case("access_key_two_certificates", ["key_file_content"],
+             _run(key=[_file("run/access.key",
+                             {"token": "<token>",
+                              "cert": "<hub cert><other cert>"})]),
+             "not_a_key_file"),
+        case("access_key_token_with_line_break", ["key_file_content"],
+             _run(key=[_file("run/access.key",
+                             {**_KEY, "token": "<token>\r\nX-Added: 1"})]),
+             "not_a_key_file"),
+        case("run_folder_missing", ["no_hub"], [], "no_hub"),
+        case("nothing_listening", ["no_hub"], _run(), "no_hub",
+             listens=False),
+        case("server_with_another_key", ["pinned_key", "token_after_pin"],
+             _run(), "not_the_hub", "hello",
+             server={"cert": "other", "signer": "other"}),
+        case("server_replays_hub_cert", ["pinned_key", "token_after_pin"],
+             _run(), "not_the_hub", "hello", server={"signer": "other"}),
+        case("server_tls_1_2_only", ["tls_1_3"],
+             _run(), "no_secure_connection", "hello",
+             server={"tls": "1.2"}),
+        case("url_with_ws_scheme", ["tls_1_3"],
+             [_folder("keys"), _file("keys/hub.key", _KEY)],
+             client={**key_file, "url": "ws://<address>"}),
+    ]
+
+
+def check_connect_cases(cases: list[dict]) -> None:
+    """Refuse cases that name no rule or reason, and a rule none proves"""
+    rules = {rule for rule, _, _ in CONNECT_RULES}
+    names, proven, refused = set(), set(), set()
+    for case in cases:
+        name, expect = case["name"], case["expect"]
+        if name in names:
+            raise ContractError(f"connect case {name}: name twice")
+        names.add(name)
+        if not case["rules"] or not rules.issuperset(case["rules"]):
+            raise ContractError(f"connect case {name}: unknown rule")
+        if expect["server_gets"] not in CONNECT_SERVER_GETS:
+            raise ContractError(f"connect case {name}: unknown server_gets")
+        proven.update(case["rules"])
+        if expect["outcome"] == "refuse":
+            if expect["reason"] not in CONNECT_REASONS:
+                raise ContractError(f"connect case {name}: unknown reason")
+            refused.update(case["rules"])
+    for rule, security, _ in CONNECT_RULES:
+        if rule not in (refused if security else proven):
+            raise ContractError(f"connect rule {rule}: no case proves it")
+
+
+def build_connect() -> dict:
+    cases = build_connect_cases()
+    check_connect_cases(cases)
+    return {"format": CONNECT_FORMAT,
+            "rules": [{"id": rule, "security": security, "text": text}
+                      for rule, security, text in CONNECT_RULES],
+            "reasons": CONNECT_REASONS,
+            "server_gets": CONNECT_SERVER_GETS,
+            "cases": cases}
+
+
+CONTRACTS_MD = ROOT / "docs" / "CONTRACTS.md"
+CONNECT_MD_BEGIN = "<!-- generated: connect rules, tools/build_contract.py -->"
+CONNECT_MD_END = "<!-- end generated: connect rules -->"
+
+
+def render_connect_tables() -> str:
+    """Markdown rows of every rule and case (the CONTRACTS.md block)"""
+    connect = build_connect()
+    lines = ["", "| Rule | Security | What a client does |", "|---|---|---|"]
+    for rule in connect["rules"]:
+        security = "yes" if rule["security"] else "no"
+        lines.append(f"| `{rule['id']}` | {security} | {rule['text']} |")
+    lines += ["", "| Case | Rule it proves | Outcome | Server gets |",
+              "|---|---|---|---|"]
+    for case in connect["cases"]:
+        rules = ", ".join(f"`{rule}`" for rule in case["rules"])
+        expect = case["expect"]
+        outcome = (f"refuse, `{expect['reason']}`" if "reason" in expect
+                   else expect["outcome"])
+        lines.append(f"| `{case['name']}` | {rules} | {outcome} | "
+                     f"`{expect['server_gets']}` |")
+    for title, meanings in (("Reason", connect["reasons"]),
+                            ("Server gets", connect["server_gets"])):
+        lines += ["", f"| {title} | Meaning |", "|---|---|"]
+        lines += [f"| `{word}` | {text} |" for word, text in meanings.items()]
+    return "\n".join(lines) + "\n"
+
+
+def render_contracts_md(text: str) -> str:
+    """CONTRACTS.md text with the block between the markers regenerated"""
+    return _render_block(text, "docs/CONTRACTS.md", CONNECT_MD_BEGIN,
+                         CONNECT_MD_END, render_connect_tables())
+
+
 ERRORS_MD = ROOT / "docs" / "ERRORS.md"
 ERRORS_MD_BEGIN = "<!-- generated: error table, tools/build_contract.py -->"
 ERRORS_MD_END = "<!-- end generated: error table -->"
@@ -3786,14 +4135,19 @@ def render_error_table() -> str:
 
 def render_errors_md(text: str) -> str:
     """ERRORS.md text with the block between the markers regenerated"""
-    if text.count(ERRORS_MD_BEGIN) != 1 or text.count(ERRORS_MD_END) != 1:
-        raise ContractError("docs/ERRORS.md needs each table marker once")
-    head, rest = text.split(ERRORS_MD_BEGIN)
-    if ERRORS_MD_END not in rest:
-        raise ContractError("docs/ERRORS.md table end marker before begin")
-    _, tail = rest.split(ERRORS_MD_END)
-    return (head + ERRORS_MD_BEGIN + "\n" + render_error_table() + "\n"
-            + ERRORS_MD_END + tail)
+    return _render_block(text, "docs/ERRORS.md", ERRORS_MD_BEGIN,
+                         ERRORS_MD_END, render_error_table())
+
+
+def _render_block(text: str, where: str, begin: str, end: str,
+                  block: str) -> str:
+    if text.count(begin) != 1 or text.count(end) != 1:
+        raise ContractError(f"{where} needs each table marker once")
+    head, rest = text.split(begin)
+    if end not in rest:
+        raise ContractError(f"{where} table end marker before begin")
+    _, tail = rest.split(end)
+    return head + begin + "\n" + block + "\n" + end + tail
 
 
 def dump(path: pathlib.Path, obj: dict) -> None:
@@ -3808,11 +4162,14 @@ def main() -> int:
         dump(SCHEMAS / fname, schema)
     for name, msg in build_fixtures().items():
         dump(FIXTURES / f"{name}.json", msg)
-    ERRORS_MD.write_text(
-        render_errors_md(ERRORS_MD.read_text(encoding="utf-8")),
-        encoding="utf-8", newline="\n")
-    print("wrote openrpc.json, %d schemas, %d fixtures"
-          % (len(build_standalone_schemas()), len(build_fixtures())))
+    dump(CONTRACTS / "connect.json", build_connect())
+    for page, render in ((ERRORS_MD, render_errors_md),
+                         (CONTRACTS_MD, render_contracts_md)):
+        page.write_text(render(page.read_text(encoding="utf-8")),
+                        encoding="utf-8", newline="\n")
+    print("wrote openrpc.json, %d schemas, %d fixtures, %d connect cases"
+          % (len(build_standalone_schemas()), len(build_fixtures()),
+             len(build_connect_cases())))
     return 0
 
 

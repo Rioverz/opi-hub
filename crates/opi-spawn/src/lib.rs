@@ -817,18 +817,20 @@ fn forward(sink: &mut impl FnMut(u32, &str) -> io::Result<()>, pid: u32, line: &
 }
 
 // Own process group (Ctrl-C reaches only hub, opi-hub stops each worker)
+// Windows: own hidden console (no window, Ctrl-Break reaches only hub)
 // Class flag goes in the same call (creation flags replace)
 fn own_process_group(command: &mut Command, priority: WorkerPriority) -> &mut Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
         let class = match priority {
             WorkerPriority::AboveNormal => ABOVE_NORMAL_PRIORITY_CLASS,
             WorkerPriority::Normal => 0,
         };
-        command.creation_flags(CREATE_NEW_PROCESS_GROUP | class)
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | class)
     }
     #[cfg(unix)]
     {
