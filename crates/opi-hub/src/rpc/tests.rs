@@ -17575,3 +17575,97 @@ fn a_resolve_never_carries_core_mismatch() {
         );
     }
 }
+
+// opi-hub access through a lock the test already holds
+struct HeldHub<'a>(&'a mut SessionHub<HubWorker>);
+
+impl crate::sessions::HubAccess<HubWorker> for HeldHub<'_> {
+    type Door = crate::sessions::NoDoor;
+
+    fn with<R>(&mut self, f: impl FnOnce(&mut SessionHub<HubWorker>) -> R) -> R {
+        f(self.0)
+    }
+
+    fn discover(&mut self) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
+        unreachable!("a drain discovers nothing")
+    }
+
+    fn start(&mut self, _: &ProbeRecord) -> Result<HubWorker, WorkerError> {
+        unreachable!("a drain starts no worker")
+    }
+
+    fn wait_deadlines(&self) -> crate::sessions::WaitDeadlines {
+        crate::sessions::WaitDeadlines::default()
+    }
+}
+
+// Read names the halt once its text was all read, and then holds that
+// text, also when the last drain ends while the read runs
+#[test]
+fn a_read_that_names_a_halt_holds_all_text_before_it() {
+    const FULL: usize = crate::RTT_DRAIN_BYTES_PER_TICK;
+    const READ_AT_THE_LOCK: Duration = Duration::from_millis(100);
+    let (state, workers, _) = scripted_observed(FakeDetector::new());
+    let owner = ConnectionCredential::issue();
+    let session = scripted_attach(&state, &owner);
+    let session = session.as_str().unwrap();
+    let id: SessionId = session.parse().unwrap();
+    let writes = |bytes: &[u8]| {
+        let mut rtt = workers.script().rtt();
+        rtt.pending.entry(0).or_default().extend(bytes);
+    };
+    workers.script().rtt().attach = Some(Ok(vec![opi_protocol::RttUpChannel {
+        number: 0,
+        name: None,
+        size: 1024,
+        mode: opi_protocol::RttChannelMode::Skip.into(),
+    }]));
+    subscribe_rtt(&state, &owner, session, 0);
+    writes(&[b'x'; FULL]);
+    workers.script().set_status(Ok(WorkerReply::Status {
+        run_state: opi_protocol::WorkerRunState::Halted,
+        stop_reason: Some(opi_protocol::StopReason::Breakpoint),
+        reset_seen: false,
+        semihosting: None,
+    }));
+    crate::sessions::exchange_poll(&mut &state, id).unwrap();
+    let halt = state.lock().hub.last_event_seq();
+    let params =
+        json!({"session_id": session, "channel": 0, "from": "oldest", "max_bytes": 2 * FULL});
+    let ask = || {
+        let asked = session::run_inline(dispatched(&state, &owner, "rtt.read", &params));
+        let Err(wait) = asked else {
+            panic!("answered with no wait: {params}")
+        };
+        wait
+    };
+    let answer = |wait: Box<rtt::RttWait>| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        serde_json::to_value(runtime.block_on(wait.run())).unwrap()["result"].clone()
+    };
+    let full = answer(ask());
+    assert_eq!(full["text"].as_str().unwrap().len(), FULL, "{full}");
+    assert_eq!(full.get("read_halt_seq"), None, "{full}");
+    writes(b"last words");
+    let wait = ask();
+    let mut locked = state.lock();
+    let reply = std::thread::scope(|scope| {
+        let (asking, asked) = mpsc::channel();
+        let runs = scope.spawn(move || {
+            asking.send(()).unwrap();
+            answer(wait)
+        });
+        asked.recv().unwrap();
+        std::thread::sleep(READ_AT_THE_LOCK);
+        let drain = crate::sessions::exchange_next_drain(&mut HeldHub(&mut locked.hub), id);
+        assert_eq!(drain.unwrap(), crate::sessions::NextDrain::Ran);
+        drop(locked);
+        runs.join().unwrap()
+    });
+    assert_eq!(reply["read_halt_seq"], halt, "{reply}");
+    let text = reply["text"].as_str().unwrap();
+    assert!(text.ends_with("last words"), "{reply}");
+}

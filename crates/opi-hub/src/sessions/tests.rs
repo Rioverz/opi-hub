@@ -10828,7 +10828,8 @@ fn every_halt_path_brings_the_whole_rtt_backlog_to_every_subscriber() {
 // Halted core with nothing written: a tick's full drain ends the run;
 // a halt command's catch-up (one channel) is followed by one empty
 // full drain; a waited halt or a status runs one empty full drain.
-// Then a later halted tick sends status only, and a step runs no drain
+// Then a later halted tick sends status only, and a step runs one
+// empty full drain
 #[test]
 fn a_halt_with_an_empty_rtt_buffer_ends_its_drain_run_at_once() {
     for path in HALT_PATHS {
@@ -10856,7 +10857,8 @@ fn a_halt_with_an_empty_rtt_buffer_ends_its_drain_run_at_once() {
             [WorkerCommand::Status],
             "{path:?}"
         );
-        // A step starts and ends halted: no change to halted, no run
+        // A step ends halted for a new reason: that halt is read once
+        let from = sent_count(&hub);
         test_driver::execute_command(
             &mut hub,
             session,
@@ -10865,7 +10867,13 @@ fn a_halt_with_an_empty_rtt_buffer_ends_its_drain_run_at_once() {
             WorkerCommand::Step,
         )
         .unwrap();
+        assert_eq!(next_drain(&mut hub, session), NextDrain::Ran, "{path:?}");
         assert_eq!(next_drain(&mut hub, session), NextDrain::Ended, "{path:?}");
+        assert_eq!(
+            rtt_polls(&sent_since(&hub, from)),
+            [(0, RTT_DRAIN_BYTES_PER_TICK)],
+            "{path:?}"
+        );
     }
 }
 
@@ -16885,4 +16893,354 @@ fn a_rebuild_compares_only_the_counts_both_attaches_read() {
             assert_eq!(word, "capability_mismatch");
         }
     }
+}
+
+// Number of the event that told of the latest halt
+fn halt_event(hub: &mut Scripted, events: &mut Subscription) -> u64 {
+    let halted = |event: &&SessionEvent| {
+        stored_status(event)
+            .is_some_and(|status| matches!(status.execution, CoreExecution::Halted { .. }))
+    };
+    let told = hub.poll(events).unwrap();
+    told.iter().rfind(halted).unwrap().event_seq
+}
+
+// Session at a breakpoint whose text on channel 0 was all read
+//   return: its halt event as well
+fn read_at_a_halt(owner: &ConnectionCredential) -> (Scripted, SessionId, Subscription, u64) {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = rtt_flash_session(&mut hub, owner);
+    subscribe_ram(&mut hub, session, owner, 0);
+    let mut events = recording(&mut hub);
+    target_writes(&hub, 0, b"last words");
+    let mut hub = halt_by(HaltPath::Breakpoint, hub, session, owner);
+    let halt = halt_event(&mut hub, &mut events);
+    assert_eq!(hub.rtt_read_halt(session), Some(halt));
+    (hub, session, events, halt)
+}
+
+// Halt named only once a drain of every channel left budget over:
+// not after a full one, nor after the one-channel catch-up of a command
+#[test]
+fn a_halt_counts_as_read_only_after_a_short_drain() {
+    const FULL: usize = RTT_DRAIN_BYTES_PER_TICK;
+    for path in HALT_PATHS {
+        for waiting in [0, FULL - 1, FULL, 2 * FULL + 1] {
+            let row = format!("{path:?} {waiting}");
+            let owner = ConnectionCredential::issue();
+            let (mut hub, session) = waiting_rtt_session(&owner);
+            let mut events = recording(&mut hub);
+            target_writes(&hub, 0, &vec![b'x'; waiting]);
+            let mut hub = halt_by(path, hub, session, &owner);
+            let halt = halt_event(&mut hub, &mut events);
+            let drains = match path {
+                // The halting tick drains every channel itself
+                HaltPath::Breakpoint => waiting / FULL,
+                HaltPath::Command => waiting.saturating_sub(FULL) / FULL + 1,
+                HaltPath::WaitedCommand | HaltPath::Status => waiting / FULL + 1,
+            };
+            for _ in 0..drains {
+                assert_eq!(hub.rtt_read_halt(session), None, "{row}");
+                assert_eq!(next_drain(&mut hub, session), NextDrain::Ran, "{row}");
+            }
+            assert_eq!(hub.rtt_read_halt(session), Some(halt), "{row}");
+            halted_tick(&mut hub, session);
+            assert_eq!(hub.rtt_read_halt(session), Some(halt), "{row}");
+            let (bytes, _, _) = read_rtt(&mut hub, session, &owner, 0, 0);
+            assert_eq!(bytes.len(), waiting, "{row}");
+        }
+    }
+}
+
+// Budget shared by two channels: spent on the first, or by both
+// together, it proves nothing about the second
+#[test]
+fn a_halt_counts_as_read_only_with_every_channel_empty() {
+    const FULL: usize = RTT_DRAIN_BYTES_PER_TICK;
+    for (first, second) in [(FULL, 0), (FULL - 1, 1), (0, FULL)] {
+        let owner = ConnectionCredential::issue();
+        let (mut hub, session) = waiting_rtt_session(&owner);
+        subscribe_ram(&mut hub, session, &owner, 1);
+        target_writes(&hub, 0, &vec![b'x'; first]);
+        target_writes(&hub, 1, &vec![b'y'; second]);
+        let mut hub = halt_by(HaltPath::Breakpoint, hub, session, &owner);
+        assert_eq!(hub.rtt_read_halt(session), None, "{first} {second}");
+        assert_eq!(next_drain(&mut hub, session), NextDrain::Ran);
+        assert!(hub.rtt_read_halt(session).is_some(), "{first} {second}");
+    }
+}
+
+// Drains before the halt covered both channels, the one-channel catch-up
+// of the halt command says nothing about the other
+#[test]
+fn a_one_channel_catch_up_leaves_the_halt_unread() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session) = waiting_rtt_session(&owner);
+    subscribe_ram(&mut hub, session, &owner, 1);
+    let from = sent_count(&hub);
+    tick(&mut hub, session);
+    assert_eq!(rtt_polls(&sent_since(&hub, from)).len(), 2);
+    for channel in [0, 1] {
+        target_writes(&hub, channel, b"last words");
+    }
+    let from = sent_count(&hub);
+    let mut hub = halt_by(HaltPath::Command, hub, session, &owner);
+    assert_eq!(rtt_polls(&sent_since(&hub, from)).len(), 1);
+    assert_eq!(hub.rtt_read_halt(session), None);
+    drain_run(&mut hub, session, HaltPath::Command);
+    assert!(hub.rtt_read_halt(session).is_some());
+}
+
+// Drain that failed with the handle kept proves nothing, nor does a
+// drain while a subscribed channel is missing from the block
+#[test]
+fn a_failed_drain_or_a_missing_channel_leaves_the_halt_unread() {
+    let owner = ConnectionCredential::issue();
+    let (hub, session) = waiting_rtt_session(&owner);
+    hub.workers.script().rtt().poll_error = Some(rtt_refusal(WorkerErrorCode::AccessFault));
+    let mut hub = halt_by(HaltPath::Breakpoint, hub, session, &owner);
+    let (_, _, attached) = test_driver::rtt_window(&mut hub, session, &owner, 0, 0).unwrap();
+    assert!(attached);
+    assert_eq!(hub.rtt_read_halt(session), None);
+
+    let (mut hub, session) = waiting_rtt_session(&owner);
+    subscribe_ram(&mut hub, session, &owner, 1);
+    let reset = WorkerCommand::Reset;
+    test_driver::execute_command(&mut hub, session, &owner, Method::DebugReset, reset).unwrap();
+    hub.workers.script().rtt().attach = Some(Ok(rtt_channels(&[0])));
+    tick(&mut hub, session);
+    let from = sent_count(&hub);
+    let mut hub = halt_by(HaltPath::Breakpoint, hub, session, &owner);
+    drain_run(&mut hub, session, HaltPath::Breakpoint);
+    assert_eq!(rtt_polls(&sent_since(&hub, from)).len(), 1);
+    assert_eq!(hub.rtt_read_halt(session), None);
+}
+
+// Every command that may run or reset the core, whatever its outcome
+#[test]
+fn a_command_that_may_run_the_core_forgets_the_read_halt() {
+    let reset_halt = WorkerCommand::ResetHalt { timeout_ms: 100 };
+    for (method, command) in [
+        (Method::DebugRun, WorkerCommand::Run),
+        (Method::DebugStep, WorkerCommand::Step),
+        (Method::DebugReset, WorkerCommand::Reset),
+        (Method::DebugResetHalt, reset_halt),
+        (Method::FlashProgram, program_command()),
+        (Method::FlashErase, main_erase()),
+    ] {
+        let owner = ConnectionCredential::issue();
+        let (mut hub, session, _, _) = read_at_a_halt(&owner);
+        let token = erase_token("STM32F072RB", FlashRegion::Main);
+        let token = (method == Method::FlashErase).then_some(&token);
+        let sent = command.clone();
+        test_driver::execute_authorized(&mut hub, session, &owner, method, sent, token).unwrap();
+        assert_eq!(hub.rtt_read_halt(session), None, "{command:?}");
+    }
+    // Forgotten when sent, kept by a command that cannot run the core
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session, _, halt) = read_at_a_halt(&owner);
+    let read = read_word();
+    test_driver::execute_command(&mut hub, session, &owner, Method::DebugReadMemory, read).unwrap();
+    assert_eq!(hub.rtt_read_halt(session), Some(halt));
+    hub.begin_command(session, &owner, Method::DebugRun, &WorkerCommand::Run)
+        .unwrap();
+    assert_eq!(hub.rtt_read_halt(session), None);
+}
+
+// Core that ran, was reset or lost its worker with no command of ours
+#[test]
+fn a_core_that_may_have_run_unseen_forgets_the_read_halt() {
+    let seen = |run_state, stop_reason, reset_seen| WorkerReply::Status {
+        run_state,
+        stop_reason,
+        reset_seen,
+        semihosting: None,
+    };
+    let breakpoint = Some(StopReason::Breakpoint);
+    for status in [
+        seen(WorkerRunState::Running, None, false),
+        seen(WorkerRunState::LockedUp, None, false),
+        seen(WorkerRunState::Running, None, true),
+        seen(WorkerRunState::Halted, breakpoint, true),
+    ] {
+        let owner = ConnectionCredential::issue();
+        let (mut hub, session, mut events, halt) = read_at_a_halt(&owner);
+        hub.workers.script().set_status(Ok(status.clone()));
+        test_driver::refresh_status(&mut hub, session, &owner).unwrap();
+        assert_eq!(hub.rtt_read_halt(session), None, "{status:?}");
+        if hub.halted(session).unwrap() {
+            // Drains after the reset are of its own event
+            let reset = halt_event(&mut hub, &mut events);
+            let still = seen(WorkerRunState::Halted, breakpoint, false);
+            hub.workers.script().set_status(Ok(still));
+            halted_ticks(&mut hub, session, 2);
+            assert!(reset > halt);
+            assert_eq!(hub.rtt_read_halt(session), Some(reset), "{status:?}");
+        } else {
+            if matches!(status, WorkerReply::Status { reset_seen, .. } if reset_seen) {
+                // Running core is read again, its text is of no halt
+                let running = seen(WorkerRunState::Running, None, false);
+                hub.workers.script().set_status(Ok(running));
+                let from = sent_count(&hub);
+                tick(&mut hub, session);
+                tick(&mut hub, session);
+                assert!(!rtt_polls(&sent_since(&hub, from)).is_empty());
+                assert_eq!(hub.rtt_read_halt(session), None, "{status:?}");
+            }
+            // The next halt is read again, under its own number
+            let mut hub = halt_by(HaltPath::Status, hub, session, &owner);
+            let next = halt_event(&mut hub, &mut events);
+            drain_run(&mut hub, session, HaltPath::Status);
+            assert!(next > halt);
+            assert_eq!(hub.rtt_read_halt(session), Some(next), "{status:?}");
+        }
+    }
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session, _, _) = read_at_a_halt(&owner);
+    test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
+    assert!(hub.halted(session).unwrap());
+    tick(&mut hub, session);
+    drain_run(&mut hub, session, HaltPath::Status);
+    assert_eq!(hub.rtt_read_halt(session), None);
+}
+
+// Halt command on the halted core: its newer event is the one named
+#[test]
+fn a_halt_told_again_is_named_by_its_newer_event() {
+    let owner = ConnectionCredential::issue();
+    let (hub, session, mut events, halt) = read_at_a_halt(&owner);
+    let mut hub = halt_by(HaltPath::Command, hub, session, &owner);
+    let again = halt_event(&mut hub, &mut events);
+    assert!(again > halt);
+    assert_eq!(hub.rtt_read_halt(session), Some(again));
+}
+
+// Attach to a halted core tells of no halt, so the first event about it
+// starts the count, and only a drain after that event proves the text read
+#[test]
+fn a_halt_no_event_told_of_is_named_by_the_next_one() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    hub.workers.script().set_status(Ok(WorkerReply::Status {
+        run_state: WorkerRunState::Halted,
+        stop_reason: Some(StopReason::Breakpoint),
+        reset_seen: false,
+        semihosting: None,
+    }));
+    let session = rtt_flash_session(&mut hub, &owner);
+    subscribe_ram(&mut hub, session, &owner, 0);
+    drain_run(&mut hub, session, HaltPath::Status);
+    assert_eq!(hub.rtt_read_halt(session), None);
+    let mut events = recording(&mut hub);
+    let mut hub = halt_by(HaltPath::Command, hub, session, &owner);
+    let told = halt_event(&mut hub, &mut events);
+    assert_eq!(hub.rtt_read_halt(session), None);
+    drain_run(&mut hub, session, HaltPath::Command);
+    assert_eq!(hub.rtt_read_halt(session), Some(told));
+}
+
+// Drain before a step is not of the step's halt, the one after it is
+// A refused run may have run the core, so the halt stays forgotten
+#[test]
+fn a_step_is_read_by_the_drain_after_it_and_a_refused_run_by_none() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session, mut events, halt) = read_at_a_halt(&owner);
+    let step = WorkerCommand::Step;
+    test_driver::execute_command(&mut hub, session, &owner, Method::DebugStep, step).unwrap();
+    let stepped = halt_event(&mut hub, &mut events);
+    assert!(stepped > halt);
+    assert_eq!(hub.rtt_read_halt(session), None);
+    drain_run(&mut hub, session, HaltPath::Command);
+    assert_eq!(hub.rtt_read_halt(session), Some(stepped));
+
+    let run = hub
+        .begin_command(session, &owner, Method::DebugRun, &WorkerCommand::Run)
+        .unwrap();
+    let refused = CommandOutcome::Refused(rtt_refusal(WorkerErrorCode::AccessFault));
+    hub.complete_command(session, run, refused).unwrap();
+    assert!(hub.halted(session).unwrap());
+    drain_run(&mut hub, session, HaltPath::Status);
+    assert_eq!(hub.rtt_read_halt(session), None);
+}
+
+// New channel is read before the halt counts again, a second client or
+// a channel that goes changes nothing, the last one ends it
+#[test]
+fn a_new_channel_is_read_before_the_halt_counts_again() {
+    let (owner, observer) = (ConnectionCredential::issue(), ConnectionCredential::issue());
+    let (mut hub, session, _, halt) = read_at_a_halt(&owner);
+    subscribe_ram(&mut hub, session, &observer, 0);
+    assert_eq!(hub.rtt_read_halt(session), Some(halt));
+    target_writes(&hub, 1, b"other");
+    subscribe_ram(&mut hub, session, &owner, 1);
+    assert_eq!(hub.rtt_read_halt(session), None);
+    drain_run(&mut hub, session, HaltPath::Breakpoint);
+    assert_eq!(hub.rtt_read_halt(session), Some(halt));
+    let (bytes, _, _) = read_rtt(&mut hub, session, &owner, 1, 0);
+    assert_eq!(bytes, b"other");
+    let who = owner.connection_id();
+    hub.rtt_unsubscribe(session, who, 1).unwrap();
+    assert_eq!(hub.rtt_read_halt(session), Some(halt));
+    hub.rtt_unsubscribe(session, who, 0).unwrap();
+    hub.rtt_unsubscribe(session, observer.connection_id(), 0)
+        .unwrap();
+    assert_eq!(hub.rtt_read_halt(session), None);
+}
+
+// Access that subscribes channel 1 while a drain is under way
+// (planned, its result not yet applied)
+struct SubscribesMidDrain<'a> {
+    hub: &'a mut Scripted,
+    session: SessionId,
+    who: ConnectionId,
+    accesses: usize,
+}
+
+impl HubAccess<ScriptedWorker> for SubscribesMidDrain<'_> {
+    type Door = NoDoor;
+
+    fn with<R>(&mut self, f: impl FnOnce(&mut SessionHub<ScriptedWorker>) -> R) -> R {
+        // Begin, plan, then the finish
+        self.accesses += 1;
+        let (session, who, now) = (self.session, self.who, self.accesses == 3);
+        (&mut *self.hub).with(|h| {
+            if now {
+                h.rtt_subscribe(session, who, 1, RttScan::Ram).unwrap();
+            }
+            f(h)
+        })
+    }
+
+    fn discover(&mut self) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
+        (&mut *self.hub).discover()
+    }
+
+    fn start(&mut self, probe: &ProbeRecord) -> Result<ScriptedWorker, WorkerError> {
+        (&mut *self.hub).start(probe)
+    }
+
+    fn wait_deadlines(&self) -> WaitDeadlines {
+        self.hub.wait_deadlines
+    }
+}
+
+// Drain planned before a channel was subscribed says nothing about it
+#[test]
+fn a_channel_subscribed_mid_drain_leaves_the_halt_unread() {
+    let owner = ConnectionCredential::issue();
+    let (hub, session) = waiting_rtt_session(&owner);
+    let mut hub = halt_by(HaltPath::Status, hub, session, &owner);
+    target_writes(&hub, 1, b"not read yet");
+    let from = sent_count(&hub);
+    let mut access = SubscribesMidDrain {
+        hub: &mut hub,
+        session,
+        who: owner.connection_id(),
+        accesses: 0,
+    };
+    let drain = exchange_next_drain(&mut access, session).unwrap();
+    assert_eq!((drain, access.accesses), (NextDrain::Ran, 3));
+    let sent = sent_since(&hub, from);
+    assert_eq!(rtt_polls(&sent), [(0, RTT_DRAIN_BYTES_PER_TICK)]);
+    assert_eq!(hub.rtt_read_halt(session), None);
 }

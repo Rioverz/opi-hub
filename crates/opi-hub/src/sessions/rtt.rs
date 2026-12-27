@@ -183,6 +183,17 @@ struct RttLogCounts {
     last: Option<Instant>,
 }
 
+/// Whether the text written before a halt was all read
+#[derive(Debug, Default)]
+struct HaltText {
+    /// Event of the halt the core stands at (None once it may have run)
+    halt: Option<u64>,
+    /// All text on the subscribed channels was read since that halt
+    read: bool,
+    /// Last planned tick drain polls every channel subscribed now
+    drain_covers: bool,
+}
+
 /// RTT state of one session (opi-hub lock)
 #[derive(Debug, Default)]
 pub(crate) struct RttSession {
@@ -223,6 +234,7 @@ pub(crate) struct RttSession {
     no_block_epoch: Option<u64>,
     /// Off until a finished program, a hub reset or a find
     halted_gate: HaltedTries,
+    halt_text: HaltText,
 }
 
 impl RttSession {
@@ -279,9 +291,67 @@ impl RttSession {
         self.run = false;
     }
 
-    /// Core ran (a halted core may hold a block again)
-    pub(super) fn clear_halt_tries(&mut self) {
+    /// Core ran (a halted core may hold a block and new text again)
+    pub(super) fn core_ran(&mut self) {
         self.halt_tries = 0;
+        self.forget_halt();
+    }
+
+    /// Core halted: a drain run reads the text written before
+    ///
+    ///   event: number of the event that told clients of the halt
+    pub(super) fn halted(&mut self, event: u64) {
+        self.halt_tries = 0;
+        self.record_halt(event);
+    }
+
+    /// Another event told of the halt the core stands at
+    ///
+    /// A halt with no event before it (an attach, a step) is recorded now
+    pub(super) fn halt_told_again(&mut self, event: u64) {
+        if self.halt_text.halt.is_some() {
+            self.halt_text.halt = Some(event);
+        } else {
+            self.record_halt(event);
+        }
+    }
+
+    // Drains before this event do not count for the halt
+    fn record_halt(&mut self, event: u64) {
+        self.forget_halt();
+        self.halt_text.halt = Some(event);
+        self.start_run();
+    }
+
+    /// No halt known (its text counts as not read)
+    pub(super) fn forget_halt(&mut self) {
+        self.halt_text.halt = None;
+        self.halt_text.read = false;
+    }
+
+    /// Halt whose text on the subscribed channels was all read
+    pub(super) fn read_halt(&self) -> Option<u64> {
+        self.halt_text.halt.filter(|_| self.halt_text.read)
+    }
+
+    /// Tick or back-to-back drain ended on the halted core
+    ///
+    /// Bytes left in the budget prove that every channel it polled was empty
+    pub(super) fn drained_at_halt(&mut self, drained: &RttDrained) {
+        let emptied = matches!(
+            drained,
+            RttDrained::Polled { drained, error: None, .. }
+                if *drained < RTT_DRAIN_BYTES_PER_TICK as u64
+        );
+        if emptied && self.halt_text.drain_covers {
+            self.halt_text.read = true;
+        }
+    }
+
+    // Channels or handle changed: the drains so far do not cover them
+    fn uncover(&mut self) {
+        self.halt_text.read = false;
+        self.halt_text.drain_covers = false;
     }
 
     /// New worker: old header may stay, a halted try may have lost it
@@ -617,6 +687,7 @@ impl RttSession {
         if self.handle.take().is_some() {
             self.retry_at = None;
         }
+        self.uncover();
         self.catch_up_owed = None;
         self.pass.clear();
     }
@@ -713,6 +784,9 @@ impl RttSession {
     fn add_subscriber(&mut self, channel: u32, connection: ConnectionId) {
         if self.subscribers.is_empty() {
             self.log.last = Some(Instant::now());
+        }
+        if !self.subscribers.contains_key(&channel) {
+            self.uncover();
         }
         self.subscribers
             .entry(channel)
@@ -915,6 +989,7 @@ impl RttSession {
             .into_iter()
             .filter_map(|channel| Some((channel, self.feed(channel)?)))
             .collect();
+        self.halt_text.drain_covers = !self.misses_subscribed(generation);
         (!feeds.is_empty()).then_some(RttDrainPlan::Poll {
             epoch: self.epoch,
             feeds,
@@ -1082,6 +1157,7 @@ impl RttSession {
 
     // Handle in a new epoch
     fn new_handle(&mut self, generation: u64, channels: RttChannels, block: Option<u64>) {
+        self.uncover();
         self.handle = Some(RttHandle {
             generation,
             channels,

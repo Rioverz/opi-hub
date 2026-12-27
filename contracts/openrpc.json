@@ -5076,6 +5076,11 @@
               "minimum": 0,
               "type": "integer"
             },
+            "read_halt_seq": {
+              "description": "read_halt_seq is the event_seq of the latest halt after which opi-hub has read all RTT text on the subscribed up channels; it is absent until then, while the core runs and without RTT. It can stay absent on a halted core, for example after an attach to a core already halted, a reset halt, a second step with the same stop reason, a refused command, a failed read or a recovery, so keep a time limit. After an attach to a halted core it comes with a later halt, for example after debug.step. A later event of the same halt can raise it, but not every one does, so wait until it is at least the event_seq of the event in which run_state became halted. On a target with more than one core, another core may still write.",
+              "minimum": 0,
+              "type": "integer"
+            },
             "stopped": {
               "enum": [
                 "bytes",
@@ -5100,7 +5105,7 @@
           "type": "object"
         }
       },
-      "summary": "Read RTT text from the opi-hub ring of a subscribed channel. from is a byte offset, oldest or latest; the caller keeps next as its cursor. lost counts bytes between from and the text it will never see. Text never spans an epoch start or a gap. An unfinished UTF-8 character at the newest byte is held back. wait_ms waits for bytes; the wait holds this connection's next request, so read on its own connection. stopped tells why it returned."
+      "summary": "Read RTT text from the opi-hub ring of a subscribed channel. from is a byte offset, oldest or latest; the caller keeps next as its cursor. lost counts bytes between from and the text it will never see. Text never spans an epoch start or a gap. An unfinished UTF-8 character at the newest byte is held back. wait_ms waits for bytes; the wait holds this connection's next request, so read on its own connection. stopped tells why it returned. read_halt_seq can come without new text, so wait for it with a short wait_ms."
     },
     {
       "errors": [

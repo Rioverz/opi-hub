@@ -125,7 +125,7 @@ impl<W: SessionWorker> SessionHub<W> {
         // A run or reset starts a new run: the last exit is not its exit
         // Mark cleared whatever the outcome (a reset halt sets it again)
         if ends_handle || matches!(command, WorkerCommand::Run | WorkerCommand::Step) {
-            runtime.rtt.clear_halt_tries();
+            runtime.rtt.core_ran();
             runtime.not_run_since_reset = false;
             if let Some(console) = runtime.semihosting.as_mut() {
                 console.exit = None;
@@ -408,15 +408,7 @@ impl<W: SessionWorker> SessionHub<W> {
             }
         }
         if let Some(execution) = execution {
-            let runtime = self.runtime_mut(session)?;
-            if runtime.execution != execution {
-                if newly_halted(runtime.execution, execution) {
-                    runtime.rtt.clear_halt_tries();
-                    runtime.rtt.start_run();
-                }
-                runtime.execution = execution;
-                self.emit_state_change(session)?;
-            }
+            self.set_execution(session, execution)?;
         }
         Ok(())
     }
@@ -616,6 +608,10 @@ impl<W: SessionWorker> SessionHub<W> {
         let summary = runtime
             .rtt
             .applied(generation, drained, std::time::Instant::now(), regions);
+        // Catch-up polls one channel, it proves nothing about the others
+        if !catch_up {
+            runtime.rtt.drained_at_halt(drained);
+        }
         // A run goes on past a one-channel catch-up
         // and past a retry attach on a halted core (ticks skip it)
         let goes_on = match drained {
@@ -775,8 +771,14 @@ impl<W: SessionWorker> SessionHub<W> {
         };
         // Firmware may have run since this reset (hub cannot know)
         runtime.not_run_since_reset = false;
-        runtime.rtt.clear_halt_tries();
-        self.emit_state_change(session)
+        runtime.rtt.core_ran();
+        let halted = matches!(runtime.execution, CoreExecution::Halted { .. });
+        self.emit_state_change(session)?;
+        if halted {
+            let event_seq = self.last_event_seq();
+            self.runtime_mut(session)?.rtt.halted(event_seq);
+        }
+        Ok(())
     }
 
     /// Core last known halted
@@ -824,17 +826,34 @@ impl<W: SessionWorker> SessionHub<W> {
         reported: CoreExecution,
     ) -> Result<(), SessionError> {
         let runtime = self.runtime_mut(session)?;
-        let before = runtime.execution;
-        runtime.execution = before.after_status(reported);
-        if !matches!(runtime.execution, CoreExecution::Halted { .. }) {
+        let execution = runtime.execution.after_status(reported);
+        if !matches!(execution, CoreExecution::Halted { .. }) {
             runtime.not_run_since_reset = false;
         }
-        if newly_halted(before, runtime.execution) {
-            runtime.rtt.clear_halt_tries();
-            runtime.rtt.start_run();
+        self.set_execution(session, execution)
+    }
+
+    // Set core execution (a change emits one state event)
+    // A new halt keeps the number of that event and starts a drain run
+    fn set_execution(
+        &mut self,
+        session: SessionId,
+        execution: CoreExecution,
+    ) -> Result<(), SessionError> {
+        let runtime = self.runtime_mut(session)?;
+        let before = std::mem::replace(&mut runtime.execution, execution);
+        if before == execution {
+            return Ok(());
         }
-        if runtime.execution != before {
-            self.emit_state_change(session)?;
+        self.emit_state_change(session)?;
+        let event_seq = self.last_event_seq();
+        let runtime = self.runtime_mut(session)?;
+        if newly_halted(before, execution) {
+            runtime.rtt.halted(event_seq);
+        } else if matches!(execution, CoreExecution::Halted { .. }) {
+            runtime.rtt.halt_told_again(event_seq);
+        } else {
+            runtime.rtt.core_ran();
         }
         Ok(())
     }

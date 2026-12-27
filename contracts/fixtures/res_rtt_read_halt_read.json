@@ -1,0 +1,13 @@
+{
+  "id": 31,
+  "jsonrpc": "2.0",
+  "result": {
+    "attached": true,
+    "epoch": 1,
+    "lost": 0,
+    "next": 8,
+    "read_halt_seq": 42,
+    "stopped": "idle",
+    "text": "boot ok\n"
+  }
+}
