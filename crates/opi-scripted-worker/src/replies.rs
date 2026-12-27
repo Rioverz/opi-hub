@@ -833,7 +833,7 @@ impl ScriptedAdapter {
         }
     }
 
-    // Production worker stop reasons for a core it halted
+    // Production worker stop reasons (a halt keeps those of a halted core)
     // Then one image flood clock step after the halt state is set
     fn run_control(&mut self, command: RunControl) -> WorkerReply {
         let reply = match command {
@@ -841,8 +841,9 @@ impl ScriptedAdapter {
                 if let Some(delay) = self.halt_delay {
                     thread::sleep(delay);
                 }
-                let reason = self.console.holds().unwrap_or(StopReason::UserHalt);
-                self.halt(reason)
+                self.take_self_halt();
+                let held = self.console.holds().or(self.halted);
+                self.halt(held.unwrap_or(StopReason::UserHalt))
             }
             // Core not halted is refused (as production), nothing changes
             RunControl::Step => {

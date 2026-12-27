@@ -4095,6 +4095,88 @@ fn every_effect_reply_and_execution_pair_keeps_its_answer() {
     }
 }
 
+// Halt answer against the held state: a new stop shows, an answer that
+// cannot name the stop keeps the held reason, which sends no state event
+#[test]
+fn a_halt_keeps_the_held_reason_unless_its_answer_tells_a_new_stop() {
+    use StopReason::{
+        Breakpoint, Fault, Reset, SemihostingExit as Exit, Step, Unknown, UserHalt, Watchpoint,
+    };
+    let halted = |stop_reason| CoreExecution::Halted { stop_reason };
+    let halt = (Method::DebugHalt, WorkerCommand::Halt { timeout_ms: 100 });
+    let step = (Method::DebugStep, WorkerCommand::Step);
+    let rows = [
+        // Same stop (a semihosting call reads as a breakpoint)
+        (&halt, halted(Breakpoint), Breakpoint, Breakpoint),
+        (&halt, halted(Watchpoint), Watchpoint, Watchpoint),
+        (&halt, halted(Step), Step, Step),
+        (&halt, halted(Exit), Exit, Exit),
+        (&halt, halted(UserHalt), UserHalt, UserHalt),
+        // Reset catch, then flash routine BKPT
+        (&halt, halted(Reset), Fault, Reset),
+        (&halt, halted(Reset), Breakpoint, Reset),
+        // Ran outside the hub and stopped again
+        (&halt, halted(Breakpoint), Watchpoint, Watchpoint),
+        (&halt, halted(Breakpoint), Exit, Exit),
+        (&halt, halted(Reset), Watchpoint, Watchpoint),
+        // Halt request sent to a running core
+        (&halt, halted(Breakpoint), UserHalt, UserHalt),
+        (&halt, halted(Reset), UserHalt, UserHalt),
+        (&halt, halted(Unknown), UserHalt, UserHalt),
+        (&halt, CoreExecution::Running, UserHalt, UserHalt),
+        (&halt, CoreExecution::LockedUp, UserHalt, UserHalt),
+        // Answer names no reason
+        (&halt, halted(Breakpoint), Unknown, Breakpoint),
+        (&halt, halted(Reset), Unknown, Reset),
+        // Worker lost in a flash
+        (&halt, halted(Unknown), Breakpoint, Unknown),
+        (&halt, halted(Unknown), Watchpoint, Unknown),
+        // A step always takes its answer
+        (&step, halted(Reset), Breakpoint, Breakpoint),
+        (&step, halted(Breakpoint), Step, Step),
+    ];
+    for ((method, command), held, answered, shown) in rows {
+        let row = format!("{method:?} {held:?} {answered:?}");
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let session = attached_session(&mut hub, &owner);
+        hub.runtime_mut(session).unwrap().execution = held;
+        let mut events = recording(&mut hub);
+        let pending = hub
+            .begin_command(session, &owner, *method, command)
+            .unwrap();
+        let operation_id = pending.operation_id;
+        let outcome = CommandOutcome::Succeeded(Some(halted(answered)));
+        let answer = opi_protocol::OperationSummary {
+            stop_reason: Some(answered.into()),
+            ..opi_protocol::OperationSummary::default()
+        };
+        hub.complete_command_with(session, pending, outcome, Some(answer))
+            .unwrap();
+        assert_eq!(execution_of_session(&hub, session), halted(shown), "{row}");
+        let SessionEventKind::OperationResult {
+            summary: Some(summary),
+            ..
+        } = ending_of(&hub, operation_id)
+        else {
+            panic!("{row}: no result");
+        };
+        assert_eq!(summary.stop_reason, Some(shown.into()), "{row}");
+        let told = hub.poll(&mut events).unwrap();
+        let told: Vec<CoreExecution> = told
+            .iter()
+            .filter_map(stored_status)
+            .map(|status| status.execution)
+            .collect();
+        let expected = if held == halted(shown) {
+            vec![]
+        } else {
+            vec![halted(shown)]
+        };
+        assert_eq!(told, expected, "{row}");
+    }
+}
+
 #[test]
 fn breakpoints_are_owned_by_the_session_within_its_comparator_count() {
     // OtherFacts attaches report two comparators (every worker)
@@ -17145,19 +17227,20 @@ fn a_core_that_may_have_run_unseen_forgets_the_read_halt() {
     assert_eq!(hub.rtt_read_halt(session), None);
 }
 
-// Halt command on the halted core: its newer event is the one named
+// Halt command on the halted core changes nothing: no event of its own,
+// the first one still names the read halt
 #[test]
-fn a_halt_told_again_is_named_by_its_newer_event() {
+fn a_halt_of_a_halted_core_keeps_the_event_that_names_it() {
     let owner = ConnectionCredential::issue();
     let (hub, session, mut events, halt) = read_at_a_halt(&owner);
     let mut hub = halt_by(HaltPath::Command, hub, session, &owner);
-    let again = halt_event(&mut hub, &mut events);
-    assert!(again > halt);
-    assert_eq!(hub.rtt_read_halt(session), Some(again));
+    let told = hub.poll(&mut events).unwrap();
+    assert!(told.iter().all(|event| stored_status(event).is_none()));
+    assert_eq!(hub.rtt_read_halt(session), Some(halt));
 }
 
-// Attach to a halted core tells of no halt, so the first event about it
-// starts the count, and only a drain after that event proves the text read
+// Attach to a halted core tells of no halt, nor does a halt command on it:
+// the next halt that changes the state is the first one named, once read
 #[test]
 fn a_halt_no_event_told_of_is_named_by_the_next_one() {
     let owner = ConnectionCredential::issue();
@@ -17168,12 +17251,22 @@ fn a_halt_no_event_told_of_is_named_by_the_next_one() {
         reset_seen: false,
         semihosting: None,
     }));
-    let session = rtt_flash_session(&mut hub, &owner);
+    let attach = attach_command();
+    let session = test_driver::attach_target(&mut hub, "a", &owner, attach).unwrap();
+    assert!(hub.halted(session).unwrap());
+    hub.workers.script().rtt().attach = Some(Ok(rtt_channels(&[0])));
     subscribe_ram(&mut hub, session, &owner, 0);
     drain_run(&mut hub, session, HaltPath::Status);
     assert_eq!(hub.rtt_read_halt(session), None);
     let mut events = recording(&mut hub);
     let mut hub = halt_by(HaltPath::Command, hub, session, &owner);
+    let quiet = hub.poll(&mut events).unwrap();
+    assert!(quiet.iter().all(|event| stored_status(event).is_none()));
+    drain_run(&mut hub, session, HaltPath::Command);
+    assert_eq!(hub.rtt_read_halt(session), None);
+
+    let step = WorkerCommand::Step;
+    test_driver::execute_command(&mut hub, session, &owner, Method::DebugStep, step).unwrap();
     let told = halt_event(&mut hub, &mut events);
     assert_eq!(hub.rtt_read_halt(session), None);
     drain_run(&mut hub, session, HaltPath::Command);

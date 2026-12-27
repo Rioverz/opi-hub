@@ -1477,7 +1477,7 @@ fn scripted_worker_status_reports_a_scripted_self_halt() {
         );
         assert_eq!(
             worker_status(&worker),
-            Ok(status_halted(StopReason::UserHalt)),
+            Ok(status_halted(reason)),
             "{wire} after halt"
         );
         assert!(worker.request(WorkerCommand::Detach).is_ok(), "{wire}");
@@ -6505,7 +6505,7 @@ async fn subscribers_receive_every_session_event_in_order() {
     assert!(subscribed["sessions"].as_array().unwrap().is_empty());
     let mut next_seq = subscribed["event_seq"].as_u64().unwrap() + 1;
 
-    let attached = attach(&mut owner, serde_json::json!({})).await;
+    let attached = attach(&mut owner, serde_json::json!({"under_reset": false})).await;
     let status = attached.result.unwrap()["status"].clone();
     let session = status["session_id"].clone();
     let controller = status["controller"].clone();
@@ -8430,6 +8430,13 @@ async fn flash_session(owner: &mut Socket) -> serde_json::Value {
     attached.result.unwrap()["status"]["session_id"].clone()
 }
 
+// As flash_session, but the attach leaves the core running
+async fn running_flash_session(owner: &mut Socket) -> serde_json::Value {
+    let running = serde_json::json!({"target": "stm32f030c8", "under_reset": false});
+    let attached = attach(owner, running).await;
+    attached.result.unwrap()["status"]["session_id"].clone()
+}
+
 // Subscribe, return first event_seq subscriber gets
 async fn subscribed_from(socket: &mut Socket) -> u64 {
     let subscribed = rpc(socket, "session.subscribe", serde_json::Value::Null).await;
@@ -9575,7 +9582,7 @@ async fn the_feed_adds_only_known_members_and_never_the_image() {
     let log = command_log("operation-summary-members");
     let task = progress_server("fill-progress", &[], &log, CommandDeadlines::FROZEN).await;
     let mut owner = negotiated(&task).await;
-    let session = flash_session(&mut owner).await;
+    let session = running_flash_session(&mut owner).await;
     let mut watcher = negotiated(&task).await;
     subscribed_from(&mut watcher).await;
     let halt = session_params(
@@ -15670,12 +15677,12 @@ async fn a_flash_from_a_halted_session_reads_the_core_running_after_it() {
     let _ = std::fs::remove_file(log);
 }
 
-// Restarted program from user halt: one state change to the
+// Restarted program from the halt of the attach: one state change to the
 // breakpoint the core reports, as status says
 #[tokio::test]
 async fn a_restarted_program_reads_the_halt_its_status_reports() {
     let flashed = program_from_a_self_halting_core("fill-progress", "debug.halt").await;
-    assert_eq!(flashed.before["stop_reason"], "user_halt");
+    assert_eq!(flashed.before["stop_reason"], "reset");
     let result = flashed.reply.as_ref().expect("program succeeds");
     assert_eq!(result["outcome"], "verified");
     for status in [&flashed.changed, &flashed.after] {
@@ -15689,7 +15696,7 @@ async fn a_restarted_program_reads_the_halt_its_status_reports() {
 #[tokio::test]
 async fn a_program_whose_run_reset_failed_reads_the_breakpoint_its_status_reports() {
     let flashed = program_from_a_self_halting_core("reset-fails-after-program", "debug.halt").await;
-    assert_eq!(flashed.before["stop_reason"], "user_halt");
+    assert_eq!(flashed.before["stop_reason"], "reset");
     let error = flashed.reply.as_ref().expect_err("program_reset_failed");
     assert_eq!(error["code"], -32028, "{error}");
     let data = &error["data"];
@@ -15743,7 +15750,7 @@ async fn a_program_whose_readback_differs_from_a_user_halt_keeps_user_halt() {
     )
     .await;
     let mut owner = negotiated(&task).await;
-    let session = flash_session(&mut owner).await;
+    let session = running_flash_session(&mut owner).await;
     let named = serde_json::json!({"session_id": session});
     let halt = serde_json::json!({"timeout_ms": 100});
     let halted = rpc(
@@ -15775,7 +15782,7 @@ async fn erase_from_a_user_halt(
     let log = command_log(&format!("erase-halt-{scenario}"));
     let task = progress_server(scenario, &[], &log, CommandDeadlines::FROZEN).await;
     let mut owner = negotiated(&task).await;
-    let session = flash_session(&mut owner).await;
+    let session = running_flash_session(&mut owner).await;
     let halt = serde_json::json!({"timeout_ms": 100});
     let halted = rpc(
         &mut owner,
@@ -15995,7 +16002,7 @@ async fn a_flash_cancelled_before_its_safe_point_still_reads_the_core() {
     )
     .await;
     let mut owner = negotiated(&task).await;
-    let session = flash_session(&mut owner).await;
+    let session = running_flash_session(&mut owner).await;
     let named = serde_json::json!({"session_id": session});
     let halt = serde_json::json!({"timeout_ms": 100});
     let halted = rpc(

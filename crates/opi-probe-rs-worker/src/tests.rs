@@ -2789,6 +2789,55 @@ fn a_run_resumes_only_a_halted_core() {
     assert_eq!(core.resumes, 0);
 }
 
+// Halt asks only a core that does not read halted, else answers its reason
+#[test]
+fn a_halt_asks_only_a_core_that_is_not_halted() {
+    use opi_protocol::StopReason;
+    use probe_rs::{BreakpointCause, CoreStatus, HaltReason};
+    const ASKED: Duration = Duration::from_millis(100);
+    let held = [
+        (
+            HaltReason::Breakpoint(BreakpointCause::Hardware),
+            StopReason::Breakpoint,
+        ),
+        (HaltReason::Watchpoint, StopReason::Watchpoint),
+        (HaltReason::Step, StopReason::Step),
+        (HaltReason::Exception, StopReason::Fault),
+        (HaltReason::Request, StopReason::UserHalt),
+        (HaltReason::Unknown, StopReason::Unknown),
+    ];
+    for (cause, stop_reason) in held {
+        let status = CoreStatus::Halted(cause);
+        let mut core = ScriptedCore {
+            statuses: [status, status].into(),
+            ..ScriptedCore::default()
+        };
+        let reply = crate::adapter::halt(&mut core, ASKED).unwrap();
+        let stop_reason = Some(stop_reason);
+        assert_eq!(reply, WorkerReply::Ack { stop_reason }, "{status:?}");
+        assert_eq!(core.calls, [CoreStep::Status; 2], "{status:?}");
+    }
+    for status in [
+        CoreStatus::Running,
+        CoreStatus::LockedUp,
+        CoreStatus::Sleeping,
+        CoreStatus::Unknown,
+    ] {
+        let mut core = ScriptedCore {
+            statuses: [status, CoreStatus::Halted(HaltReason::Request)].into(),
+            ..ScriptedCore::default()
+        };
+        let reply = crate::adapter::halt(&mut core, ASKED).unwrap();
+        let stop_reason = Some(StopReason::UserHalt);
+        assert_eq!(reply, WorkerReply::Ack { stop_reason }, "{status:?}");
+        assert_eq!(
+            core.calls,
+            [CoreStep::Status, CoreStep::Halt(ASKED), CoreStep::Status],
+            "{status:?}"
+        );
+    }
+}
+
 #[test]
 fn a_run_on_a_running_fake_core_acks_and_leaves_it_running() {
     let mut session = fake_session("STM32F072RB");
@@ -4179,6 +4228,7 @@ fn each_core_command_reads_dhcsr_once_more_than_its_probe_rs_calls() {
                 timeout_ms: CORE_WAIT_MS,
             },
             |core, wait| {
+                let _ = core.status();
                 let _ = core.halt(wait);
                 let _ = core.status();
             },

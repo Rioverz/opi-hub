@@ -1216,6 +1216,19 @@ fn a_user_breakpoint_halts_and_is_not_resumed() {
     assert_eq!(told.text, [stdout(b"after")]);
 }
 
+// Client halt at a user breakpoint: still a breakpoint, no halt request
+#[test]
+fn a_client_halt_at_a_user_breakpoint_keeps_its_reason() {
+    for option in [false, true] {
+        let (mut adapter, bench) = attached(option, false);
+        bench.board().stop(Stop::User);
+        acked(&mut adapter, WorkerCommand::Run);
+        let (_, reason, _) = drained(&mut adapter);
+        assert_eq!(reason, Some(StopReason::Breakpoint), "{option}");
+        halted_on_a_call(&mut adapter, &bench);
+    }
+}
+
 // Status answers calls only while the last client command ran the core
 #[test]
 fn a_call_reached_without_a_client_run_stays_halted() {

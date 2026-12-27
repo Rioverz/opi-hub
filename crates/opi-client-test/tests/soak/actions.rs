@@ -163,6 +163,7 @@ impl Soak {
                     self.session = Some(status["session_id"].clone());
                     self.owner_controls = true;
                     self.running = true;
+                    self.held_reason = status["stop_reason"].as_str().map(str::to_owned);
                     // An attach under reset boots the image, zeroing its rate
                     if self.config.under_reset {
                         self.rate_reset();
@@ -253,17 +254,20 @@ impl Soak {
             Execution::Halt | Execution::ResetHalt => json!({"timeout_ms": 1000}),
             Execution::Run | Execution::Step | Execution::Reset => json!({}),
         });
+        // A halted core keeps its reason through a halt
+        let held = self.held_reason.clone();
         if self.owner_mutation(action, method, params).await.is_some() {
             self.running = matches!(action, Action::Run | Action::Reset);
             if matches!(action, Action::Reset | Action::ResetHalt) {
                 self.rate_reset();
             }
             let stop_reason = match execution {
-                Execution::Halt => Some("user_halt"),
+                Execution::Halt => Some(held.as_deref().unwrap_or("user_halt")),
                 Execution::Step => Some("step"),
                 Execution::ResetHalt => Some("reset"),
                 Execution::Run | Execution::Reset => None,
             };
+            self.held_reason = stop_reason.map(str::to_owned);
             self.check_execution(action, method, stop_reason).await;
         }
     }

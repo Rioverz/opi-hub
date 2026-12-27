@@ -493,6 +493,8 @@ impl Soak {
                 response.error
             ));
         }
+        // The program ends with a reset that runs the core
+        self.held_reason = None;
         match boot {
             Some((mark, magic, bound)) => {
                 self.booted(mark, magic, Duration::from_millis(bound)).await
