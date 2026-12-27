@@ -615,7 +615,9 @@ server keeps its three error replies and writes the method, code and message to 
   answers `E05` for it.
 - The GDB server sends no text with a session error reply, and the log line carries no correlation id.
 - The GDB `load` never receives -32028: it asks a halt reset, and a failed reset halt after a load still answers `OK`
-  (frozen). `monitor load-warnings` prints the last load's warning lines; a failed reset halt is one of them.
+  (frozen). `monitor load-warnings` prints the last load's warning lines, those of its erase first; a failed reset halt
+  is one of them. If the load before it stopped between its erase and its first block and nothing was refused, the lines
+  of that erase come too.
 
 ### 4.4 `opi-client` library
 

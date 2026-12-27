@@ -1,0 +1,1 @@
+When the core locks up while GDB waits after `continue`, the GDB server now halts the core, prints `core locked up; halted` on GDB's console and reports the stop. Before, GDB waited until you pressed Ctrl-C.

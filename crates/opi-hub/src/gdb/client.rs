@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use opi_protocol::{OwnerKind, RpcError, StopReason};
+use opi_protocol::{OwnerKind, RpcError};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::watch;
@@ -23,6 +23,8 @@ const NAK: &[u8] = b"-";
 const LOGGED_BODY_BYTES: usize = 16;
 // Stop cause text in the GDB stop notice (after its prefix)
 const STOP_NOTICE_TEXT_BYTES: usize = 200;
+// Console text once a locked up core is halted
+const LOCKED_UP_NOTICE: &str = "core locked up; halted\n";
 
 // Bounded reply write result
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,7 +268,8 @@ struct Client {
 impl Client {
     // Halt running core, get worker description, answer packets in order
     async fn attend(&mut self, first: Packet) -> End {
-        if self.stop_reason().is_none() && !self.halt().await {
+        let halted = matches!(self.execution(), Some(CoreExecution::Halted { .. }));
+        if !halted && !self.halt().await {
             return End::Gone;
         }
         let link = Link {
@@ -442,6 +445,7 @@ impl Client {
     }
 
     // Wait for halted core, send stop reply, then E16 per other packet
+    // A core that locks up never halts itself, so it is halted here
     //   return: false once client gone or may not go on
     async fn stop(
         &mut self,
@@ -449,6 +453,7 @@ impl Client {
         resume: &Packet,
         mut owed_errors: usize,
     ) -> Result<bool, StubError> {
+        let mut was_locked_up = false;
         loop {
             // Halt caused by hub stop is not the client stop reply
             if self.state.stop_notice().is_some() {
@@ -456,9 +461,20 @@ impl Client {
                 return Ok(false);
             }
             // Halt seen here is a later status read (run ack marks running)
-            if let Some(reason) = self.stop_reason() {
-                let bytes = stub.report_stop(reason)?;
+            let execution = self.execution();
+            if let Some(CoreExecution::Halted { stop_reason }) = execution {
+                let bytes = stub.report_stop(stop_reason)?;
                 return Ok(self.send(&bytes).await && self.answer_late(owed_errors).await);
+            }
+            // One halt per lockup, Ctrl-C tries again after a failed one
+            let locked_up = execution == Some(CoreExecution::LockedUp);
+            let first = locked_up && !was_locked_up;
+            was_locked_up = locked_up;
+            if first && self.halt().await {
+                if !self.send(&console_packet(LOCKED_UP_NOTICE)).await {
+                    return Ok(false);
+                }
+                continue;
             }
             match self.wait().await {
                 // Ctrl-C halts as debug.halt does
@@ -631,18 +647,13 @@ impl Client {
             .with_hub(|hub| hub.controls(self.session, connection))
     }
 
-    // Session stop reason while core halted
-    fn stop_reason(&self) -> Option<StopReason> {
+    // Core state of the session, none once it is gone
+    fn execution(&self) -> Option<CoreExecution> {
         self.state.with_hub(|hub| {
             hub.snapshots()
                 .iter()
                 .find(|snapshot| snapshot.session_id == self.session)
-                .and_then(|snapshot| match snapshot.execution {
-                    CoreExecution::Halted { stop_reason } => Some(stop_reason),
-                    CoreExecution::Running | CoreExecution::LockedUp | CoreExecution::Unknown => {
-                        None
-                    }
-                })
+                .map(|snapshot| snapshot.execution)
         })
     }
 

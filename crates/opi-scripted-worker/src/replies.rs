@@ -133,6 +133,11 @@ impl ScriptedAdapter {
         {
             return Some(scripted_error(WorkerErrorCode::TargetOperationFailed));
         }
+        if matches!(command, WorkerCommand::FlashEraseRange { .. })
+            && std::mem::take(&mut self.erase_warning_owed)
+        {
+            return Some(WorkerReply::erased(vec![FALLBACK_ERASE_WARNING.to_owned()]));
+        }
         if self.refuses_rearm(command) {
             return Some(scripted_error(WorkerErrorCode::TargetOperationFailed));
         }
@@ -158,7 +163,7 @@ impl ScriptedAdapter {
                 Some(scripted_error(WorkerErrorCode::UnsupportedSpeed))
             }
             // Range erase refused before any erase: outside boot flash, or no
-            // single flash algorithm
+            // single flash algorithm (known error once, later erases done)
             scenario @ (Scenario::EraseRangeOutsideBoot | Scenario::EraseRangeKnownError)
                 if matches!(command, WorkerCommand::FlashEraseRange { .. }) =>
             {
@@ -166,6 +171,7 @@ impl ScriptedAdapter {
                     if scenario == Scenario::EraseRangeOutsideBoot {
                         WorkerErrorCode::UnsupportedFlashRegion
                     } else {
+                        self.scenario = Scenario::Success;
                         WorkerErrorCode::FlashEraseFailed
                     },
                 ))

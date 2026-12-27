@@ -1620,6 +1620,66 @@ async fn stop_after_continue(reason: &str) -> String {
     stop
 }
 
+// RSP bodies the hub sends until it is quiet
+async fn bodies_until_quiet(stream: &mut TcpStream) -> Vec<String> {
+    let mut bytes = reply(stream).await.into_bytes();
+    let mut chunk = [0u8; 1024];
+    while let Ok(read) = tokio::time::timeout(QUIET_PERIOD, stream.read(&mut chunk)).await {
+        let read = read.unwrap();
+        assert_ne!(read, 0, "the GDB endpoint closed: {bytes:?}");
+        bytes.extend_from_slice(&chunk[..read]);
+    }
+    frame_bodies(&bytes)
+}
+
+// Core that locks up after c: one halt, one console line, one stop reply
+// The next c locks up again and gets the same
+#[tokio::test]
+async fn a_locked_up_core_stops_gdb_continue_with_a_console_line() {
+    let mut bench = Bench::polled("success", &["--lock-up"], "gdb-lockup").await;
+    let address = bench.open().await;
+    let (mut client, _) = seized(&mut bench, &address).await;
+    for _ in 0..2 {
+        let halts = count(&bench.log, "halt");
+        client.write_all(&packet("c")).await.unwrap();
+        let bodies = bodies_until_quiet(&mut client).await;
+        assert_eq!(bodies.len(), 2, "{bodies:?}");
+        assert_eq!(unhex(&bodies[0][1..]), "core locked up; halted\n");
+        assert_eq!(bodies[1], "S02", "{bodies:?}");
+        assert_eq!(count(&bench.log, "halt"), halts + 1);
+        assert_eq!(bench.run_state().await, "halted");
+    }
+    bench.finish().await;
+}
+
+// Locked up core whose halt fails: asked once, GDB is told nothing
+// Ctrl-C asks again
+#[tokio::test]
+async fn a_failed_halt_of_a_locked_up_core_prints_nothing_and_ctrl_c_tries_again() {
+    let log = command_log("gdb-lockup-refused");
+    let task = polled_server("refused-on-halt", &["--lock-up"], &log).await;
+    // Halted by its attach, so the GDB entry asks no halt
+    let mut bench = Bench::on(task, log, serde_json::json!({"under_reset": true})).await;
+    let address = bench.open().await;
+    let (mut client, _) = seized(&mut bench, &address).await;
+    assert_eq!(count(&bench.log, "halt"), 0);
+    client.write_all(&packet("c")).await.unwrap();
+    sent(&bench.log, "halt").await;
+    let mut seen = [0u8; 64];
+    assert_eq!(client.read(&mut seen).await.unwrap(), 1);
+    assert_eq!(seen[0], b'+');
+    let more = tokio::time::timeout(QUIET_PERIOD, client.read(&mut seen)).await;
+    assert!(more.is_err(), "{more:?}");
+    assert_eq!(count(&bench.log, "halt"), 1);
+    client.write_all(b"\x03").await.unwrap();
+    let deadline = Instant::now() + ANSWER_BOUND;
+    while count(&bench.log, "halt") < 2 {
+        assert!(Instant::now() < deadline, "Ctrl-C asked no halt");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    bench.finish().await;
+}
+
 // A firmware BKPT (no client breakpoint) stops GDB: no hwbreak field
 #[tokio::test]
 async fn a_breakpoint_stop_after_c_is_sigtrap() {
@@ -2856,6 +2916,127 @@ async fn load_warnings_show_the_last_load_of_this_connection() {
         "No load yet on this connection\n"
     );
     bench.finish().await;
+}
+
+// monitor load-warnings shows erase lines before program lines
+// A refused program and a failed erase keep them
+#[tokio::test]
+async fn load_warnings_keep_the_erase_lines_of_the_last_load() {
+    const ERASE: &str = "vFlashErase:8000000,800";
+    const OK: &str = "+$OK#9a";
+    const E05: &str = "+$E05#aa";
+    let warned = opi_protocol::FALLBACK_ERASE_WARNING;
+    let not_done = "erase not done: 0x08000000..0x08000800 is outside boot flash";
+    for (scenario, erases, done, lines) in [
+        (
+            "refused-on-reset-halt",
+            &[OK][..],
+            OK,
+            &[warned, RESET_HALT_FAILED_LINE][..],
+        ),
+        ("wrong-image-on-program", &[OK], E05, &[warned]),
+        (
+            "erase-range-outside-boot",
+            &[OK, OK],
+            OK,
+            &[warned, not_done],
+        ),
+        ("erase-range-known-error", &[OK, E05], OK, &[warned]),
+    ] {
+        let log = command_log(&format!("erase-lines-{scenario}"));
+        let task = hub(scenario, &["--first-erase-warns"], &log)
+            .spawn()
+            .await
+            .unwrap();
+        let (bench, mut client) = with_client(Bench::flashable_on(task, log).await).await;
+        for answer in erases {
+            assert_eq!(
+                ask(&mut client, &packet(ERASE)).await,
+                *answer,
+                "{scenario}"
+            );
+        }
+        send_blocks(&mut client, OK).await;
+        assert_eq!(
+            ask(&mut client, &packet("vFlashDone")).await,
+            done,
+            "{scenario}"
+        );
+        assert_eq!(
+            load_warnings(&mut client).await,
+            format!("{}\n", lines.join("\n")),
+            "{scenario}"
+        );
+        bench.finish().await;
+    }
+}
+
+// A GDB flash-erase (no blocks) shows its line, the next one none
+// An erase after blocks drops the lines of the load given up
+#[tokio::test]
+async fn load_warnings_after_flash_erase_show_its_warning() {
+    for given_up in [false, true] {
+        let log = command_log(&format!("flash-erase-lines-{given_up}"));
+        let task = hub("success", &["--first-erase-warns"], &log)
+            .spawn()
+            .await
+            .unwrap();
+        let (bench, mut client) = with_client(Bench::flashable_on(task, log).await).await;
+        for first in [true, false] {
+            let erase = packet("vFlashErase:8000000,800");
+            assert_eq!(ask(&mut client, &erase).await, "+$OK#9a");
+            if first && given_up {
+                send_blocks(&mut client, "+$OK#9a").await;
+                continue;
+            }
+            assert_eq!(ask(&mut client, &packet("vFlashDone")).await, "+$OK#9a");
+            let expected = if first {
+                opi_protocol::FALLBACK_ERASE_WARNING
+            } else {
+                "No warnings from the last load"
+            };
+            assert_eq!(
+                load_warnings(&mut client).await,
+                format!("{expected}\n"),
+                "given up {given_up}, first {first}"
+            );
+        }
+        bench.finish().await;
+    }
+}
+
+// An erase after a refused erase or block starts another load
+#[tokio::test]
+async fn load_warnings_after_a_refusal_start_at_the_next_erase() {
+    const OK: &str = "+$OK#9a";
+    let erase = packet("vFlashErase:8000000,800");
+    let outside_flash = flash_write(0x2000_0000, "0123");
+    for (scenario, refused, answer) in [
+        ("erase-range-known-error", &erase, "+$E05#aa"),
+        ("success", &outside_flash, "+$E16#ac"),
+    ] {
+        let log = command_log(&format!("refused-then-erased-{scenario}"));
+        let task = hub(scenario, &["--first-erase-warns"], &log)
+            .spawn()
+            .await
+            .unwrap();
+        let (bench, mut client) = with_client(Bench::flashable_on(task, log).await).await;
+        for (request, expected) in [(&erase, OK), (refused, answer), (&erase, OK)] {
+            assert_eq!(ask(&mut client, request).await, expected, "{scenario}");
+        }
+        send_blocks(&mut client, OK).await;
+        assert_eq!(
+            ask(&mut client, &packet("vFlashDone")).await,
+            OK,
+            "{scenario}"
+        );
+        assert_eq!(
+            load_warnings(&mut client).await,
+            "No warnings from the last load\n",
+            "{scenario}"
+        );
+        bench.finish().await;
+    }
 }
 
 // Load whose reset halt failed, core then at a breakpoint, reads
