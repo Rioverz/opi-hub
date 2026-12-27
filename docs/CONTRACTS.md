@@ -507,9 +507,10 @@ opi-hub appends one line per board change to `actions.jsonl` in its state folder
 - **Never in a line:** the key, the owner token, the `Authorization` value or request bytes.
 - **Refusals:** at most 10 `refused` lines per reason in each 60 s; past that they are counted, and one `dropped`
   line per reason gives the count before the next line or at the stop.
-- **Unwritten lines:** a failed write never stops the action. The first failure of a run writes one hub log line,
-  every unwritten line is counted, and the next written line is preceded by a `gap` line for that run. `hub.doctor`
-  shows the path, the count since start and the first unwritten time (`action_log`).
+- **Unwritten lines:** a failed write never stops the action. The first failure of a run writes one hub log entry
+  (a refusal takes three lines; only the first has a time), every unwritten line is counted, and the next written
+  line is preceded by a `gap` line for that run. `hub.doctor` shows the path, the count since start and the first
+  unwritten time (`action_log`).
 
 | event | fields |
 |---|---|

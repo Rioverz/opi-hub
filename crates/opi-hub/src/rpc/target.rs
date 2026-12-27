@@ -429,7 +429,7 @@ impl Rollback {
     // Close session and stop worker
     pub(super) fn session(state: RpcState, session: SessionId) -> Self {
         Self(Box::new(move || {
-            let closed = state.lock().hub.close_releasing(session);
+            let closed = state.lock().hub.close_releasing(session, false);
             if let Ok(closing) = closed {
                 let _ = crate::sessions::stop_closing(&mut &state, closing);
             }

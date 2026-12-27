@@ -1019,7 +1019,7 @@ impl SessionFiles {
         if !self.open_failing {
             self.open_failing = true;
             (self.warn)(&format!(
-                "session log: cannot {verb} {} ({error}); {session} has no log file",
+                "session log: cannot {verb} {}, {session} has no log file: {error}",
                 path.display()
             ));
         }

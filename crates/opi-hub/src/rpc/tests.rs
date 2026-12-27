@@ -2951,10 +2951,9 @@ fn a_record_ended_by_a_new_session_last_says_in_use() {
     );
 }
 
-// A closed session's last event keeps its probe in use (its worker still
-// stopping); once the detach answered, probe.list shows it available
+// Clean detach: last event and probe.list both say available
 #[test]
-fn a_closed_session_last_says_in_use_and_the_probe_is_free_after_the_detach() {
+fn a_cleanly_detached_session_last_says_its_probe_is_available() {
     let (state, _) = scripted_state();
     let owner = ConnectionCredential::issue();
     let observer = ConnectionCredential::issue();
@@ -2970,7 +2969,7 @@ fn a_closed_session_last_says_in_use_and_the_probe_is_free_after_the_detach() {
     assert!(detached.get("result").is_some(), "{detached}");
     assert_eq!(
         last_wire_probe_state(&state, &mut subscription, id),
-        "in_use"
+        "available"
     );
     let listed = listed_states(&state);
     assert!(
@@ -7805,8 +7804,9 @@ async fn fill(link: &mut Link) -> Ended {
 // Send to silent client waits on full socket until read timeout
 #[tokio::test]
 async fn a_send_to_a_client_silent_both_ways_gives_up_at_the_read_timeout() {
-    let (mut link, _client) = linked(UNPINGED).await;
+    // Before linked(): the link's silence clock starts inside it
     let started = tokio::time::Instant::now();
+    let (mut link, _client) = linked(UNPINGED).await;
     let ended = tokio::time::timeout(LINK_TEST_BOUND, fill(&mut link))
         .await
         .expect("a send stuck on a full socket never timed out");
@@ -17132,6 +17132,9 @@ fn a_probe_whose_detached_worker_still_stops_is_refused_as_releasing() {
     let (state, workers) = scripted_state();
     let owner = ConnectionCredential::issue();
     let session = scripted_attach(&state, &owner);
+    let id: SessionId = session.as_str().unwrap().parse().unwrap();
+    let observer = ConnectionCredential::issue();
+    let (_, mut subscription) = state.lock().hub.subscribe(&observer);
     let script = Arc::clone(workers.script());
     script.set_detach_error(Some(WorkerError::Timeout));
     let before = script.shutdowns();
@@ -17139,6 +17142,10 @@ fn a_probe_whose_detached_worker_still_stops_is_refused_as_releasing() {
     let detach = detach_on_thread(&state, &owner, &session);
     wait_for("the detached worker's stop", || script.shutdowns() > before);
     refused_as_releasing(&state, "p");
+    assert_eq!(
+        last_wire_probe_state(&state, &mut subscription, id),
+        "in_use"
+    );
     assert!(!detach.is_finished());
     script.hold_shutdown(None);
     let detached = detach.join().unwrap();

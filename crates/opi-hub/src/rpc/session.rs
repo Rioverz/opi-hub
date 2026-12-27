@@ -111,13 +111,10 @@ pub(super) fn execute_detach(
         if !completed {
             result = unknown(DetachResultReason::CommandOutcomeUnknown);
         }
-        let closed = h.close_releasing(session);
+        // Release confirmed: probe freed with the session, no hold
+        let closed = h.close_releasing(session, confirmed && completed);
         if closed.is_err() {
             result = unknown(DetachResultReason::CommandOutcomeUnknown);
-        }
-        // Release confirmed: probe freed with the session, no hold
-        if confirmed && completed && closed.is_ok() {
-            h.end_release(session, crate::ReleasePart::Stop);
         }
         (result, closed.ok())
     });

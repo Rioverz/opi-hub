@@ -76,11 +76,11 @@ pub(crate) use flow::recover;
 /// Close without worker command: operation id, worker to stop, why
 pub(crate) type ClosedWithout<W> = (u64, Option<Closing<W>>, DetachResultReason);
 
-/// Worker of a session closed under a release hold
+/// Worker of a closed session, still to be stopped
 ///
-/// `stop_closing` stops it, its return ends the hold
+/// `stop_closing` stops it, its return ends the release hold if any
 #[derive(Debug)]
-#[must_use = "the probe stays held until stop_closing stops the worker"]
+#[must_use = "the worker runs on until stop_closing stops it"]
 pub(crate) struct Closing<W> {
     session: SessionId,
     worker: W,
@@ -763,14 +763,16 @@ impl<W: SessionWorker> SessionHub<W> {
         self.close_holding(session, None)
     }
 
-    /// Close a session whose worker still runs (probe held until stopped)
+    /// Close a session whose worker still runs (`stop_closing` stops it)
     ///
-    /// Claim turns into a release hold, `stop_closing` ends it
+    /// Probe freed if the worker let go of it (`released`)
+    /// Else the claim turns into a release hold, `stop_closing` ends it
     pub(crate) fn close_releasing(
         &mut self,
         session: SessionId,
+        released: bool,
     ) -> Result<Closing<W>, SessionError> {
-        let worker = self.close_holding(session, Some(false))?;
+        let worker = self.close_holding(session, (!released).then_some(false))?;
         Ok(Closing { session, worker })
     }
 

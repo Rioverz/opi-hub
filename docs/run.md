@@ -17,7 +17,7 @@ On Windows the binary is `.\target\debug\opi-hub.exe`.
 
 The hub runs until a stop signal or a client's `hub.stop`: SIGINT (Ctrl+C) or SIGTERM on Unix, Ctrl+C or Ctrl+Break in a terminal on Windows. A hub that opi-cli starts on Windows has no console; stop it with `opi hub stop`.
 
-A stop waits for a flash to pass its safe point. SIGKILL, a container stop after its wait, and a console close after about 5 s end the hub before its stop is done. The target state is then uncertain, and the next hub reports the unsettled flash. A container stop ends the flash too. After a console close, or a kill of the hub alone, the worker lets a running flash go on until it ends or makes no more progress. The probe stays in use until then.
+A stop waits for a flash to pass its safe point. A kill before the stop ends cuts the stop and that flash, leaves the target state uncertain, and the next hub reports the unsettled flash. These count as such a kill: SIGKILL, a container stop after its wait, and a console close after about 5 s.
 
 ## Options
 
@@ -35,19 +35,25 @@ With no port or address, the hub takes the first free port of 8391 to 8399. An e
 
 ## The data folder
 
-On Linux and Windows the hub refuses a data folder that belongs to another account and refuses a planted link. A folder open to other accounts is made owner-only. On Windows it also refuses a folder whose parent other accounts may change, so pick one under your user profile.
+The data folder holds the hub's key, its settings and its records: `~/.local/state/opi-hub` on Linux (`$XDG_STATE_HOME/opi-hub` if that is set), `%LOCALAPPDATA%\OPI\Hub` on Windows, or the folder you give with `--data-dir` or `OPI_HUB_DATA_DIR`. On Linux the hub also has a run folder, `$XDG_RUNTIME_DIR/opi-hub` (or `run` in the data folder without it); with `--data-dir`, and on Windows, the run folder is the data folder itself. Clients find a hub in another folder only when `OPI_HUB_DATA_DIR` names it for them too.
 
-On Windows the hub can do that only when you may change the folder's rights. A folder that belongs to Administrators, such as one made from an elevated prompt, can still stop the hub with "Access is denied". Pick a folder of your own then.
+The hub does not start, and a client does not connect, when another account could read or change a file or folder OPI trusts. The message names the path and the reason. Find the path below; each entry says what it is and what to do. Do not delete a refused file.
 
-On Windows only the folder itself is made owner-only. The files already in it keep their rights. Every start stops at a file it checks that is open to other accounts: `hub-identity.key`, `hub.lock` or `endpoint.json`. To close all files in the folder, start the hub once so the folder is owner-only, then run this and start the hub again:
+- **The data folder or the run folder, open to or writable by other accounts** (the hub's own folders): Start the hub: it makes them owner-only. A client refuses them until then.
+- **The data folder, belongs to another account or is a link** (the hub's own folder): Use a folder of your own with `--data-dir`, and set `OPI_HUB_DATA_DIR` to it for clients. For a link, give the folder it leads to.
+- **A folder above, writable by other accounts or belonging to another account** (not the hub's, never changed by it): Use a folder of your own with `--data-dir`, or ask its owner to take the right away (`chmod go-w`).
+- **A link on the way that another account could have made** (a link the hub will not follow): Give the path without the link with `--data-dir`.
+- **More than 40 links** (a loop of links): Fix the links so the path ends.
+- **`hub-identity.key`** (the hub's key): `opi hub identity rotate` writes a new one. Clients that saved the old key with `opi hub trust` trust the hub again.
+- **`client-pins.json` or its folder** (the hub keys you trusted, in the default data folder even when the hub uses another): A hub start does not fix the file, nor the folder when the hub uses another data folder. If no other account could have changed it, make the file `chmod 600` and the folder `chmod 700`; otherwise trust each hub again.
+- **`logs`** (the hub's log folder: the hub does not start without it): Make it a folder of your own, owner-only. If it is a link, remove the link itself and the hub makes a new folder.
+- **`diagnostics`** (crash reports): The hub goes on without it and says so in `hub.log`. Fix it as `logs`.
+- **`sessions`** (session files): Fix it as `logs`.
+- **Any other file in the data folder** (a record or lock the hub writes): End the hub. Make the file your own and owner-only, then start the hub.
+- **A file you named (`opi hub trust --cert`, `OPI_HUB_KEY_FILE`)** (your copy): If it is yours and only its rights are wrong, `chmod 600`. Otherwise get it again from the hub's machine.
+- **Any path, on a drive that keeps no access lists** (FAT or exFAT): Use a folder on an NTFS drive, or on Linux mount it as yours and owner-only.
 
-```
-icacls "<data folder>\*" /reset /t
-```
-
-You can also remove the file. If you remove `hub-identity.key` the hub makes a new key, so its fingerprint changes.
-
-Files the hub does not check stay as open as they were, and other accounts may still reach them by their full path. One of them is `hub-config.json`, which the hub reads and follows. If the folder was open to other accounts, check what is in it or remove it.
+On Windows, take other accounts' rights away in the file's Properties, Security, or with `icacls`. `could not make the folder <path> owner-only: Access is denied` means the folder belongs to Administrators, for example because it was made from an elevated prompt: use a folder of your own.
 
 ## Re-attach after a link loss
 

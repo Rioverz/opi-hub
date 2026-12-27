@@ -598,7 +598,7 @@ pub(super) fn load_flash_records(
     };
     read.unwrap_or_else(|error| {
         hub_log(&format!(
-            "flash-uncertain records at {} not read ({error}); none used",
+            "flash-uncertain records at {} not read, none used: {error}",
             path.display()
         ));
         FlashRecordFile::default()

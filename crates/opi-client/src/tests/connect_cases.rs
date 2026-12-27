@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use opi_crash::private::{EntryReason, Place, lets_others_write};
 use opi_crash::test_support::{OTHER_UID, is_root, set_mode};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -21,9 +22,7 @@ use super::pinned::{
 use super::{CASE_BOUND, TICK, status};
 use crate::error::Fault;
 use crate::pinned::NOT_A_KEY_FILE;
-use crate::{
-    AccessError, Client, ClientError, UnsafeReason, connect_discovered_pinned, connect_key_file,
-};
+use crate::{AccessError, Client, ClientError, connect_discovered_pinned, connect_key_file};
 
 const CONTRACT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../contracts/connect.json");
 const FORMAT: u32 = 1;
@@ -250,12 +249,13 @@ fn reason_of(error: &ClientError) -> &'static str {
         panic!("{error:?}")
     };
     match access {
-        AccessError::Unsafe { reason, .. } | AccessError::NamedUnsafe { reason, .. } => {
-            match reason {
-                UnsafeReason::ReadableByOther => "readable_by_other",
-                UnsafeReason::WritableByOther => "writable_by_other",
-                UnsafeReason::Link => "link",
-                UnsafeReason::NotPlainFile => "not_plain_file",
+        AccessError::Unsafe(refusal) | AccessError::NamedUnsafe(refusal) => {
+            match (refusal.place, refusal.reason) {
+                (Place::LinkAbove | Place::LinkLimit, _)
+                | (_, EntryReason::Link | EntryReason::Links(_)) => "link",
+                (_, EntryReason::Other) => "not_plain_file",
+                (_, EntryReason::Rights(mode)) if !lets_others_write(mode) => "readable_by_other",
+                _ => "writable_by_other",
             }
         }
         AccessError::Unreadable { source, .. } if source.to_string() == NOT_A_KEY_FILE => {

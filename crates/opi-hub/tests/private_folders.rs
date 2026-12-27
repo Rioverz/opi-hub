@@ -6,7 +6,8 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use common::{TestHome, data_args, entry_refusal, logged, stop_hub};
+use common::{DATA_FOLDER_DOCS, TestHome, data_args, entry_refusal, logged, stop_hub};
+use opi_crash::private::owner_name;
 use opi_crash::test_support::{
     OPEN_FOLDER, OTHER_UID, OWNER_ONLY_FILE, STICKY_OPEN_FOLDER, is_root, mode, set_mode,
 };
@@ -68,13 +69,16 @@ impl Floor {
     }
 }
 
-// Owner refusal line start and end, the owner name between them
-fn owner_refusal_parts(kind: &str, path: &Path) -> (String, &'static str) {
+// Owner refusal start and end, the owner name between them
+fn owner_refusal_parts(path: &Path) -> (String, String) {
     (
-        format!("opi-hub: the {kind} folder {} belongs to ", path.display()),
-        ". Remove it, or choose another folder with --data-dir.\n",
+        format!("opi-hub: Folder: {}\nIt belongs to ", path.display()),
+        format!(", so OPI will not use it\nSee <{DATA_FOLDER_DOCS}>\n"),
     )
 }
+
+// Fact of an open folder above the run folder
+const ABOVE_OPEN: &str = "is a folder above the run folder and is writable by other accounts";
 
 // Write file name outside the hub folders, with known bytes
 fn outside_file(floor: &Floor, name: &str) -> PathBuf {
@@ -140,13 +144,13 @@ fn a_data_folder_of_another_account_stops_the_hub_with_the_owner_refusal() {
         (PathBuf::from("/usr/share"), Some("root"))
     };
     let stderr = floor.refused(&data_args(&data_dir), &[]);
-    let (start, end) = owner_refusal_parts("run", &data_dir);
+    let (start, end) = owner_refusal_parts(&data_dir);
     assert!(stderr.starts_with(&start), "{stderr}");
-    assert!(stderr.ends_with(end), "{stderr}");
+    assert!(stderr.ends_with(&end), "{stderr}");
     let named = &stderr[start.len()..stderr.len() - end.len()];
     match owner {
-        Some(owner) => assert!(named.starts_with(&format!("{owner}, not to ")), "{named}"),
-        None => assert!(named.ends_with(", not to root"), "{named}"),
+        Some(owner) => assert_eq!(named, owner),
+        None => assert_eq!(named, owner_name(OTHER_UID)),
     }
 }
 
@@ -157,7 +161,7 @@ fn a_run_folder_that_is_a_link_stops_the_hub() {
     let data_dir = floor.path("data");
     symlink(&real, &data_dir).unwrap();
     let stderr = floor.refused(&data_args(&data_dir), &[]);
-    assert_eq!(stderr, entry_refusal(&data_dir, Some("run"), "a link"));
+    assert_eq!(stderr, entry_refusal("Link", &data_dir, "is a link", "it"));
 }
 
 #[test]
@@ -169,7 +173,11 @@ fn a_parent_link_in_a_sticky_open_folder_stops_the_hub() {
     let parent = sticky.join("parent");
     symlink(&real, &parent).unwrap();
     let stderr = floor.refused(&data_args(&parent.join("data")), &[]);
-    assert_eq!(stderr, entry_refusal(&parent, Some("run"), "a link"));
+    let fact = "is a link another account could have made";
+    assert_eq!(
+        stderr,
+        entry_refusal("Link", &parent, fact, "the run folder")
+    );
 }
 
 #[test]
@@ -180,7 +188,7 @@ fn a_data_folder_under_an_open_folder_stops_the_hub() {
     let stderr = floor.refused(&data_args(&open.join("data")), &[]);
     assert_eq!(
         stderr,
-        entry_refusal(&open, Some("run"), "open to other accounts")
+        entry_refusal("Folder above", &open, ABOVE_OPEN, "the run folder")
     );
 }
 
@@ -198,7 +206,7 @@ fn a_parent_link_to_a_folder_under_an_open_folder_stops_the_hub() {
     let stderr = floor.refused(&data_args(&link.join("data")), &[]);
     assert_eq!(
         stderr,
-        entry_refusal(&open, Some("run"), "open to other accounts")
+        entry_refusal("Folder above", &open, ABOVE_OPEN, "the run folder")
     );
 }
 
@@ -210,7 +218,7 @@ fn an_xdg_runtime_folder_under_an_open_folder_stops_the_hub() {
     let stderr = floor.refused(&[], &[("XDG_RUNTIME_DIR", open.as_os_str())]);
     assert_eq!(
         stderr,
-        entry_refusal(&open, Some("run"), "open to other accounts")
+        entry_refusal("Folder above", &open, ABOVE_OPEN, "the run folder")
     );
 }
 
@@ -233,7 +241,11 @@ fn a_link_cycle_above_the_data_folder_stops_the_hub() {
     let cycle = floor.folder("private").join("cycle");
     symlink("cycle", &cycle).unwrap();
     let stderr = floor.refused(&data_args(&cycle.join("data")), &[]);
-    assert_eq!(stderr, entry_refusal(&cycle, Some("run"), "a link"));
+    let fact = "leads through more than 40 links";
+    assert_eq!(
+        stderr,
+        entry_refusal("Link", &cycle, fact, "the run folder")
+    );
 }
 
 // Link to missing target folder makes nothing at the target
@@ -298,7 +310,7 @@ fn a_start_entry_that_is_a_link_stops_the_hub() {
         let stderr = floor.refused(&data_args(&data_dir), &[]);
         assert_eq!(
             stderr,
-            entry_refusal(&data_dir.join(name), Some("run"), "a link")
+            entry_refusal("Link", &data_dir.join(name), "is a link", "it")
         );
         assert_eq!(fs::read(&target).unwrap(), KEPT, "{name}");
     }
@@ -352,11 +364,11 @@ fn a_loose_entry_in_a_loose_folder_stops_the_hub() {
     for row in ["hub.lock", "hub.log"] {
         let floor = Floor::new();
         let data_dir = floor.folder("data");
-        let (folder, entry, kind) = if row == "hub.lock" {
-            (data_dir.clone(), data_dir.join("hub.lock"), Some("run"))
+        let (folder, entry) = if row == "hub.lock" {
+            (data_dir.clone(), data_dir.join("hub.lock"))
         } else {
             let logs = floor.folder("data/logs");
-            (logs.clone(), logs.join("hub.log"), None)
+            (logs.clone(), logs.join("hub.log"))
         };
         fs::write(&entry, LEFT_LOCK).unwrap();
         set_mode(&entry, LOOSE_FILE).unwrap();
@@ -364,7 +376,7 @@ fn a_loose_entry_in_a_loose_folder_stops_the_hub() {
         let stderr = floor.refused(&data_args(&data_dir), &[]);
         assert_eq!(
             stderr,
-            entry_refusal(&entry, kind, "open to other accounts"),
+            entry_refusal("File", &entry, "is writable by other accounts", "it"),
             "{row}"
         );
     }
@@ -379,10 +391,10 @@ fn a_lock_with_a_second_hard_link_stops_the_hub() {
         set_mode(&other, OWNER_ONLY_FILE).unwrap();
         fs::hard_link(&other, data_dir.join(name)).unwrap();
         let stderr = floor.refused(&data_args(&data_dir), &[]);
-        let reason = "a file with another hard link";
+        let fact = "has another hard link";
         assert_eq!(
             stderr,
-            entry_refusal(&data_dir.join(name), Some("run"), reason)
+            entry_refusal("File", &data_dir.join(name), fact, "it")
         );
         assert_eq!(fs::read(&other).unwrap(), KEPT, "{name}");
     }
@@ -415,15 +427,15 @@ fn a_subfolder_that_is_a_link_is_refused() {
         match row {
             "logs" => {
                 let stderr = floor.refused(&[], &[]);
-                assert_eq!(stderr, entry_refusal(&link, None, "a link"));
+                assert_eq!(stderr, entry_refusal("Link", &link, "is a link", "it"));
             }
             "run" => {
                 let stderr = floor.refused(&[], &unset_runtime);
-                assert_eq!(stderr, entry_refusal(&link, Some("run"), "a link"));
+                assert_eq!(stderr, entry_refusal("Link", &link, "is a link", "it"));
             }
             _ => {
                 let log = floor.run_log(&[], &[], &state.join("logs"));
-                let refusal = entry_refusal(&link, None, "a link");
+                let refusal = entry_refusal("Link", &link, "is a link", "it");
                 let expected = format!("folder {} not read: {}", link.display(), logged(&refusal));
                 assert!(log.contains(&expected), "{log}");
             }
@@ -447,7 +459,7 @@ fn a_crash_folder_link_warns_and_the_hub_starts() {
     let link = logs.join("diagnostics");
     symlink(&outside, &link).unwrap();
     let log = floor.run_log(&data_args(&data_dir), &[], &logs);
-    let refusal = entry_refusal(&link, None, "a link");
+    let refusal = entry_refusal("Link", &link, "is a link", "it");
     let warning = format!(
         "opi-hub: warning: crash folder {}: {}",
         link.display(),
@@ -472,7 +484,7 @@ fn a_later_file_that_is_a_link_is_left_alone() {
             data_dir.join(name)
         };
         symlink(&target, &file).unwrap();
-        let refusal = entry_refusal(&file, None, "a link");
+        let refusal = entry_refusal("Link", &file, "is a link", "it");
         if name == "hub.log" {
             assert_eq!(floor.refused(&data_args(&data_dir), &[]), refusal);
         } else {
@@ -492,8 +504,11 @@ fn a_hub_log_with_a_second_hard_link_is_refused() {
     set_mode(&other, OWNER_ONLY_FILE).unwrap();
     fs::hard_link(&other, logs.join("hub.log")).unwrap();
     let stderr = floor.refused(&data_args(&data_dir), &[]);
-    let reason = "a file with another hard link";
-    assert_eq!(stderr, entry_refusal(&logs.join("hub.log"), None, reason));
+    let fact = "has another hard link";
+    assert_eq!(
+        stderr,
+        entry_refusal("File", &logs.join("hub.log"), fact, "it")
+    );
     assert_eq!(fs::read(&other).unwrap(), KEPT);
 }
 
@@ -521,7 +536,7 @@ fn a_lock_that_is_a_pipe_stops_the_hub_at_once() {
     let stderr = floor.refused(&data_args(&data_dir), &[]);
     assert_eq!(
         stderr,
-        entry_refusal(&lock, Some("run"), "not a plain file")
+        entry_refusal("Path", &lock, "is not a plain file", "it")
     );
 }
 
@@ -551,7 +566,7 @@ fn a_loose_state_file_in_a_loose_state_folder_is_refused_in_the_log() {
         set_mode(&file, LOOSE_FILE).unwrap();
         let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
         let log = floor.run_log(&args, &[], &folder.join("logs"));
-        let refusal = entry_refusal(&file, None, "open to other accounts");
+        let refusal = entry_refusal("File", &file, "is writable by other accounts", "it");
         assert!(log.contains(logged(&refusal)), "{row}: {log}");
     }
 }
@@ -590,7 +605,7 @@ fn xdg_state_lock_link_is_refused() {
     let lock = state.join("hub.state.lock");
     symlink(&target, &lock).unwrap();
     let stderr = floor.refused(&[], &[]);
-    assert_eq!(stderr, entry_refusal(&lock, Some("state"), "a link"));
+    assert_eq!(stderr, entry_refusal("Link", &lock, "is a link", "it"));
     assert_eq!(fs::read(&target).unwrap(), KEPT);
 }
 
@@ -613,7 +628,7 @@ fn xdg_state_folder_link_is_refused() {
     let state = floor.xdg_state();
     symlink(&real, &state).unwrap();
     let stderr = floor.refused(&[], &[]);
-    assert_eq!(stderr, entry_refusal(&state, Some("state"), "a link"));
+    assert_eq!(stderr, entry_refusal("Link", &state, "is a link", "it"));
 }
 
 // Root only, as another user a unit test covers the entry rule
@@ -627,7 +642,9 @@ fn xdg_state_folder_of_another_account_is_refused() {
     fs::create_dir_all(&state).unwrap();
     std::os::unix::fs::chown(&state, Some(OTHER_UID), None).unwrap();
     let stderr = floor.refused(&[], &[]);
-    let (start, end) = owner_refusal_parts("state", &state);
+    let (start, end) = owner_refusal_parts(&state);
     assert!(stderr.starts_with(&start), "{stderr}");
-    assert!(stderr.ends_with(&format!(", not to root{end}")), "{stderr}");
+    assert!(stderr.ends_with(&end), "{stderr}");
+    let named = &stderr[start.len()..stderr.len() - end.len()];
+    assert_eq!(named, owner_name(OTHER_UID));
 }

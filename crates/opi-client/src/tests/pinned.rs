@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Instant;
 
-use opi_crash::private::{EntryReason, FolderKind, FolderRefusal, PrivateFolder};
+use opi_crash::private::{EntryReason, FolderKind, FolderRefusal, Place, PrivateFolder, Refusal};
 use opi_crash::{Durability, Temporary};
 use opi_hub::HubAccess;
 use opi_identity::{HubIdentity, PinnedKey, pinned_config};
@@ -35,8 +35,8 @@ use super::{
 use crate::error::Fault;
 use crate::pinned::{AccessKey, NOT_A_KEY_FILE, address, refused_file};
 use crate::{
-    AccessError, ClientError, Options, UnsafeReason, connect_discovered_pinned, connect_key_file,
-    connect_pinned, read_operator_token,
+    AccessError, ClientError, Options, connect_discovered_pinned, connect_key_file, connect_pinned,
+    read_operator_token,
 };
 
 pub(super) const TOKEN: &str = "opi_owner_secret-one";
@@ -360,8 +360,20 @@ where
     (error, listener.connections.load(Ordering::SeqCst))
 }
 
-fn unsafe_at(path: PathBuf, reason: UnsafeReason) -> String {
-    whole(&ClientError::Access(AccessError::Unsafe { path, reason }))
+// File type bits of a stat mode, part of a rights refusal's mode
+#[cfg(unix)]
+pub(super) const FILE_TYPE: u32 = 0o100_000;
+#[cfg(unix)]
+const FOLDER_TYPE: u32 = 0o040_000;
+
+fn unsafe_at(place: Place, path: PathBuf, reason: EntryReason) -> String {
+    let kind = Some(FolderKind::Run);
+    whole(&ClientError::Access(AccessError::Unsafe(Refusal {
+        place,
+        kind,
+        path,
+        reason,
+    })))
 }
 
 // Real hub serving TLS with the access it wrote to its run folder
@@ -796,7 +808,10 @@ async fn a_linked_access_key_gives_unsafe_and_no_connection() {
     std::os::unix::fs::symlink(&target, run.path().join(ACCESS_KEY_FILE)).unwrap();
     let (error, dials) = refused_before_dial(run.path()).await;
     let path = run.path().join(ACCESS_KEY_FILE);
-    assert_eq!(whole(&error), unsafe_at(path, UnsafeReason::Link));
+    assert_eq!(
+        whole(&error),
+        unsafe_at(Place::Entry, path, EntryReason::Link)
+    );
     assert_eq!(dials, 0);
 }
 
@@ -809,7 +824,10 @@ async fn an_access_key_with_a_second_hard_link_gives_unsafe_and_no_connection() 
     let path = run.path().join(ACCESS_KEY_FILE);
     std::fs::hard_link(&path, run.path().join("second.key")).unwrap();
     let (error, dials) = refused_before_dial(run.path()).await;
-    assert_eq!(whole(&error), unsafe_at(path, UnsafeReason::Link));
+    assert_eq!(
+        whole(&error),
+        unsafe_at(Place::Entry, path, EntryReason::Links(2))
+    );
     assert_eq!(dials, 0);
 }
 
@@ -828,7 +846,11 @@ async fn a_group_readable_access_key_gives_unsafe_readable_and_keeps_its_mode() 
     let (error, dials) = refused_before_dial(run.path()).await;
     assert_eq!(
         whole(&error),
-        unsafe_at(path.clone(), UnsafeReason::ReadableByOther)
+        unsafe_at(
+            Place::Entry,
+            path.clone(),
+            EntryReason::Rights(FILE_TYPE | 0o640)
+        )
     );
     assert_eq!(dials, 0);
     assert_eq!(mode(&path).unwrap(), 0o640);
@@ -846,7 +868,7 @@ async fn a_group_writable_access_key_gives_unsafe_writable() {
     let (error, dials) = refused_before_dial(run.path()).await;
     assert_eq!(
         whole(&error),
-        unsafe_at(path, UnsafeReason::WritableByOther)
+        unsafe_at(Place::Entry, path, EntryReason::Rights(FILE_TYPE | 0o620))
     );
     assert_eq!(dials, 0);
 }
@@ -867,7 +889,10 @@ async fn a_linked_discovery_file_gives_unsafe() {
         .await
         .unwrap_err();
     hidden(&error, TOKEN);
-    assert_eq!(whole(&error), unsafe_at(path, UnsafeReason::Link));
+    assert_eq!(
+        whole(&error),
+        unsafe_at(Place::Entry, path, EntryReason::Link)
+    );
 }
 
 // Open folder without sticky above the run folder is unsafe, named
@@ -883,7 +908,7 @@ async fn an_open_folder_without_sticky_on_the_path_gives_unsafe_naming_it() {
     let (error, dials) = refused_before_dial(run.path()).await;
     assert_eq!(
         whole(&error),
-        unsafe_at(open, UnsafeReason::WritableByOther)
+        unsafe_at(Place::Above, open, EntryReason::Rights(FOLDER_TYPE | 0o777))
     );
     assert_eq!(dials, 0);
 }
@@ -897,7 +922,11 @@ async fn a_loose_run_folder_gives_unsafe_and_keeps_its_mode() {
     write_key(&run, TOKEN, &key.pem);
     set_mode(run.path(), 0o750).unwrap();
     let (error, dials) = refused_before_dial(run.path()).await;
-    let expected = unsafe_at(run.path().to_path_buf(), UnsafeReason::ReadableByOther);
+    let expected = unsafe_at(
+        Place::Folder,
+        run.path().to_path_buf(),
+        EntryReason::Rights(FOLDER_TYPE | 0o750),
+    );
     assert_eq!(whole(&error), expected);
     assert_eq!(dials, 0);
     assert_eq!(mode(run.path()).unwrap(), 0o750);
@@ -923,7 +952,10 @@ async fn an_access_key_that_is_a_folder_gives_unsafe_not_a_plain_file() {
     let path = run.path().join(ACCESS_KEY_FILE);
     std::fs::create_dir(&path).unwrap();
     let (error, dials) = refused_before_dial(run.path()).await;
-    assert_eq!(whole(&error), unsafe_at(path, UnsafeReason::NotPlainFile));
+    assert_eq!(
+        whole(&error),
+        unsafe_at(Place::Entry, path, EntryReason::Other)
+    );
     assert_eq!(dials, 0);
 }
 
@@ -942,7 +974,10 @@ async fn a_link_in_an_open_folder_on_the_run_path_gives_unsafe() {
     let link = sticky.join("link");
     std::os::unix::fs::symlink(&real, &link).unwrap();
     let (error, dials) = refused_before_dial(&link.join("run")).await;
-    assert_eq!(whole(&error), unsafe_at(link, UnsafeReason::Link));
+    assert_eq!(
+        whole(&error),
+        unsafe_at(Place::LinkAbove, link, EntryReason::Link)
+    );
     assert_eq!(dials, 0);
 }
 
@@ -967,21 +1002,39 @@ fn the_unreadable_text_is_the_design_text() {
 // Unsafe text is the design text for each reason
 #[test]
 fn the_unsafe_text_is_the_design_text_for_each_reason() {
-    for (reason, shown) in [
-        (UnsafeReason::WritableByOther, "writable by another account"),
-        (UnsafeReason::ReadableByOther, "readable by another account"),
-        (UnsafeReason::Link, "a link another account could have made"),
-        (UnsafeReason::NotPlainFile, "not a plain file"),
+    for (place, reason, shown) in [
+        (
+            Place::Entry,
+            EntryReason::Rights(0o620),
+            "File: /run/opi/access.key\nIt is writable by other accounts, so OPI will not use it",
+        ),
+        (
+            Place::Entry,
+            EntryReason::Rights(0o640),
+            "File: /run/opi/access.key\nIt is open to other accounts, so OPI will not use it",
+        ),
+        (
+            Place::LinkAbove,
+            EntryReason::Link,
+            "Link: /run/opi/access.key\nIt is a link another account could have made, so OPI will not use \
+             the run folder",
+        ),
+        (
+            Place::Entry,
+            EntryReason::Other,
+            "Path: /run/opi/access.key\nIt is not a plain file, so OPI will not use it",
+        ),
     ] {
-        let error = ClientError::Access(AccessError::Unsafe {
+        let error = ClientError::Access(AccessError::Unsafe(Refusal {
+            place,
+            kind: Some(FolderKind::Run),
             path: PathBuf::from(SHOWN_PATH),
             reason,
-        });
+        }));
         assert_eq!(
             error.to_string(),
             format!(
-                "/run/opi/access.key is {shown}, so the client will not use it. Fix its rights, or remove it \
-                 and start opi-hub again."
+                "{shown}\nSee <https://github.com/Rioverz/opi-hub/blob/main/docs/run.md#the-data-folder>"
             )
         );
     }
@@ -1021,38 +1074,26 @@ fn the_not_the_hub_text_is_the_design_text() {
 #[test]
 fn each_folder_refusal_maps_to_its_reason_or_unreadable() {
     let key_path = PathBuf::from(SHOWN_PATH);
-    let entry = |reason| FolderRefusal::Entry {
-        kind: None,
-        path: key_path.clone(),
-        reason,
+    let refused = |place, reason| {
+        FolderRefusal::Refused(Refusal {
+            place,
+            kind: Some(FolderKind::Run),
+            path: key_path.clone(),
+            reason,
+        })
     };
-    let owner = FolderRefusal::Owner {
-        kind: FolderKind::Run,
-        path: key_path.clone(),
-        owner: 1,
-        you: 2,
-    };
-    for (refusal, reason) in [
-        (owner, UnsafeReason::WritableByOther),
-        (entry(EntryReason::Link), UnsafeReason::Link),
-        (entry(EntryReason::Links(2)), UnsafeReason::Link),
-        (entry(EntryReason::Other), UnsafeReason::NotPlainFile),
-        (entry(EntryReason::Owner(1)), UnsafeReason::WritableByOther),
-        (
-            entry(EntryReason::Rights(0o640)),
-            UnsafeReason::ReadableByOther,
-        ),
-        (
-            entry(EntryReason::Rights(0o620)),
-            UnsafeReason::WritableByOther,
-        ),
-        (
-            entry(EntryReason::NoAccessLists),
-            UnsafeReason::WritableByOther,
-        ),
+    for (place, reason) in [
+        (Place::Folder, EntryReason::Owner(1)),
+        (Place::Entry, EntryReason::Link),
+        (Place::Entry, EntryReason::Links(2)),
+        (Place::Entry, EntryReason::Other),
+        (Place::Entry, EntryReason::Owner(1)),
+        (Place::Entry, EntryReason::Rights(0o640)),
+        (Place::Entry, EntryReason::Rights(0o620)),
+        (Place::Entry, EntryReason::NoAccessLists),
     ] {
-        let mapped = refused_file(refusal, &key_path);
-        assert_eq!(whole(&mapped), unsafe_at(key_path.clone(), reason));
+        let mapped = refused_file(refused(place, reason), &key_path);
+        assert_eq!(whole(&mapped), unsafe_at(place, key_path.clone(), reason));
     }
     let io = FolderRefusal::Io(io::Error::from(io::ErrorKind::NotFound));
     let mapped = refused_file(io, &key_path);
@@ -1175,11 +1216,14 @@ async fn named_refused_before_dial(key_file: &Path) -> (ClientError, usize) {
 }
 
 #[cfg(unix)]
-fn named_unsafe_at(path: PathBuf, reason: UnsafeReason) -> String {
-    whole(&ClientError::Access(AccessError::NamedUnsafe {
+fn named_unsafe_at(place: Place, path: PathBuf, reason: EntryReason) -> String {
+    let kind = None;
+    whole(&ClientError::Access(AccessError::NamedUnsafe(Refusal {
+        place,
+        kind,
         path,
         reason,
-    }))
+    })))
 }
 
 fn write_operator_token(run: &PrivateFolder) {
@@ -1283,14 +1327,16 @@ async fn a_named_key_from_a_listener_without_the_hub_key_gives_not_the_hub() {
 fn the_named_key_file_texts_are_the_design_texts() {
     let path = PathBuf::from("keys").join(KEY_FILE);
     let shown = path.display();
-    let named = AccessError::NamedUnsafe {
+    let named = AccessError::NamedUnsafe(Refusal {
+        place: Place::Entry,
+        kind: None,
         path: path.clone(),
-        reason: UnsafeReason::ReadableByOther,
-    };
+        reason: EntryReason::Rights(0o640),
+    });
     assert_eq!(
         named.to_string(),
         format!(
-            "{shown} is readable by another account, so the client will not use it. Copy access.key from the \
+            "{shown} is open to other accounts, so the client will not use it. Copy access.key from the \
              trusted opi-hub host to a private file owned by this account, and set OPI_HUB_KEY_FILE to that file."
         )
     );
@@ -1359,7 +1405,11 @@ async fn a_key_file_others_may_read_is_refused_and_nothing_is_sent() {
     let (error, dials) = named_refused_before_dial(&path).await;
     assert_eq!(
         whole(&error),
-        named_unsafe_at(path.clone(), UnsafeReason::ReadableByOther)
+        named_unsafe_at(
+            Place::Entry,
+            path.clone(),
+            EntryReason::Rights(FILE_TYPE | LOOSE_FILE)
+        )
     );
     assert_eq!(dials, 0);
     assert_eq!(mode(&path).unwrap(), LOOSE_FILE);
@@ -1376,7 +1426,10 @@ async fn a_linked_key_file_is_refused_and_nothing_is_sent() {
     let link = dir.path().join("link.key");
     std::os::unix::fs::symlink(&real, &link).unwrap();
     let (error, dials) = named_refused_before_dial(&link).await;
-    assert_eq!(whole(&error), named_unsafe_at(link, UnsafeReason::Link));
+    assert_eq!(
+        whole(&error),
+        named_unsafe_at(Place::Entry, link, EntryReason::Link)
+    );
     assert_eq!(dials, 0);
 }
 
@@ -1389,7 +1442,10 @@ async fn a_key_file_with_a_second_link_is_refused_and_nothing_is_sent() {
     let path = named_key(dir.path(), TOKEN, &key.pem);
     std::fs::hard_link(&path, dir.path().join("second.key")).unwrap();
     let (error, dials) = named_refused_before_dial(&path).await;
-    assert_eq!(whole(&error), named_unsafe_at(path, UnsafeReason::Link));
+    assert_eq!(
+        whole(&error),
+        named_unsafe_at(Place::Entry, path, EntryReason::Links(2))
+    );
     assert_eq!(dials, 0);
 }
 
@@ -1403,7 +1459,7 @@ async fn a_folder_at_the_key_file_path_is_refused_and_nothing_is_sent() {
     let (error, dials) = named_refused_before_dial(&path).await;
     assert_eq!(
         whole(&error),
-        named_unsafe_at(path, UnsafeReason::NotPlainFile)
+        named_unsafe_at(Place::Entry, path, EntryReason::Other)
     );
     assert_eq!(dials, 0);
 }
@@ -1421,7 +1477,11 @@ async fn a_key_file_below_a_folder_others_may_write_is_refused() {
     let (error, dials) = named_refused_before_dial(&path).await;
     assert_eq!(
         whole(&error),
-        named_unsafe_at(open, UnsafeReason::WritableByOther)
+        named_unsafe_at(
+            Place::Above,
+            open,
+            EntryReason::Rights(FOLDER_TYPE | OPEN_FOLDER)
+        )
     );
     assert_eq!(dials, 0);
 }
@@ -1499,7 +1559,7 @@ async fn a_key_file_below_a_folder_of_another_account_is_refused_with_that_owner
     let (error, dials) = named_refused_before_dial(&path).await;
     assert_eq!(
         whole(&error),
-        named_unsafe_at(theirs, UnsafeReason::WritableByOther)
+        named_unsafe_at(Place::Above, theirs, EntryReason::Owner(OTHER_UID))
     );
     assert_eq!(dials, 0);
 }

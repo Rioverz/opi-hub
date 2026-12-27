@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use opi_crash::private::{
-    EntryReason, FolderKind, FolderRefusal, NamedEntry, NamedFile, NamedPath, OtherFile,
-    PrivateFolder, check_named_file, check_named_path, lets_others_write,
+    FolderKind, FolderRefusal, NamedEntry, NamedFile, NamedPath, OtherFile, PrivateFolder,
+    check_named_file, check_named_path, other_owner_refusal, owner_name,
 };
 use opi_identity::{Fingerprint, PinnedKey, pin_of_pem, pinned_config};
 use opi_protocol::{
@@ -28,7 +28,7 @@ use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode, Uri};
 
 use crate::client::{Client, Options, TrustSource, negotiated, refused};
-use crate::error::{AccessError, ClientError, Fault, UnsafeReason};
+use crate::error::{AccessError, ClientError, Fault};
 use crate::pins::{self, CLIENT_PINS_FILE};
 
 /// Key reads and dials per connect (one more after a hub restart)
@@ -151,7 +151,7 @@ fn read_with_pins(path: &Path, state_dir: &Path) -> Result<AccessKey, ClientErro
     let saved = pins::saved_pin(state_dir, &resolved).map_err(ClientError::Access)?;
     let file = match (entry, saved) {
         (NamedEntry::Own(file), _) => file,
-        (NamedEntry::Other { owner, .. }, None) => return Err(other_owner(path, owner)),
+        (NamedEntry::Other { id, .. }, None) => return Err(other_owner(path, id)),
         (NamedEntry::Other { .. }, Some(_)) => {
             let again = checked_path(path, OtherFile::Open)?;
             match again.entry {
@@ -187,10 +187,10 @@ fn named_refusal(refusal: FolderRefusal, path: &Path) -> ClientError {
     ClientError::Access(named_form(refused_access(refusal, path)))
 }
 
-fn other_owner(path: &Path, owner: String) -> ClientError {
+fn other_owner(path: &Path, owner: u32) -> ClientError {
     ClientError::Access(AccessError::OtherOwner {
         path: path.to_path_buf(),
-        owner,
+        owner: owner_name(owner),
     })
 }
 
@@ -253,14 +253,10 @@ fn certificate_pin(path: &Path) -> Result<Fingerprint, ClientError> {
             source: Arc::new(source),
         })
     };
-    let mut file = match check_named_file(path).map_err(|refusal| unusable(refusal.into()))? {
+    let refused = |refusal: FolderRefusal| unusable(refusal.into());
+    let mut file = match check_named_file(path).map_err(refused)? {
         NamedFile::Own(file) => file,
-        NamedFile::OtherOwner(owner) => {
-            return Err(unusable(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("it belongs to OS account {owner}"),
-            )));
-        }
+        NamedFile::OtherOwner(owner) => return Err(refused(other_owner_refusal(path, owner))),
     };
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(unusable)?;
@@ -270,7 +266,7 @@ fn certificate_pin(path: &Path) -> Result<Fingerprint, ClientError> {
 // Named-file form of a key refusal (the unsafe one has its own)
 fn named_form(error: AccessError) -> AccessError {
     match error {
-        AccessError::Unsafe { path, reason } => AccessError::NamedUnsafe { path, reason },
+        AccessError::Unsafe(refusal) => AccessError::NamedUnsafe(refusal),
         error @ (AccessError::Unreadable { .. }
         | AccessError::Refused { .. }
         | AccessError::NotTheHub { .. }
@@ -319,26 +315,7 @@ fn refused_access(refusal: FolderRefusal, key_path: &Path) -> AccessError {
             path,
             source: Arc::new(error),
         },
-        FolderRefusal::Owner { path, .. } => AccessError::Unsafe {
-            path,
-            reason: UnsafeReason::WritableByOther,
-        },
-        FolderRefusal::Entry { path, reason, .. } => AccessError::Unsafe {
-            path,
-            reason: unsafe_reason(reason),
-        },
-    }
-}
-
-// Reason a private folder entry refusal shows to the user
-fn unsafe_reason(reason: EntryReason) -> UnsafeReason {
-    match reason {
-        EntryReason::Link | EntryReason::Links(_) => UnsafeReason::Link,
-        EntryReason::Other => UnsafeReason::NotPlainFile,
-        EntryReason::Rights(mode) if !lets_others_write(mode) => UnsafeReason::ReadableByOther,
-        EntryReason::Owner(_) | EntryReason::Rights(_) | EntryReason::NoAccessLists => {
-            UnsafeReason::WritableByOther
-        }
+        FolderRefusal::Refused(refusal) => AccessError::Unsafe(refusal),
     }
 }
 
