@@ -149,15 +149,16 @@ pub fn data_args(data_dir: &Path) -> [&OsStr; 2] {
     [OsStr::new("--data-dir"), data_dir.as_os_str()]
 }
 
-/// Entry refusal line as the hub prints it
+/// Where a refusal sends the user, as the hub prints it
 #[allow(dead_code, reason = "not every opi-hub test file reads a refusal")]
-pub fn entry_refusal(path: &Path, kind: Option<&str>, reason: &str) -> String {
-    let folder = kind
-        .map(|kind| format!(" in the {kind} folder"))
-        .unwrap_or_default();
+pub const DATA_FOLDER_DOCS: &str =
+    "https://github.com/Rioverz/opi-hub/blob/main/docs/run.md#the-data-folder";
+
+/// Refusal lines as the hub prints them: label, path, fact, what is not used
+#[allow(dead_code, reason = "not every opi-hub test file reads a refusal")]
+pub fn entry_refusal(label: &str, path: &Path, fact: &str, object: &str) -> String {
     format!(
-        "opi-hub: {}{folder} is {reason}, so opi-hub will not use it. \
-         Remove it and start again.\n",
+        "opi-hub: {label}: {}\nIt {fact}, so OPI will not use {object}\nSee <{DATA_FOLDER_DOCS}>\n",
         path.display()
     )
 }

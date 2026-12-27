@@ -789,20 +789,26 @@ fn an_owner_only_plain_file_with_one_link_is_used() {
 #[test]
 fn the_credential_owner_s_folder_passes_only_the_named_file_rule() {
     use crate::private::named::passed_verdict;
-    use crate::private::{EntryReason, FolderRefusal, parent_verdict, parent_verdict_for};
+    use crate::private::{
+        EntryReason, FolderRefusal, Place, Refusal, parent_verdict, parent_verdict_for,
+    };
     const OWNER_A: u32 = 2001;
     const OWNER_B: u32 = 2002;
     let folder = PathBuf::from("keys");
     assert!(!parent_verdict(OWNER_A, 0o755, USER, false));
     assert!(parent_verdict_for(OWNER_A, 0o755, USER, &[OWNER_A], false));
-    let passed = [(folder.clone(), OWNER_A)];
+    let passed = [(Place::Above, folder.clone(), OWNER_A)];
     assert!(passed_verdict(&passed, OWNER_A, USER).is_ok());
     let refused = passed_verdict(&passed, OWNER_B, USER).unwrap_err();
     assert!(
         matches!(
             &refused,
-            FolderRefusal::Entry { kind: None, path, reason: EntryReason::Owner(OWNER_A) }
-                if *path == folder
+            FolderRefusal::Refused(Refusal {
+                place: Place::Above,
+                kind: None,
+                path,
+                reason: EntryReason::Owner(OWNER_A),
+            }) if *path == folder
         ),
         "{refused:?}"
     );
@@ -1134,14 +1140,14 @@ fn system_and_administrators_as_owner_map_to_root_and_pass_the_parent_rule() {
 // Other account number reaches the owner refusal as its owner
 #[test]
 fn another_account_number_is_the_owner_the_refusal_names() {
-    use crate::private::{FolderKind, FolderRefusal, WINDOWS_USER};
+    use crate::private::{EntryReason, FolderKind, FolderRefusal, Place, Refusal};
     let number = u32::MAX - 1;
-    let refusal = FolderRefusal::Owner {
-        kind: FolderKind::Run,
+    let refusal = FolderRefusal::Refused(Refusal {
+        place: Place::Folder,
+        kind: Some(FolderKind::Run),
         path: PathBuf::from("hub"),
-        owner: number,
-        you: WINDOWS_USER,
-    };
+        reason: EntryReason::Owner(number),
+    });
     let text = refusal.to_string();
     assert!(
         text.contains(&format!("belongs to user id {number},")),
@@ -1152,26 +1158,31 @@ fn another_account_number_is_the_owner_the_refusal_names() {
 // Folder on a volume without access lists is refused with its reason
 #[test]
 fn a_volume_without_access_lists_is_refused_with_its_reason() {
-    use crate::private::{EntryReason, FolderKind, FolderRefusal, volume_verdict};
+    use crate::private::{
+        DATA_FOLDER_DOCS, EntryReason, FolderKind, FolderRefusal, Place, Refusal, volume_verdict,
+    };
     assert_eq!(volume_verdict(true), None);
     let reason = volume_verdict(false).unwrap();
     assert_eq!(reason, EntryReason::NoAccessLists);
-    let refusal = FolderRefusal::Entry {
+    let refusal = FolderRefusal::Refused(Refusal {
+        place: Place::Folder,
         kind: Some(FolderKind::Run),
         path: PathBuf::from("hub"),
         reason,
-    };
+    });
     assert_eq!(
         refusal.to_string(),
-        "hub in the run folder is on a file system that keeps no access lists, \
-         so opi-hub will not use it. Remove it and start again."
+        format!(
+            "Folder: hub\nIt is on a drive that keeps no access lists, \
+             so OPI will not use it\nSee <{DATA_FOLDER_DOCS}>"
+        )
     );
 }
 
 // Io and owner-only refusals give their OS error as source, others none
 #[test]
 fn every_folder_refusal_answers_its_inner_os_error_as_source_or_none() {
-    use crate::private::{EntryReason, FolderKind, FolderRefusal, OwnerOnlyStep, WINDOWS_USER};
+    use crate::private::{EntryReason, FolderKind, FolderRefusal, OwnerOnlyStep, Place, Refusal};
     use std::error::Error;
     const OS_CODE: i32 = 13;
     let io = FolderRefusal::Io(std::io::Error::from_raw_os_error(OS_CODE));
@@ -1182,18 +1193,19 @@ fn every_folder_refusal_answers_its_inner_os_error_as_source_or_none() {
         error: std::io::Error::from_raw_os_error(OS_CODE),
     };
     assert_eq!(source_os_error(&owner_only), Some(OS_CODE));
-    let owner = FolderRefusal::Owner {
-        kind: FolderKind::Run,
+    let owner = FolderRefusal::Refused(Refusal {
+        place: Place::Folder,
+        kind: Some(FolderKind::Run),
         path: PathBuf::from("hub"),
-        owner: u32::MAX - 1,
-        you: WINDOWS_USER,
-    };
+        reason: EntryReason::Owner(u32::MAX - 1),
+    });
     assert!(owner.source().is_none(), "{owner}");
-    let entry = FolderRefusal::Entry {
+    let entry = FolderRefusal::Refused(Refusal {
+        place: Place::Entry,
         kind: Some(FolderKind::Run),
         path: PathBuf::from("hub"),
         reason: EntryReason::Link,
-    };
+    });
     assert!(entry.source().is_none(), "{entry}");
 }
 
@@ -1463,7 +1475,7 @@ fn a_guarded_open_whose_owner_only_step_fails_keeps_the_text_and_the_os_error() 
 #[cfg(unix)]
 #[test]
 fn a_read_only_check_refuses_a_loose_last_folder_and_keeps_its_mode() {
-    use crate::private::{EntryReason, FolderKind, FolderRefusal, PrivateFolder};
+    use crate::private::{EntryReason, FolderKind, FolderRefusal, PrivateFolder, Refusal};
     use std::os::unix::fs::PermissionsExt;
     let dir = scratch("read-only-loose-folder");
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o750)).unwrap();
@@ -1471,7 +1483,8 @@ fn a_read_only_check_refuses_a_loose_last_folder_and_keeps_its_mode() {
     assert!(
         matches!(
             &refusal,
-            FolderRefusal::Entry { path, reason: EntryReason::Rights(_), .. } if *path == dir
+            FolderRefusal::Refused(Refusal { path, reason: EntryReason::Rights(_), .. })
+                if *path == dir
         ),
         "{refusal:?}"
     );
@@ -1506,7 +1519,9 @@ fn a_read_only_check_makes_no_missing_folder() {
 #[cfg(unix)]
 #[test]
 fn a_read_only_folder_refuses_a_loose_entry_and_keeps_its_mode() {
-    use crate::private::{EntryOpen, EntryReason, FolderKind, FolderRefusal, PrivateFolder};
+    use crate::private::{
+        EntryOpen, EntryReason, FolderKind, FolderRefusal, PrivateFolder, Refusal,
+    };
     use std::os::unix::fs::PermissionsExt;
     let dir = scratch("read-only-loose-entry");
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
@@ -1518,7 +1533,8 @@ fn a_read_only_folder_refuses_a_loose_entry_and_keeps_its_mode() {
     assert!(
         matches!(
             &refusal,
-            FolderRefusal::Entry { path, reason: EntryReason::Rights(_), .. } if *path == file
+            FolderRefusal::Refused(Refusal { path, reason: EntryReason::Rights(_), .. })
+                if *path == file
         ),
         "{refusal:?}"
     );
@@ -1788,11 +1804,128 @@ fn a_chain_of_forty_links_is_followed() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// New: a chain of forty-one links is refused at the link limit
+#[cfg(unix)]
+#[test]
+fn a_chain_of_forty_one_links_is_refused_at_the_link_limit() {
+    use crate::private::{EntryReason, FolderKind, FolderRefusal, Place, PrivateFolder, Refusal};
+    use crate::test_support::set_mode;
+    let dir = scratch("forty-one-links");
+    set_mode(&dir, OWNER_ONLY_FOLDER).unwrap();
+    fs::create_dir(dir.join("target")).unwrap();
+    set_mode(&dir.join("target"), OWNER_ONLY_FOLDER).unwrap();
+    // l1 -> l2 -> ... -> l41 -> target
+    let chain = 41;
+    for link in 1..=chain {
+        let next = if link == chain {
+            "target".to_owned()
+        } else {
+            format!("l{}", link + 1)
+        };
+        std::os::unix::fs::symlink(next, dir.join(format!("l{link}"))).unwrap();
+    }
+    let refused = PrivateFolder::check(&dir.join("l1").join("run"), FolderKind::Run).unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            FolderRefusal::Refused(Refusal {
+                place: Place::LinkLimit,
+                reason: EntryReason::Link,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    let text = refused.to_string();
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].starts_with("Link: "), "{text}");
+    assert_eq!(
+        lines[1],
+        "It leads through more than 40 links, so OPI will not use the run folder"
+    );
+    assert!(!dir.join("target").join("run").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// New: a link on the way that another account owns is refused, not followed
+#[cfg(unix)]
+#[test]
+fn a_link_of_another_account_on_the_way_is_refused() {
+    use crate::private::{EntryReason, FolderKind, FolderRefusal, Place, PrivateFolder, Refusal};
+    use crate::test_support::{OTHER_UID, is_root, set_mode};
+    let name = "a_link_of_another_account_on_the_way_is_refused";
+    if !is_root() {
+        skipped(name, "only root can give a link to another account");
+        return;
+    }
+    let dir = scratch("other-owner-link");
+    set_mode(&dir, OWNER_ONLY_FOLDER).unwrap();
+    fs::create_dir(dir.join("target")).unwrap();
+    set_mode(&dir.join("target"), OWNER_ONLY_FOLDER).unwrap();
+    let link = dir.join("link");
+    std::os::unix::fs::symlink("target", &link).unwrap();
+    std::os::unix::fs::lchown(&link, Some(OTHER_UID), None).unwrap();
+    let refused = PrivateFolder::check(&link.join("run"), FolderKind::Run).unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            FolderRefusal::Refused(Refusal {
+                place: Place::LinkAbove,
+                reason: EntryReason::Link,
+                path,
+                ..
+            }) if *path == link
+        ),
+        "{refused:?}"
+    );
+    let text = refused.to_string();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], format!("Link: {}", link.display()));
+    assert_eq!(
+        lines[1],
+        "It is a link another account could have made, so OPI will not use the run folder"
+    );
+    assert!(!dir.join("target").join("run").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// New: a named file through a link of a third account names its owner
+#[cfg(unix)]
+#[test]
+fn a_named_file_through_a_link_of_another_account_names_its_owner() {
+    use crate::private::{DATA_FOLDER_DOCS, OtherFile, check_named_path, owner_name};
+    use crate::test_support::{OTHER_UID, is_root, set_mode};
+    let name = "a_named_file_through_a_link_of_another_account_names_its_owner";
+    if !is_root() {
+        skipped(name, "only root can give a link to another account");
+        return;
+    }
+    let dir = scratch("other-owner-named-link");
+    set_mode(&dir, OWNER_ONLY_FOLDER).unwrap();
+    fs::create_dir(dir.join("target")).unwrap();
+    set_mode(&dir.join("target"), OWNER_ONLY_FOLDER).unwrap();
+    fs::write(dir.join("target").join("key"), b"x").unwrap();
+    set_mode(&dir.join("target").join("key"), 0o600).unwrap();
+    let link = dir.join("link");
+    std::os::unix::fs::symlink("target", &link).unwrap();
+    std::os::unix::fs::lchown(&link, Some(OTHER_UID), None).unwrap();
+    let refused = check_named_path(&link.join("key"), OtherFile::Closed).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "Link: {}\nIt belongs to {}, so OPI will not use the file\nSee <{DATA_FOLDER_DOCS}>",
+            link.display(),
+            owner_name(OTHER_UID)
+        )
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // An inner folder another account owns is refused by its owner
 #[cfg(unix)]
 #[test]
 fn an_inner_folder_of_another_account_is_refused_by_owner() {
-    use crate::private::{EntryReason, FolderKind, FolderRefusal, PrivateFolder};
+    use crate::private::{EntryReason, FolderKind, FolderRefusal, PrivateFolder, Refusal};
     use crate::test_support::{OTHER_UID, is_root};
     use std::os::unix::fs::MetadataExt;
     let test = "an_inner_folder_of_another_account_is_refused_by_owner";
@@ -1818,7 +1951,8 @@ fn an_inner_folder_of_another_account_is_refused_by_owner() {
     assert!(
         matches!(
             &refused,
-            FolderRefusal::Entry { reason: EntryReason::Owner(found), .. } if *found == owner
+            FolderRefusal::Refused(Refusal { reason: EntryReason::Owner(found), .. })
+                if *found == owner
         ),
         "{refused:?}"
     );
@@ -1969,4 +2103,39 @@ fn the_group_is_own_only_when_every_member_is_the_user() {
     assert!(members_alone(std::slice::from_ref(&me), &me));
     assert!(!members_alone(std::slice::from_ref(&other), &me));
     assert!(!members_alone(&[me.clone(), other], &me));
+}
+
+// The refusal's link ends in a section of docs/run.md: a renamed heading breaks every link
+#[test]
+fn the_refusal_link_names_a_heading_of_the_run_page() {
+    use crate::private::DATA_FOLDER_DOCS;
+    let page = include_str!("../../../docs/run.md");
+    let (address, section) = DATA_FOLDER_DOCS
+        .rsplit_once('#')
+        .expect("the link names no section");
+    assert!(address.ends_with("/docs/run.md"), "{address}");
+    // GitHub's anchor of a heading: lower case, spaces to '-', other punctuation dropped
+    let mut in_code = false;
+    let anchors: Vec<String> = page
+        .lines()
+        .filter(|line| {
+            if line.starts_with("```") {
+                in_code = !in_code;
+            }
+            !in_code && line.starts_with('#')
+        })
+        .map(|line| {
+            line.trim_start_matches('#')
+                .trim()
+                .to_lowercase()
+                .chars()
+                .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-' || *c == '_')
+                .map(|c| if c == ' ' { '-' } else { c })
+                .collect()
+        })
+        .collect();
+    assert!(
+        anchors.iter().any(|anchor| anchor == section),
+        "no heading of docs/run.md gives #{section}: {anchors:?}"
+    );
 }
