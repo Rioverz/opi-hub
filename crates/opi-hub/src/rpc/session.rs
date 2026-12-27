@@ -291,6 +291,7 @@ pub(super) fn wire_status(status: &crate::SessionStatus) -> SessionStatus {
                 RunState::Halted
             }
             (crate::SessionState::Connected, crate::CoreExecution::LockedUp) => RunState::LockedUp,
+            (crate::SessionState::Connected, crate::CoreExecution::Unknown) => RunState::NotRead,
             (crate::SessionState::Recovering, _) => RunState::Recovering,
             (crate::SessionState::Detached, _) => RunState::Detached,
         },
@@ -353,23 +354,22 @@ fn wire_capabilities(snapshot: &crate::SessionSnapshot) -> opi_protocol::Capabil
     let allows = |pick: fn(&opi_protocol::WorkerCapabilities) -> bool| {
         facts.is_some() && reported.is_none_or(|capabilities| pick(&capabilities))
     };
-    let breakpoints = facts
-        .and_then(|facts| facts.hardware_breakpoint_count)
-        .unwrap_or(0);
-    let watchpoints = facts.and_then(|facts| facts.watchpoint_count).unwrap_or(0);
+    let count = |pick: fn(&crate::SessionFacts) -> Option<u32>| facts.map_or(Some(0), pick);
+    let breakpoints = count(|facts| facts.hardware_breakpoint_count);
+    let watchpoints = count(|facts| facts.watchpoint_count);
     opi_protocol::Capabilities {
         debug: allows(|capabilities| capabilities.debug),
         flash: allows(|capabilities| capabilities.flash),
-        hardware_breakpoints: breakpoints > 0,
+        hardware_breakpoints: breakpoints.is_some_and(|count| count > 0),
         software_breakpoints: false,
-        watchpoints: watchpoints > 0,
+        watchpoints: watchpoints.is_some_and(|count| count > 0),
         // No trace path in opi-hub
         trace: false,
         swd: facts.is_some_and(|facts| facts.transport == TargetTransport::Swd),
         jtag: facts.is_some_and(|facts| facts.transport == TargetTransport::Jtag),
         attach_under_reset: facts.is_some(),
-        hardware_breakpoint_count: u64::from(breakpoints),
-        watchpoint_count: Some(u64::from(watchpoints)),
+        hardware_breakpoint_count: breakpoints.map(u64::from),
+        watchpoint_count: watchpoints.map(u64::from),
         max_memory_block_bytes: memory_block_limit(snapshot) as u64,
     }
 }

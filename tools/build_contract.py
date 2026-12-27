@@ -34,7 +34,7 @@ FIXTURES = CONTRACTS / "fixtures"
 
 API_VERSION = "0.4.0"          # RPC_API_VERSION, pre-1.0 caret (docs/CONTRACTS.md section 2)
 JSONRPC_VERSION = "2.0"
-WORKER_IPC_VERSION = 22
+WORKER_IPC_VERSION = 23
 # Largest kHz whose Hz fit 32 bits (MAX_SPEED_KHZ in opi-protocol)
 MAX_SPEED_KHZ = 4294967
 OPENRPC_SPEC = "1.3.2"
@@ -407,7 +407,11 @@ SCHEMAS_DEFS: dict[str, dict] = {
     # Session State
     "RunState": {"type": "string",
                  "enum": ["detached", "running", "halted", "recovering",
-                          "locked_up"]},
+                          "locked_up", "unknown"],
+                 "description": "`unknown`: opi-hub has no core state from "
+                                "probe-rs yet, after an attach or recovery "
+                                "whose status read was refused; the next "
+                                "status read, halt or stop replaces it."},
     "StopReason": {"type": "string",
                    "enum": ["user_halt", "breakpoint", "watchpoint", "fault",
                             "reset", "step", "unknown", "semihosting_exit"]},
@@ -564,7 +568,11 @@ SCHEMAS_DEFS: dict[str, dict] = {
         "type": "object",
         "description": "Stable opi-hub capability model. Never leaks probe-rs "
                        "types. A capability is true only when the resolved "
-                       "target AND probe actually support it.",
+                       "target AND probe actually support it. "
+                       "`hardware_breakpoint_count` and `watchpoint_count` "
+                       "are null when probe-rs could not read the count; "
+                       "the matching flag is then false. The counts are "
+                       "read at attach and kept for the session.",
         "additionalProperties": False,
         "required": ["debug", "flash", "hardware_breakpoints",
                      "software_breakpoints", "watchpoints", "trace",
@@ -583,8 +591,9 @@ SCHEMAS_DEFS: dict[str, dict] = {
             "swd": {"type": "boolean"},
             "jtag": {"type": "boolean"},
             "attach_under_reset": {"type": "boolean"},
-            "hardware_breakpoint_count": {"type": "integer", "minimum": 0},
-            "watchpoint_count": {"type": "integer", "minimum": 0},
+            "hardware_breakpoint_count": {"type": ["integer", "null"],
+                                          "minimum": 0},
+            "watchpoint_count": {"type": ["integer", "null"], "minimum": 0},
             "max_memory_block_bytes": {"type": "integer", "minimum": 0},
         },
     },
@@ -2231,7 +2240,10 @@ WORKER_REPLIES = [
                       "speed_khz": U32,
                       # Optional text, named target core is not the chip's
                       # (since IPC version 21)
-                      "core_mismatch": {"type": "string"}},
+                      "core_mismatch": {"type": "string"},
+                      # Optional, clear of old watchpoints failed
+                      # (since IPC version 25)
+                      "watchpoints_may_stay": {"type": "boolean"}},
          ["target", "transport", "cortex_m"]),
     # Core state before and after release, and why unless left running
     # Since IPC version 2
@@ -3038,6 +3050,10 @@ def _rpc_fixtures() -> dict[str, dict]:
         "result": dict(entry["status"], run_state="detached", stop_reason=None,
                        detached_reason="identity_mismatch", gdb_address=None,
                        flash_uncertain_since_ms=1710000000000)}
+    # Status read after the attach was refused
+    fx["res_session_status_unknown"] = {
+        "jsonrpc": "2.0", "id": 22,
+        "result": dict(entry["status"], run_state="unknown", stop_reason=None)}
     # Door on system-chosen port (probe had no fixed one)
     fx["res_session_status_gdb_port_fallback"] = {
         "jsonrpc": "2.0", "id": 22,
@@ -3056,6 +3072,12 @@ def _rpc_fixtures() -> dict[str, dict]:
         "params": {"session_id": SESSION_ID_EXAMPLE}}
     fx["res_session_capabilities"] = {
         "jsonrpc": "2.0", "id": 23, "result": entry["capabilities"]}
+    # Counts probe-rs could not read at attach
+    fx["res_session_capabilities_counts_unread"] = {
+        "jsonrpc": "2.0", "id": 23,
+        "result": dict(entry["capabilities"], hardware_breakpoints=False,
+                       watchpoints=False, hardware_breakpoint_count=None,
+                       watchpoint_count=None)}
     fx["req_gdb_info"] = {
         "jsonrpc": "2.0", "id": 24, "method": "gdb.info",
         "params": {"session_id": SESSION_ID_EXAMPLE}}
@@ -3487,6 +3509,14 @@ def _worker_fixtures() -> dict[str, dict]:
                  "semihosting": {"pieces": [{"stream": "stdout",
                                              "bytes": "aGkK"}],
                                  "calls": 2, "unsupported": 1}}}
+    # Attach that could not clear the watchpoints of an earlier session
+    fx["worker_reply_attached_watchpoints_may_stay"] = {
+        "version": WORKER_IPC_VERSION, "generation": gen,
+        "request_id": cmd_rid[_REPLY_ANSWERS["attached"]],
+        "body": {"reply": "attached", **_WORKER_REPLY_BODIES["attached"],
+                 "capabilities": {**_WORKER_REPLY_BODIES["attached"]["capabilities"],
+                                  "watchpoints": True},
+                 "watchpoint_count": 4, "watchpoints_may_stay": True}}
     # Other RTT scan kinds
     fx["worker_cmd_rtt_attach_range"] = {
         "version": WORKER_IPC_VERSION, "generation": gen, "request_id": rid + 2,

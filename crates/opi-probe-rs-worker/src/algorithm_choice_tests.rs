@@ -384,7 +384,7 @@ fn an_attach_reply_carries_whether_the_chip_can_be_flashed() {
 #[test]
 fn zero_breakpoint_units_are_no_hardware_breakpoints_capability() {
     assert_eq!(
-        ProbeRsAdapter::default().capabilities(Some(0), 4),
+        ProbeRsAdapter::default().capabilities(Some(0), Some(4)),
         WorkerCapabilities {
             debug: true,
             flash: false,
@@ -399,7 +399,7 @@ fn zero_breakpoint_units_are_no_hardware_breakpoints_capability() {
 #[test]
 fn zero_watchpoint_units_are_no_watchpoints_capability() {
     assert_eq!(
-        ProbeRsAdapter::default().capabilities(Some(6), 0),
+        ProbeRsAdapter::default().capabilities(Some(6), Some(0)),
         WorkerCapabilities {
             debug: true,
             flash: false,

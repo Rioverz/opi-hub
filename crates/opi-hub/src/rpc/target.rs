@@ -191,7 +191,7 @@ impl ProbeClaim {
             let armed = cancel.arm(Box::new(move || aborter.abort()));
             // Core state after attach from worker status (still cancellable)
             // Lost exchange or unlisted detection fails attach
-            // Refusal keeps attach-implied state
+            // Refusal leaves the core state unknown
             let reply = if armed {
                 worker.request(command.clone()).and_then(|reply| {
                     let frozen = crate::SessionFacts::from_attached(&command, &reply);

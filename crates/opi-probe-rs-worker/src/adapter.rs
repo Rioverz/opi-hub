@@ -23,8 +23,8 @@ use crate::attached::{
     flash_program, list_registers, read_register, step_instruction, target_status, write_register,
 };
 use crate::core_state::{
-    CPUID, ResetLatch, attached_reply, core_mismatch, note_core_reset, ram_regions, stop_reason,
-    watch_access, watchpoint_units, with_core, with_core_read, with_core_reset_halt,
+    CPUID, ResetLatch, attached_reply, clear_left_watchpoints, core_mismatch, note_core_reset,
+    ram_regions, stop_reason, watch_access, with_core, with_core_read, with_core_reset_halt,
     with_core_settle, with_core_wait,
 };
 use crate::debug_info::{self, LoadedDebugInfo};
@@ -284,8 +284,8 @@ pub(crate) struct ProbeRsAdapter {
     pub(crate) selector: Option<String>,
     // Built-ins plus user families from opi-hub (attach)
     pub(crate) registry: TargetRegistry,
-    // Attached core watchpoint units (0 when detached)
-    pub(crate) watchpoint_units: u32,
+    // Attached core watchpoint units (0 when detached, None when not read)
+    pub(crate) watchpoint_units: Option<u32>,
     // RTT control block handle (dropped when target may restart)
     pub(crate) rtt: Option<Rtt>,
     // Block of the last RTT attach, kept after its handle drops
@@ -353,7 +353,7 @@ impl WorkerAdapter for ProbeRsAdapter {
                 ..
             } => self.attach(target.as_deref(), transport, under_reset, speed_khz),
             WorkerCommand::Detach => {
-                let watchpoints = self.watchpoint_units > 0;
+                let watchpoints = self.watchpoint_units != Some(0);
                 let reply = self.session.as_mut().map_or(
                     // Nothing attached (nothing released or observed)
                     WorkerReply::Detached {
@@ -366,7 +366,7 @@ impl WorkerAdapter for ProbeRsAdapter {
                 );
                 self.session = None;
                 self.debug_info = None;
-                self.watchpoint_units = 0;
+                self.watchpoint_units = Some(0);
                 reply
             }
             WorkerCommand::Detect { transport } => self.detect_target(transport),
@@ -402,13 +402,13 @@ impl WorkerAdapter for ProbeRsAdapter {
 
     // Stop worker (release as detach, then drop session)
     fn release(&mut self) {
-        let watchpoints = self.watchpoint_units > 0;
+        let watchpoints = self.watchpoint_units != Some(0);
         if let Some(session) = self.session.as_mut() {
             detach(session, watchpoints);
         }
         self.session = None;
         self.debug_info = None;
-        self.watchpoint_units = 0;
+        self.watchpoint_units = Some(0);
         self.rtt = None;
         self.erased = None;
     }
@@ -516,19 +516,21 @@ impl ProbeRsAdapter {
                 };
                 // probe-rs attach cleared breakpoints of every core it can reach
                 // Clear watchpoints previous worker left (attach keeps them)
-                let units = watchpoint_units(probed(|| {
+                let units = probed(|| {
                     session
                         .core(0)
                         .and_then(|mut core| core.available_watchpoint_units())
-                }));
-                if units > 0
-                    && let Err(failure) = probed(|| {
+                })
+                .ok();
+                let clear_failed = clear_left_watchpoints(units, || {
+                    probed(|| {
                         session
                             .core(0)
                             .and_then(|mut core| core.clear_all_hw_watchpoints())
                     })
-                {
-                    return error(WorkerErrorCode::WatchpointCleanupFailed, &failure, Known);
+                });
+                for line in clear_failed.iter().flatten() {
+                    stderr_line(line);
                 }
                 for line in release_caught_cores(&mut session, under_reset) {
                     stderr_line(&line);
@@ -575,6 +577,7 @@ impl ProbeRsAdapter {
                     core_type,
                     ram_regions,
                     speed_khz,
+                    clear_failed.as_ref(),
                 );
                 if let WorkerReply::Attached {
                     core_mismatch,
@@ -595,7 +598,7 @@ impl ProbeRsAdapter {
     pub(crate) fn capabilities(
         &self,
         breakpoints: Option<u32>,
-        watchpoints: u32,
+        watchpoints: Option<u32>,
     ) -> WorkerCapabilities {
         WorkerCapabilities {
             debug: true,
@@ -604,7 +607,7 @@ impl ProbeRsAdapter {
                 .as_ref()
                 .is_some_and(|session| has_flash_algorithm(session.target())),
             hardware_breakpoints: breakpoints.is_some_and(|count| count > 0),
-            watchpoints: watchpoints > 0,
+            watchpoints: watchpoints.is_some_and(|count| count > 0),
             trace: false,
         }
     }

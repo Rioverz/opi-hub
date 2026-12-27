@@ -311,10 +311,7 @@ impl<W: Clone> Runtime<W> {
     pub(super) fn poll_pending(&self) -> bool {
         self.poll_due
             && self.phase.state() == SessionState::Connected
-            && matches!(
-                self.execution,
-                CoreExecution::Running | CoreExecution::LockedUp
-            )
+            && !matches!(self.execution, CoreExecution::Halted { .. })
     }
 }
 

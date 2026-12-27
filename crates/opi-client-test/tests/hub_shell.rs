@@ -14522,12 +14522,17 @@ fn the_contract_gives_detach_its_own_result_and_five_errors() {
 
     let schemas = &contract["components"]["schemas"];
     assert_eq!(
-        schemas["RunState"],
-        serde_json::json!({
-            "enum": ["detached", "running", "halted", "recovering", "locked_up"],
-            "type": "string",
-        })
+        schemas["RunState"]["enum"],
+        serde_json::json!([
+            "detached",
+            "running",
+            "halted",
+            "recovering",
+            "locked_up",
+            "unknown"
+        ])
     );
+    assert_eq!(schemas["RunState"]["type"], "string");
     let mut outcomes = Vec::new();
     for variant in schemas["DetachResult"]["oneOf"].as_array().unwrap() {
         assert_eq!(variant["additionalProperties"], false, "{variant}");

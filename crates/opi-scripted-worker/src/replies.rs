@@ -1133,11 +1133,17 @@ impl ScriptedAdapter {
             cortex_m: !self.other_core,
             probe_serial: self.opened_serial.clone(),
             capabilities: self.capabilities,
-            // Fixture facts beside fixture capabilities
-            hardware_breakpoint_count: self.restart_breakpoint_units.or(self
-                .capabilities
-                .map(|caps| if caps.hardware_breakpoints { 4 } else { 0 })),
-            watchpoint_count: self.capabilities.map(|c| if c.watchpoints { 2 } else { 0 }),
+            // Fixture facts beside fixture capabilities (none: counts read as 0)
+            hardware_breakpoint_count: self.restart_breakpoint_units.or(Some(
+                match self.capabilities {
+                    Some(caps) if caps.hardware_breakpoints => 4,
+                    _ => 0,
+                },
+            )),
+            watchpoint_count: Some(match self.capabilities {
+                Some(caps) if caps.watchpoints => 2,
+                _ => 0,
+            }),
             max_memory_block_bytes: self
                 .capabilities
                 .and_then(|_| u32::try_from(MAX_MEMORY_BLOCK_BYTES).ok()),
@@ -1149,6 +1155,7 @@ impl ScriptedAdapter {
             // Echo asked clock as CMSIS-DAP does, else --report-speed-khz
             speed_khz: speed_khz.or(self.reported_speed_khz),
             core_mismatch: None,
+            watchpoints_may_stay: false,
         }
     }
 

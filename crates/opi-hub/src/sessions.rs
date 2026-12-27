@@ -551,10 +551,7 @@ impl<W: SessionWorker> SessionHub<W> {
         } else {
             observers.insert(credential.connection_id());
         }
-        let mut execution = CoreExecution::after_attach(attach.as_ref());
-        if let Some(reported) = reported {
-            execution = execution.after_status(reported);
-        }
+        let execution = CoreExecution::attached(attach.as_ref(), reported);
         let semihosting = SemihostingConsole::of_attach(attach.as_ref());
         self.sessions.insert(
             session,

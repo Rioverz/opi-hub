@@ -35,12 +35,30 @@ pub enum CoreExecution {
     Running,
     Halted { stop_reason: StopReason },
     LockedUp,
+    // Nothing read since attach (gates as running)
+    Unknown,
 }
 
 impl CoreExecution {
+    /// Core state once an attach ended, from the status read after it
+    ///
+    /// The attach only names the reason of a halt the status reported
+    /// No status read: unknown, no attach at all: halted, reason unknown
+    pub(super) fn attached(
+        attach: Option<&WorkerCommand>,
+        reported: Option<CoreExecution>,
+    ) -> Self {
+        let implied = Self::after_attach(attach);
+        match reported {
+            Some(reported) => implied.after_status(reported),
+            None if attach.is_some() => Self::Unknown,
+            None => implied,
+        }
+    }
+
     /// Core state after attach
     ///
-    /// Under reset: halted at reset vector, hot attach: running
+    /// Under reset: halted at reset vector, hot attach: unknown until read
     /// No target attached: halted, reason unknown
     pub(super) fn after_attach(attach: Option<&WorkerCommand>) -> Self {
         match attach {
@@ -49,7 +67,7 @@ impl CoreExecution {
             }) => Self::Halted {
                 stop_reason: StopReason::Reset,
             },
-            Some(_) => Self::Running,
+            Some(_) => Self::Unknown,
             None => Self::Halted {
                 stop_reason: StopReason::Unknown,
             },
@@ -62,11 +80,8 @@ impl CoreExecution {
     pub(crate) fn after_status(self, reported: CoreExecution) -> Self {
         match (self, reported) {
             (Self::Halted { .. }, Self::Halted { .. }) => self,
-            (Self::Halted { .. }, Self::Running | Self::LockedUp)
-            | (
-                Self::Running | Self::LockedUp,
-                Self::Running | Self::Halted { .. } | Self::LockedUp,
-            ) => reported,
+            (Self::Halted { .. }, Self::Running | Self::LockedUp | Self::Unknown)
+            | (Self::Running | Self::LockedUp | Self::Unknown, _) => reported,
         }
     }
 
@@ -76,7 +91,7 @@ impl CoreExecution {
     pub(super) fn halted_for(self, stop_reason: StopReason) -> Self {
         match self {
             Self::Halted { .. } => Self::Halted { stop_reason },
-            Self::Running | Self::LockedUp => self,
+            Self::Running | Self::LockedUp | Self::Unknown => self,
         }
     }
 }
@@ -230,6 +245,8 @@ impl SessionFacts {
             speed_khz,
             // Not a fact: a failed CPUID read must not fail a rebuild
             core_mismatch: _,
+            // Not a fact: a failed clear must not fail a rebuild
+            watchpoints_may_stay: _,
         } = reply
         else {
             return None;
@@ -250,6 +267,27 @@ impl SessionFacts {
             ram_regions: ram_regions.clone(),
             speed_khz: *speed_khz,
         })
+    }
+
+    /// These facts, each count one side did not read taken from `other`
+    ///
+    /// The worker flag of a count follows it
+    pub(super) fn with_unread_counts_of(mut self, other: &Self) -> Self {
+        let mut flags = self.capabilities.zip(other.capabilities);
+        if self.hardware_breakpoint_count.is_none() || other.hardware_breakpoint_count.is_none() {
+            self.hardware_breakpoint_count = other.hardware_breakpoint_count;
+            if let Some((own, other)) = &mut flags {
+                own.hardware_breakpoints = other.hardware_breakpoints;
+            }
+        }
+        if self.watchpoint_count.is_none() || other.watchpoint_count.is_none() {
+            self.watchpoint_count = other.watchpoint_count;
+            if let Some((own, other)) = &mut flags {
+                own.watchpoints = other.watchpoints;
+            }
+        }
+        self.capabilities = flags.map(|(own, _)| own).or(self.capabilities);
+        self
     }
 
     /// Steps that time a flash of this session

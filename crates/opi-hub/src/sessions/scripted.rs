@@ -100,6 +100,11 @@ pub enum ScriptedAttach {
     OtherFacts,
     /// Attached with other facts plus two watchpoint units
     Watchpoints,
+    /// Same, and the clear of the watchpoints left before failed
+    WatchpointsStay,
+    /// Attached with these breakpoint and watchpoint counts (None: not read)
+    /// and the worker flags they give
+    Counts(Option<u32>, Option<u32>),
     /// Attached on the other transport than asked, else JTAG
     OtherTransport,
     /// Attach fails with typed error
@@ -693,6 +698,7 @@ impl ScriptedWorker {
             // Asked clock echoed (as CMSIS-DAP reports it), else scripted clock
             speed_khz: speed_khz.or(*self.script.speed_khz.lock().unwrap()),
             core_mismatch: None,
+            watchpoints_may_stay: false,
         };
         match self.script.attach.lock().unwrap().clone() {
             ScriptedAttach::Echo => Ok(attached(self.probe_serial.clone())),
@@ -727,16 +733,39 @@ impl ScriptedWorker {
                 }
                 Ok(reply)
             }
-            ScriptedAttach::Watchpoints => {
+            attach @ (ScriptedAttach::Watchpoints | ScriptedAttach::WatchpointsStay) => {
                 let mut reply = attached(self.probe_serial.clone());
                 if let WorkerReply::Attached {
                     hardware_breakpoint_count,
                     watchpoint_count,
+                    watchpoints_may_stay,
                     ..
                 } = &mut reply
                 {
                     *hardware_breakpoint_count = Some(2);
                     *watchpoint_count = Some(2);
+                    *watchpoints_may_stay = attach == ScriptedAttach::WatchpointsStay;
+                }
+                Ok(reply)
+            }
+            ScriptedAttach::Counts(breakpoints, watchpoints) => {
+                let mut reply = attached(self.probe_serial.clone());
+                if let WorkerReply::Attached {
+                    capabilities,
+                    hardware_breakpoint_count,
+                    watchpoint_count,
+                    ..
+                } = &mut reply
+                {
+                    *hardware_breakpoint_count = breakpoints;
+                    *watchpoint_count = watchpoints;
+                    *capabilities = Some(opi_protocol::WorkerCapabilities {
+                        debug: true,
+                        flash: true,
+                        hardware_breakpoints: breakpoints.is_some_and(|count| count > 0),
+                        watchpoints: watchpoints.is_some_and(|count| count > 0),
+                        trace: false,
+                    });
                 }
                 Ok(reply)
             }

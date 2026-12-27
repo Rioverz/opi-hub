@@ -52,6 +52,7 @@ Notes on single rows:
 - After a lost-command recovery the session has no controller and the client takes control again before its next
   control call; a lost core read, memory read or flash program ends -32023 `OperationTimeout` (a lost
   `session.status` is answered; a lost detach is answered `released_unknown` with reason `operation_timeout`).
+- `watchpoint_cleanup_failed` is no longer sent.
 - -32019 `flash_gate_rejected` (a refusal by the worker's flash gate) was added after the
   original rows: `stop`, uncertainty false.
 - -32019 `qualification_stale` is marked "(older Hubs only)": this hub never sends it. It stays in the table so

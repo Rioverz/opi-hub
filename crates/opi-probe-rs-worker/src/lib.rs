@@ -34,7 +34,7 @@ use adapter::{CaughtCores, release_caught_cores};
 use core_state::ResetLatch;
 #[cfg(test)]
 use core_state::{
-    attached_reply, find_register, status_reply, stop_reason, watch_access, watchpoint_units,
+    attached_reply, clear_left_watchpoints, find_register, status_reply, stop_reason, watch_access,
 };
 #[cfg(test)]
 use detach::{DetachSteps, detach, detach_outcome};
@@ -129,7 +129,7 @@ pub fn run_main() -> Result<(), Box<dyn std::error::Error>> {
         session: None,
         selector,
         registry,
-        watchpoint_units: 0,
+        watchpoint_units: Some(0),
         rtt: None,
         rtt_last: None,
         rtt_previous: None,

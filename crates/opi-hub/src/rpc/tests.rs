@@ -6985,7 +6985,7 @@ fn session_wire_matches_the_recorded_bytes() {
                 target: Some(target),
                 command: Some(attach),
                 facts,
-                reported: None,
+                reported: Some(crate::CoreExecution::Running),
             },
             worker,
             &owner,
@@ -13110,6 +13110,51 @@ fn a_state_change_and_the_snapshot_carry_the_flash_step() {
     assert!(!changes.is_empty());
     for sent in changes {
         assert_eq!(sent["params"]["status"]["flash_step_ms"], 4000, "{sent}");
+    }
+}
+
+// Counts and status not read at attach: null counts, false flags,
+// state unknown until a status is read (a read 0 stays 0)
+#[test]
+fn unread_counts_are_null_and_an_unread_core_state_is_unknown_on_the_wire() {
+    use crate::sessions::ScriptedAttach::Counts;
+    for (count, wire) in [(None, Value::Null), (Some(0), json!(0))] {
+        let (state, workers, _) = scripted_observed(FakeDetector::new());
+        workers.script().set_attach(Counts(count, count));
+        workers.script().set_status(Err(crate::WorkerError::Typed {
+            code: WorkerErrorCode::CoreStateUnknown,
+            message: "scripted".into(),
+            target_state_uncertain: opi_protocol::TargetStateKnowledge::Known,
+        }));
+        let attached = attach_at_speed(&state, &json!(4000));
+        let status = &attached["result"]["status"];
+        assert_eq!(status["run_state"], "unknown", "{attached}");
+        assert_eq!(status["stop_reason"], Value::Null, "{attached}");
+        let session = &status["session_id"];
+        let told = call(
+            &state,
+            &mut Negotiation::Accepted,
+            "session.capabilities",
+            Some(json!({"session_id": session})),
+        );
+        let told = &told["result"];
+        for unit in ["hardware_breakpoint", "watchpoint"] {
+            assert_eq!(told.get(format!("{unit}_count")), Some(&wire), "{told}");
+            assert_eq!(told[format!("{unit}s")], false, "{told}");
+        }
+        assert_eq!(told["debug"], true, "{told}");
+        workers.script().set_status(Ok(WorkerReply::Status {
+            run_state: opi_protocol::WorkerRunState::Running,
+            stop_reason: None,
+            reset_seen: false,
+            semihosting: None,
+        }));
+        let session = session.as_str().unwrap();
+        let mut next = std::time::Instant::now();
+        let id = session.parse().unwrap();
+        operation::poll_session(&state, id, Duration::from_millis(1), &mut next).unwrap();
+        let later = status_of(&state, session);
+        assert_eq!(later["run_state"], "running", "{later}");
     }
 }
 

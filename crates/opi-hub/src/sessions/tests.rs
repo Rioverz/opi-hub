@@ -69,7 +69,7 @@ fn attachment(facts: Option<SessionFacts>) -> Attachment {
         target: Some(selected_target()),
         command: Some(attach_command()),
         facts,
-        reported: None,
+        reported: Some(CoreExecution::Running),
     }
 }
 
@@ -700,7 +700,7 @@ fn mutation_session(
             command: Some(attach_command()),
             // Facts of the scripted attach (with its default flash step)
             facts: Some(echo_facts()),
-            reported: None,
+            reported: Some(CoreExecution::Running),
         },
         worker,
         owner,
@@ -2392,7 +2392,7 @@ fn state_of(hub: &SessionHub<ScriptedWorker>, session: SessionId) -> SessionStat
 }
 
 #[test]
-fn an_attach_leaves_the_core_halted_under_reset_and_running_otherwise() {
+fn an_attach_leaves_the_core_halted_under_reset_and_unknown_otherwise() {
     let attach = |under_reset| WorkerCommand::Attach {
         target: Some("STM32F072RB".into()),
         transport: Some(opi_protocol::TargetTransport::Swd),
@@ -2408,7 +2408,7 @@ fn an_attach_leaves_the_core_halted_under_reset_and_running_otherwise() {
     );
     assert_eq!(
         CoreExecution::after_attach(Some(&attach(false))),
-        CoreExecution::Running
+        CoreExecution::Unknown
     );
     assert_eq!(
         CoreExecution::after_attach(None),
@@ -2556,7 +2556,7 @@ fn an_attach_reports_what_the_worker_status_says_without_an_extra_event() {
         // Attach is one control event (status adds none)
         assert_eq!(hub.last_event_seq(), 1);
     }
-    // Refused status keeps attach state (lost one fails attach, no session)
+    // Refused status leaves core state unread (lost one fails attach, no session)
     let mut hub = test_hub(vec![probe("a", Some("A"))]);
     hub.workers.script().set_status(Err(WorkerError::Typed {
         code: WorkerErrorCode::CoreStateUnknown,
@@ -2565,7 +2565,7 @@ fn an_attach_reports_what_the_worker_status_says_without_an_extra_event() {
     }));
     let owner = ConnectionCredential::issue();
     let session = test_driver::attach_target(&mut hub, "a", &owner, attach_command()).unwrap();
-    assert_eq!(execution(&hub, session), CoreExecution::Running);
+    assert_eq!(execution(&hub, session), CoreExecution::Unknown);
     let mut hub = test_hub(vec![probe("a", Some("A"))]);
     hub.workers
         .script()
@@ -3797,7 +3797,7 @@ fn an_attach_status_maps_every_report_and_a_lost_one_frees_the_probe() {
     }
 }
 
-// Rebuild status: refusal keeps hot attach running, halt takes reason
+// Rebuild status: refusal leaves hot attach unknown, halt takes reason
 // Malformed or uncertain detaches once, no second rebuild
 #[test]
 fn a_rebuild_status_never_invents_a_halt_and_a_bad_one_detaches_once() {
@@ -3827,7 +3827,7 @@ fn a_rebuild_status_never_invents_a_halt_and_a_bad_one_detaches_once() {
                 message: "scripted".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
             }),
-            CoreExecution::Running,
+            CoreExecution::Unknown,
         ),
         (
             Ok(WorkerReply::Status {
@@ -4232,8 +4232,10 @@ fn a_set_the_target_refuses_owns_nothing_and_no_comparators_own_none() {
         .is_ok()
     );
     assert_eq!(hub.breakpoints(session).unwrap(), vec![0x20, 0x30]);
-    // Worker with no comparators reported owns none
+    // Worker with no comparators owns none
     let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let none = ScriptedAttach::Counts(Some(0), Some(0));
+    hub.workers.script().set_attach(none);
     let session = attached_session(&mut hub, &owner);
     assert_eq!(
         test_driver::execute_command(
@@ -4348,7 +4350,9 @@ fn watchpoints_are_owned_by_the_session_within_its_unit_count() {
 #[test]
 fn software_breakpoints_and_watchpoints_are_refused_as_capabilities() {
     let mut hub = test_hub(vec![probe("a", Some("A"))]);
-    hub.workers.script().set_attach(ScriptedAttach::OtherFacts);
+    hub.workers
+        .script()
+        .set_attach(ScriptedAttach::Counts(Some(2), Some(0)));
     let owner = ConnectionCredential::issue();
     let session = attached_session(&mut hub, &owner);
     let software = WorkerCommand::BreakpointSet {
@@ -4491,6 +4495,11 @@ fn a_rebuilt_session_repeats_its_attach_and_is_connected_when_it_matches() {
     .unwrap();
 }
 
+fn first_attach_read_four_comparators(hub: &mut SessionHub<ScriptedWorker>, session: SessionId) {
+    let runtime = hub.runtime_mut(session).unwrap();
+    runtime.facts.as_mut().unwrap().hardware_breakpoint_count = Some(4);
+}
+
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -4534,7 +4543,10 @@ fn a_rebuilt_session_is_detached_when_the_repeated_attach_does_not_verify() {
         (
             ScriptedAttach::OtherFacts,
             ReattachFailure::CapabilityMismatch {
-                expected: Box::new(echo_facts()),
+                expected: Box::new(SessionFacts {
+                    hardware_breakpoint_count: Some(4),
+                    ..echo_facts()
+                }),
                 reported: Box::new(SessionFacts {
                     hardware_breakpoint_count: Some(2),
                     ..echo_facts()
@@ -4549,6 +4561,7 @@ fn a_rebuilt_session_is_detached_when_the_repeated_attach_does_not_verify() {
         let observer = ConnectionCredential::issue();
         let session = attached_session(&mut hub, &owner);
         let (_, mut subscription) = hub.subscribe(&observer);
+        first_attach_read_four_comparators(&mut hub, session);
         // First attach fine (only replacements see script)
         hub.workers.script().set_attach(attach);
         test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
@@ -15157,6 +15170,7 @@ fn final_causes_detach_after_one_try_whatever_the_key_says() {
     let owner = ConnectionCredential::issue();
     for attach in [ScriptedAttach::OtherTarget, ScriptedAttach::OtherFacts] {
         let (mut hub, session) = session_with_tries(3, &owner);
+        first_attach_read_four_comparators(&mut hub, session);
         hub.workers.script().set_attach(attach);
         let from = sent_count(&hub);
         let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
@@ -16719,4 +16733,156 @@ fn a_target_without_down_channels_reports_an_empty_list() {
     let reply = subscribe_ram(&mut hub, session, &owner, 0);
     assert_eq!(reply.channels, rtt_channels(&[0, 1]));
     assert_eq!(reply.down_channels, Some(Vec::new()));
+}
+
+// Count not read: probe-rs answers each set, no target: still refused
+#[test]
+fn a_comparator_set_on_an_unread_count_reaches_the_worker() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let unread = ScriptedAttach::Counts(None, None);
+    hub.workers.script().set_attach(unread);
+    let owner = ConnectionCredential::issue();
+    let session = attached_session(&mut hub, &owner);
+    let commands = [
+        (Method::DebugSetBreakpoint, breakpoint_set(0x10)),
+        (
+            Method::DebugSetWatchpoint,
+            watchpoint_set(0x20, WatchAccess::Write),
+        ),
+        (
+            Method::DebugClearWatchpoint,
+            WorkerCommand::WatchpointClear { address: 0x20 },
+        ),
+    ];
+    for (method, command) in commands.clone() {
+        let from = sent_count(&hub);
+        let sent = command.clone();
+        test_driver::execute_command(&mut hub, session, &owner, method, sent).unwrap();
+        assert!(sent_since(&hub, from).contains(&command), "{command:?}");
+    }
+    hub.runtime_mut(session).unwrap().facts = None;
+    let from = sent_count(&hub);
+    let watchpoints = || SessionError::CapabilityRefused(CapabilityRefusal::Watchpoints);
+    let breakpoints =
+        SessionError::BreakpointRefused(BreakpointRefusal::BreakpointUnitsExhausted { limit: 0 });
+    let refusals = [breakpoints, watchpoints(), watchpoints()];
+    for ((method, mut command), refusal) in commands.into_iter().zip(refusals) {
+        if let WorkerCommand::BreakpointSet { address, .. } = &mut command {
+            *address = 0x30;
+        }
+        let refused = test_driver::execute_command(&mut hub, session, &owner, method, command);
+        assert_eq!(refused, Err(refusal));
+    }
+    assert_eq!(sent_since(&hub, from), []);
+}
+
+// Attach with a refused status, under reset too: unknown until a status is read
+// A due poll makes observer reads wait meanwhile
+#[test]
+fn an_attach_is_unknown_and_polled_until_a_status_is_read() {
+    let halted = CoreExecution::Halted {
+        stop_reason: StopReason::Breakpoint,
+    };
+    let states = [CoreExecution::Running, CoreExecution::LockedUp, halted];
+    let attaches = [attach_command(), under_reset_attach()];
+    for (attach, read) in attaches
+        .iter()
+        .flat_map(|attach| states.map(|read| (attach, read)))
+    {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        hub.workers.script().set_status(Err(WorkerError::Typed {
+            code: WorkerErrorCode::CoreStateUnknown,
+            message: "scripted".into(),
+            target_state_uncertain: TargetStateKnowledge::Known,
+        }));
+        let owner = ConnectionCredential::issue();
+        let session = test_driver::attach_target(&mut hub, "a", &owner, attach.clone()).unwrap();
+        assert_eq!(execution_now(&hub, session), CoreExecution::Unknown);
+        assert!(!hub.runtime(session).unwrap().not_run_since_reset);
+        let observer = ConnectionCredential::issue();
+        let begin_read = |hub: &mut SessionHub<_>| {
+            hub.begin_command(session, &observer, Method::DebugReadMemory, &read_word())
+        };
+        let reading = begin_read(&mut hub).unwrap();
+        assert!(hub.begin_poll(session).unwrap().is_none());
+        hub.complete_command(session, reading, CommandOutcome::Succeeded(None))
+            .unwrap();
+        assert!(matches!(
+            begin_read(&mut hub),
+            Err(SessionError::StatusInFlight)
+        ));
+        // Refused poll changes nothing, the next one still comes
+        let poll = hub.begin_poll(session).unwrap().unwrap();
+        hub.finish_status(session, &poll, Ok(None)).unwrap();
+        assert_eq!(execution_now(&hub, session), CoreExecution::Unknown);
+        let poll = hub.begin_poll(session).unwrap().unwrap();
+        hub.finish_status(session, &poll, Ok(Some(read))).unwrap();
+        assert_eq!(execution_now(&hub, session), read);
+    }
+}
+
+// A failed clear at the new attach may leave the watchpoint on the chip,
+// so the session keeps it and a client can clear it
+#[test]
+fn a_rebuild_keeps_the_watchpoints_its_attach_could_not_clear() {
+    let watch = WorkerCommand::WatchpointClear { address: 0x20 };
+    let not_set = SessionError::WatchpointRefused(WatchpointRefusal::WatchpointNotSet);
+    for (again, sent, answer) in [
+        (ScriptedAttach::WatchpointsStay, vec![watch.clone()], None),
+        (ScriptedAttach::Watchpoints, vec![], Some(not_set)),
+    ] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        hub.workers.script().set_attach(ScriptedAttach::Watchpoints);
+        let session = attached_session(&mut hub, &owner);
+        let set = watchpoint_set(0x20, WatchAccess::Write);
+        test_driver::execute_command(&mut hub, session, &owner, Method::DebugSetWatchpoint, set)
+            .unwrap();
+        hub.workers.script().set_attach(again.clone());
+        test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
+        assert_eq!(
+            state_of(&hub, session),
+            SessionState::Connected,
+            "{again:?}"
+        );
+        let from = sent_count(&hub);
+        let method = Method::DebugClearWatchpoint;
+        let cleared =
+            test_driver::execute_command(&mut hub, session, &owner, method, watch.clone());
+        assert_eq!(cleared.err(), answer, "{again:?}");
+        assert_eq!(sent_since(&hub, from), sent, "{again:?}");
+    }
+}
+
+// Recovery compares only counts both attaches read, keeps first facts
+#[test]
+fn a_rebuild_compares_only_the_counts_both_attaches_read() {
+    use SessionState::{Connected, Detached};
+    let (both, neither) = ((Some(4), Some(2)), (None, None));
+    let rows = [
+        (both, neither, Connected),
+        (neither, both, Connected),
+        ((None, Some(2)), (Some(4), None), Connected),
+        ((None, Some(2)), (None, Some(4)), Detached),
+        ((Some(4), None), (Some(2), None), Detached),
+        (both, (Some(4), Some(0)), Detached),
+    ];
+    for (first, again, state) in rows {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let script = |(breakpoints, watchpoints)| ScriptedAttach::Counts(breakpoints, watchpoints);
+        hub.workers.script().set_attach(script(first));
+        let session = attached_session(&mut hub, &owner);
+        let facts = |hub: &SessionHub<ScriptedWorker>| hub.snapshots().remove(0).facts;
+        let kept = facts(&hub);
+        hub.workers.script().set_attach(script(again));
+        test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
+        assert_eq!(state_of(&hub, session), state, "{first:?} {again:?}");
+        assert_eq!(facts(&hub), kept, "{first:?} {again:?}");
+        if state == Detached {
+            let word = status_of_session(&hub, session).detached_reason;
+            let word = serde_json::to_value(word).unwrap();
+            assert_eq!(word, "capability_mismatch");
+        }
+    }
 }

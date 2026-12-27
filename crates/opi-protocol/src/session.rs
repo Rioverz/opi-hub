@@ -164,6 +164,11 @@ pub enum RunState {
     Halted,
     Recovering,
     LockedUp,
+    /// Core state not read yet (`unknown` on the wire)
+    ///
+    /// An older build reads it as [`Self::Unknown`]
+    #[serde(rename = "unknown")]
+    NotRead,
     /// Value unknown to this build (newer hub may send, opi-hub never writes)
     #[serde(untagged)]
     Unknown(String),
@@ -346,8 +351,8 @@ pub struct Capabilities {
     pub swd: bool,
     pub jtag: bool,
     pub attach_under_reset: bool,
-    pub hardware_breakpoint_count: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// None when probe-rs could not read the count (as `watchpoint_count`)
+    pub hardware_breakpoint_count: Option<u64>,
     pub watchpoint_count: Option<u64>,
     pub max_memory_block_bytes: u64,
 }
