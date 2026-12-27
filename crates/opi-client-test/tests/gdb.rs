@@ -2572,14 +2572,16 @@ async fn a_failed_erase_answers_an_error_and_programs_nothing() {
 
 const KNOWN_ERASE_TEST: &str = "a_known_erase_error_answers_e05_and_the_load_goes_on";
 
-// Known erase error answers E05, session and load kept, one program
-// One flash.erase failed log line, no current worker sends this error
+// Erase refused for want of a flash algorithm answers E05, load kept
+// Log has the worker reason once and never says outside boot flash
 #[test]
 fn a_known_erase_error_answers_e05_and_the_load_goes_on() {
     let Some(log) = hub_log_of_child(KNOWN_ERASE_TEST, HUB_LOG_CHILD_BOUND, known_erase) else {
         return;
     };
     assert_eq!(hub_logged(&log, "flash.erase failed"), 1, "{log}");
+    assert_eq!(hub_logged(&log, "scripted flash_erase_failed"), 1, "{log}");
+    assert_eq!(hub_logged(&log, "outside boot flash"), 0, "{log}");
 }
 
 async fn known_erase() {

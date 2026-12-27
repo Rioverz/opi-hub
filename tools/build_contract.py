@@ -489,9 +489,14 @@ SCHEMAS_DEFS: dict[str, dict] = {
             "erase_all_regions": {
                 "type": "array", "items": ERASE_REGION,
                 "description": "flash regions of flash.erase with erase_all, "
-                               "in address order; erasable is false for one "
-                               "with no flash algorithm, which is not touched, "
-                               "and for OTP, which an erase does not clear; "
+                               "in address order; erasable is false for OTP, "
+                               "which an erase does not clear, for one with "
+                               "several flash algorithms and no single "
+                               "default, for which probe-rs refuses the whole "
+                               "full erase, and for one with no flash "
+                               "algorithm: it is not handed to the erase, but "
+                               "a chip erase of another region may clear it "
+                               "too; "
                                "its erase_token repeats the list"},
             # Probe clock reported at attach, asked or not
             "speed_khz": {
@@ -549,7 +554,10 @@ SCHEMAS_DEFS: dict[str, dict] = {
                      "hardware_breakpoint_count", "max_memory_block_bytes"],
         "properties": {
             "debug": {"type": "boolean"},
-            "flash": {"type": "boolean"},
+            "flash": {"type": "boolean",
+                      "description": "`flash` is true when probe-rs finds "
+                                     "one flash algorithm for at least one "
+                                     "flash region that is not an alias."},
             "hardware_breakpoints": {"type": "boolean"},
             "software_breakpoints": {"type": "boolean"},
             "watchpoints": {"type": "boolean"},

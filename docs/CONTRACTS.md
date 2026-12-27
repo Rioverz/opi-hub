@@ -427,8 +427,11 @@ Each is a contract fact of 1.0.
   of a full erase (below); no other program takes one. Where a flash algorithm the image needs has no chip erase,
   probe-rs erases by sector and the result's `warnings` say so. `flash.erase` takes `erase_all` with region `main` and
   no range: every flash region with an algorithm is handed to its erase, data flash and second banks included. The
-  status lists the regions in `erase_all_regions` before anything is erased, with `erasable: false` on a region with no
-  algorithm, which is not touched, and on OTP, which is handed over but which an erase does not clear. The result's
+  status lists the regions in `erase_all_regions` before anything is erased, with `erasable: false` on OTP, which an
+  erase does not clear, and on any other region with no flash algorithm: it is not handed to the erase, but a chip erase
+  of another region may clear it too. When one region has several flash algorithms and no single default, that region
+  shows `erasable: false`, and probe-rs refuses a full erase, saying why. A program with `chip_erase` that writes only
+  other regions can still erase such a region, for example through the target's own erase sequence. The result's
   `warnings` name the regions handed over, those erased by sector, OTP and those with no algorithm. The erase token
   repeats the list as `erase_all`, so it covers exactly what the user was shown, and no other token passes a full erase.
 - **Time of a chip erase:** a chip erase is silent, so the hub times these two by the status's `chip_erase_step_ms`

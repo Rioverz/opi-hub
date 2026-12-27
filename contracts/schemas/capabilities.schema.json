@@ -10,6 +10,7 @@
       "type": "boolean"
     },
     "flash": {
+      "description": "`flash` is true when probe-rs finds one flash algorithm for at least one flash region that is not an alias.",
       "type": "boolean"
     },
     "hardware_breakpoint_count": {

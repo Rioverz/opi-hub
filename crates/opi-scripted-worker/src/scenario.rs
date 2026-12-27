@@ -28,10 +28,7 @@ pub(super) enum Scenario {
     DiscoverHang,
     /// Range erase refused as outside boot flash
     EraseRangeOutsideBoot,
-    /// Range erase refused with a known error (not a region refusal)
-    ///
-    /// No current worker sends this refusal
-    /// Keeps the opi-hub known-refusal branch proven
+    /// Range erase refused where probe-rs uses no single flash algorithm
     EraseRangeKnownError,
     ExitOnCancel,
     ExternalResetHalted,

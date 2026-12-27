@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use opi_protocol::TargetStateKnowledge::{Known, Uncertain};
 use opi_protocol::{
     DEFAULT_HALT_TIMEOUT_MS, DetachState, EraseRegion, RESET_HALT_FAILED_WARNING,
-    ResetAfterProgram, StopReason, TargetTransport, WorkerCommand, WorkerDetachReason,
-    WorkerErrorCode, WorkerReply,
+    ResetAfterProgram, StopReason, TargetTransport, WorkerCapabilities, WorkerCommand,
+    WorkerDetachReason, WorkerErrorCode, WorkerReply,
 };
 use opi_worker_runtime::{OpenTime, Running, WorkerAdapter, stderr_line};
 use probe_rs::architecture::arm::{ArmDebugInterface, ArmError};
@@ -37,7 +37,7 @@ use crate::failure::{
 use crate::families::TargetRegistry;
 use crate::flash::{
     ProgramFlags, ProgramImage, chip_erase_step, erase_all_regions, erase_mark, erase_refusal,
-    longest_flash_step, read_memory, write_memory,
+    has_flash_algorithm, longest_flash_step, read_memory, write_memory,
 };
 use crate::pin::probe_rs_version;
 use crate::probe_time::{OPEN_TIME, PROBE_SCOPES, PROBE_TIME, probed};
@@ -415,11 +415,11 @@ impl WorkerAdapter for ProbeRsAdapter {
 }
 
 // Opened probe, ready for a probe-rs attach
-struct Opened {
-    probe: Probe,
-    serial: Option<String>,
+pub(crate) struct Opened {
+    pub(crate) probe: Probe,
+    pub(crate) serial: Option<String>,
     // Probe's own protocol before attach (ST-LINK attach uses it)
-    before: Option<WireProtocol>,
+    pub(crate) before: Option<WireProtocol>,
 }
 
 impl ProbeRsAdapter {
@@ -478,14 +478,26 @@ impl ProbeRsAdapter {
                 Known,
             );
         }
+        match self.opened_for_attach(transport, speed_khz) {
+            Ok(opened) => self.attach_opened(target, opened, transport, under_reset, speed_khz),
+            Err(reply) => *reply,
+        }
+    }
+
+    // Attach target on an opened probe
+    pub(crate) fn attach_opened(
+        &mut self,
+        target: Option<&str>,
+        opened: Opened,
+        transport: Option<TargetTransport>,
+        under_reset: bool,
+        speed_khz: Option<u32>,
+    ) -> WorkerReply {
         let Opened {
             probe,
             serial,
             before,
-        } = match self.opened_for_attach(transport, speed_khz) {
-            Ok(opened) => opened,
-            Err(reply) => return *reply,
-        };
+        } = opened;
         let selector = target.map_or(TargetSelector::Auto, TargetSelector::from);
         let session =
             probed(|| open_session(probe, selector, under_reset, self.registry.registry()));
@@ -560,12 +572,36 @@ impl ProbeRsAdapter {
                     ram_regions,
                     speed_khz,
                 );
-                if let WorkerReply::Attached { core_mismatch, .. } = &mut reply {
+                if let WorkerReply::Attached {
+                    core_mismatch,
+                    capabilities,
+                    ..
+                } = &mut reply
+                {
                     *core_mismatch = mismatch;
+                    *capabilities = Some(self.capabilities(hardware_breakpoint_count, units));
                 }
                 reply
             }
             Err(failure) => failed_attach(target, speed_khz, &failure),
+        }
+    }
+
+    // What this target can do, for the attach reply
+    pub(crate) fn capabilities(
+        &self,
+        breakpoints: Option<u32>,
+        watchpoints: u32,
+    ) -> WorkerCapabilities {
+        WorkerCapabilities {
+            debug: true,
+            flash: self
+                .session
+                .as_ref()
+                .is_some_and(|session| has_flash_algorithm(session.target())),
+            hardware_breakpoints: breakpoints.is_some_and(|count| count > 0),
+            watchpoints: watchpoints > 0,
+            trace: false,
         }
     }
 
@@ -745,6 +781,7 @@ impl ProbeRsAdapter {
                     disable_double_buffering,
                     chip_erase,
                 };
+                let user_file = self.registry.is_from_user_file(session.target());
                 flash_program(
                     session,
                     self.registry.registry(),
@@ -755,6 +792,7 @@ impl ProbeRsAdapter {
                     erased,
                     self.rtt_last,
                     self.rtt_previous,
+                    user_file,
                 )
             }
             // Authorization and region checked in execute
@@ -763,22 +801,27 @@ impl ProbeRsAdapter {
                 range: Some(range),
                 restore_unwritten,
                 ..
-            } => flash_erase_sectors(session, running, range, restore_unwritten),
+            } => {
+                let user_file = self.registry.is_from_user_file(session.target());
+                flash_erase_sectors(session, running, range, restore_unwritten, user_file)
+            }
             WorkerCommand::FlashErase {
                 range: None,
                 erase_all,
                 ..
             } => {
+                let user_file = self.registry.is_from_user_file(session.target());
                 let reply = if erase_all {
-                    flash_erase_all(session, running)
+                    flash_erase_all(session, running, user_file)
                 } else {
-                    flash_erase(session, running)
+                    flash_erase(session, running, user_file)
                 };
                 self.erased = erase_mark(&reply, &session.target().memory_map);
                 reply
             }
             WorkerCommand::FlashEraseRange { address, length } => {
-                flash_erase_range(session, running, address, length, false)
+                let user_file = self.registry.is_from_user_file(session.target());
+                flash_erase_range(session, running, address, length, false, user_file)
             }
             WorkerCommand::Status => {
                 target_status(session, &mut self.reset_latch, &mut self.console)

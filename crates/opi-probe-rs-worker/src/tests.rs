@@ -1302,7 +1302,7 @@ pub(crate) fn image_file(bytes: &[u8]) -> PathBuf {
     path
 }
 
-fn flash(
+pub(crate) fn flash(
     adapter: &mut ProbeRsAdapter,
     image: &[u8],
     format: ImageFormat,
