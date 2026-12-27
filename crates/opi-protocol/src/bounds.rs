@@ -355,6 +355,7 @@ impl HubBounds {
             Method::DebugClearBreakpoint => worker(WorkerCommand::BreakpointClear { address: 0 }),
             Method::DebugSetWatchpoint => worker(WorkerCommand::WatchpointSet {
                 address: 0,
+                length: 0,
                 access: WatchAccess::Access,
             }),
             Method::DebugClearWatchpoint => worker(WorkerCommand::WatchpointClear { address: 0 }),

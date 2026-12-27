@@ -130,6 +130,8 @@ pub(super) enum Scenario {
     UnknownSilicon,
     UnknownStopReason,
     VerifyFailedOnProgram,
+    // A set watchpoint matches at the next stop of the core
+    WatchpointHit,
     WideRegisters,
     WriteFault,
     WriteFaultOnRead,
@@ -138,7 +140,7 @@ pub(super) enum Scenario {
 }
 
 impl Scenario {
-    pub(super) const ALL: [Scenario; 118] = [
+    pub(super) const ALL: [Scenario; 119] = [
         Self::AttachBlockOnce,
         Self::BlockOnDetach,
         Self::Crash,
@@ -257,6 +259,7 @@ impl Scenario {
         Self::SemihostingRdimon,
         Self::SlowDetach,
         Self::BlockOnDetachIgnoreShutdown,
+        Self::WatchpointHit,
     ];
 
     // Command-line name (kebab-case, only place names are written)
@@ -379,6 +382,7 @@ impl Scenario {
             Self::UnknownSilicon => "unknown-silicon",
             Self::UnknownStopReason => "unknown-stop-reason",
             Self::VerifyFailedOnProgram => "verify-failed-on-program",
+            Self::WatchpointHit => "watchpoint-hit",
             Self::WideRegisters => "wide-registers",
             Self::WriteFault => "write-fault",
             Self::WriteFaultOnRead => "write-fault-on-read",
@@ -413,7 +417,10 @@ impl Scenario {
     pub(super) fn holds_comparators(self) -> bool {
         matches!(
             self,
-            Self::PinnedComparators | Self::ExternalResetHalted | Self::ExternalResetRunning
+            Self::PinnedComparators
+                | Self::ExternalResetHalted
+                | Self::ExternalResetRunning
+                | Self::WatchpointHit
         )
     }
 

@@ -17,7 +17,9 @@ pub(crate) trait DetachSteps {
 
 impl DetachSteps for Session {
     fn read_state(&mut self) -> Option<DetachState> {
-        match with_core_read(self, |mut core| Ok(status_reply(core.status()?))) {
+        match with_core_read(self, |mut core| {
+            Ok(status_reply(core.status()?, Vec::new()))
+        }) {
             WorkerReply::Status { run_state, .. } => Some(run_state.into()),
             _ => None,
         }
@@ -37,7 +39,7 @@ impl DetachSteps for Session {
 }
 
 // Detach before session drop (drop repeats clears, only logs errors)
-//   order: clear, resume core if not running, read state again
+//   order: clear, read, resume core if not running, read state again
 // Remove once probe-rs reports drop errors or adds a release call
 pub(crate) fn detach(steps: &mut impl DetachSteps, watchpoints: bool) -> WorkerReply {
     let initial_state = steps.read_state().unwrap_or(DetachState::Unknown);
@@ -59,8 +61,10 @@ pub(crate) fn detach(steps: &mut impl DetachSteps, watchpoints: bool) -> WorkerR
         ));
     }
     let clear = breakpoints.and(watchpoints);
+    // The clears may leave a running core halted, so read it again
+    let after_clears = steps.read_state().unwrap_or(DetachState::Unknown);
     // Drop may still free a core a failed resume left halted
-    let resume = (initial_state != DetachState::Running).then(|| steps.resume());
+    let resume = (after_clears != DetachState::Running).then(|| steps.resume());
     if let Some(Err(failure)) = &resume {
         stderr_line(&format!(
             "opi-probe-rs-worker: detach: resuming the core failed: {failure}"

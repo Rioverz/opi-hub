@@ -1137,6 +1137,7 @@ fn session_ids_are_opaque_strings_and_memory_reads_are_capped() {
         state: crate::SessionState::Connected,
         execution: crate::CoreExecution::Running,
         breakpoints: vec![],
+        watchpoint_address: None,
         worker_generation: 1,
         event_seq: 0,
         gdb_address: None,
@@ -3257,6 +3258,14 @@ fn every_code_and_knowledge_keeps_todays_reply_and_detach_reason() {
                 assert_eq!(detach_reason(&error), want_reason, "{label}");
                 continue;
             }
+            if code == WorkerErrorCode::WatchpointRefused {
+                // A refused watchpoint is a parameter error, its words the
+                // message (no worker word sent)
+                assert_eq!(reply_code, -32602, "{label}");
+                assert_eq!(data["code"], "invalid_params", "{label}");
+                assert_eq!(detach_reason(&error), want_reason, "{label}");
+                continue;
+            }
             if let WorkerErrorCode::ProbeBusy | WorkerErrorCode::ProbeOpenFailed = code {
                 // Always a setup word (a probe not opened touched no target)
                 let word = if code == WorkerErrorCode::ProbeBusy {
@@ -3366,7 +3375,10 @@ fn detach_replies_render_as_the_detach_result() {
         render_reply(
             Method::SessionDetach,
             7,
-            WorkerReply::Ack { stop_reason: None },
+            WorkerReply::Ack {
+                stop_reason: None,
+                watchpoints: Vec::new()
+            },
             &none
         )
         .is_err()
@@ -3389,7 +3401,10 @@ fn worker_replies_render_as_their_frozen_results() {
         render_reply(
             Method::DebugHalt,
             7,
-            WorkerReply::Ack { stop_reason: None },
+            WorkerReply::Ack {
+                stop_reason: None,
+                watchpoints: Vec::new()
+            },
             &none
         )
         .unwrap(),
@@ -3484,7 +3499,10 @@ fn replies_a_method_cannot_produce_are_protocol_faults() {
         render_reply(
             Method::FlashProgram,
             12,
-            WorkerReply::Ack { stop_reason: None },
+            WorkerReply::Ack {
+                stop_reason: None,
+                watchpoints: Vec::new()
+            },
             &none
         ),
         Err(WorkerError::Malformed(_))
@@ -7604,6 +7622,7 @@ fn halting_test_hub() -> (
         stop_reason: Some(opi_protocol::StopReason::Breakpoint),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     (hub, session)
 }
@@ -8240,6 +8259,7 @@ fn reported_watchpoint_comparators_make_watchpoints_executable() {
         state: crate::SessionState::Connected,
         execution: crate::CoreExecution::Running,
         breakpoints: vec![],
+        watchpoint_address: None,
         worker_generation: 1,
         event_seq: 0,
         gdb_address: None,
@@ -8251,6 +8271,61 @@ fn reported_watchpoint_comparators_make_watchpoints_executable() {
     let wire = capabilities(&snapshot);
     assert_eq!(wire["watchpoints"], true);
     assert_eq!(wire["watchpoint_count"], 2);
+}
+
+// session.status names the matched watchpoint only while a watchpoint is
+// what stopped the core of a connected session
+#[test]
+fn the_status_names_the_matched_watchpoint_only_for_a_watchpoint_stop() {
+    let matched = 0x2000_0010_u64;
+    let wire = |state, execution| {
+        session_status(
+            &crate::SessionSnapshot {
+                session_id: SessionId::from_be_bytes(1_u128.to_be_bytes()),
+                attach_operation_id: 1,
+                detached_reason: None,
+                facts: None,
+                probe_selector: "p".into(),
+                probe_kind: opi_protocol::ProbeKind::CmsisDap,
+                target: None,
+                controller: None,
+                observers: vec![],
+                state,
+                execution,
+                breakpoints: vec![],
+                watchpoint_address: Some(matched),
+                worker_generation: 1,
+                event_seq: 0,
+                gdb_address: None,
+                gdb_port_fallback: false,
+                gdb_door_withheld: None,
+                flash_uncertain_since_ms: None,
+                target_epoch: 1,
+            }
+            .status(),
+        )
+    };
+    let halted = |stop_reason| crate::CoreExecution::Halted { stop_reason };
+    let connected = crate::SessionState::Connected;
+    let named = wire(connected, halted(opi_protocol::StopReason::Watchpoint));
+    assert_eq!(named["stop_reason"], "watchpoint", "{named}");
+    assert_eq!(named["watchpoint_address"], matched, "{named}");
+    for (state, execution) in [
+        (connected, halted(opi_protocol::StopReason::Breakpoint)),
+        (connected, halted(opi_protocol::StopReason::UserHalt)),
+        (connected, crate::CoreExecution::Running),
+        (
+            crate::SessionState::Recovering,
+            halted(opi_protocol::StopReason::Watchpoint),
+        ),
+    ] {
+        let status = wire(state, execution);
+        assert_eq!(
+            status.get("watchpoint_address"),
+            None,
+            "{state:?} {execution:?}: {status}"
+        );
+    }
 }
 
 // Well-formed session id naming no session
@@ -9457,6 +9532,7 @@ fn line_kind_sorts_every_method_and_event_for_the_session_files() {
         state: crate::SessionState::Connected,
         execution: crate::CoreExecution::Running,
         breakpoints: vec![],
+        watchpoint_address: None,
         worker_generation: 1,
         event_seq: 0,
         gdb_address: None,
@@ -11967,6 +12043,7 @@ async fn a_waited_halt_gets_its_whole_backlog_from_the_poll_thread_long_before_a
         stop_reason: Some(opi_protocol::StopReason::UserHalt),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     rig.execute(
         session,
@@ -12357,6 +12434,7 @@ async fn observer_reads_at_every_tick_keep_status_and_a_self_halt_report() {
             stop_reason: Some(opi_protocol::StopReason::Breakpoint),
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         }));
         let halted = std::time::Instant::now();
         while execution(&rig.hub, session) != reported && halted.elapsed() < LINK_TEST_BOUND {
@@ -13376,6 +13454,7 @@ fn unread_counts_are_null_and_an_unread_core_state_is_unknown_on_the_wire() {
             stop_reason: None,
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         }));
         let session = session.as_str().unwrap();
         let mut next = std::time::Instant::now();
@@ -13402,6 +13481,7 @@ fn the_enforced_memory_limit_is_the_advertised_one() {
         state: crate::SessionState::Connected,
         execution: crate::CoreExecution::Running,
         breakpoints: vec![],
+        watchpoint_address: None,
         worker_generation: 1,
         event_seq: 0,
         gdb_address: None,
@@ -15987,6 +16067,11 @@ fn worker_rows_match_the_contract_and_the_class_map() {
     assert!(sent.remove(&(-32010, "busy_device".to_owned())), "{sent:?}");
     // A probe that does not open goes out as driver
     assert!(sent.remove(&(-32010, "driver".to_owned())), "{sent:?}");
+    // A refused watchpoint goes out as invalid_params (its words the message)
+    assert!(
+        sent.remove(&(-32602, "invalid_params".to_owned())),
+        "{sent:?}"
+    );
     assert!(
         sent.iter().all(|(_, word)| words.contains(word.as_str())),
         "{sent:?}"
@@ -17270,6 +17355,7 @@ fn a_poll_that_served_a_semihosting_call_is_followed_at_once() {
                     unsupported: 0,
                     exit: None,
                 }),
+                watchpoints: Vec::new(),
             }));
         let mut next = std::time::Instant::now();
         operation::poll_session(&mut hub, session, INTERVAL, &mut next).unwrap();
@@ -17855,6 +17941,7 @@ fn a_read_that_names_a_halt_holds_all_text_before_it() {
         stop_reason: Some(opi_protocol::StopReason::Breakpoint),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     crate::sessions::exchange_poll(&mut &state, id).unwrap();
     let halt = state.lock().hub.last_event_seq();

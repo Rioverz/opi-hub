@@ -109,7 +109,10 @@ pub(crate) fn chunked(
     (reply, written, data)
 }
 
-const ACK: WorkerReply = WorkerReply::Ack { stop_reason: None };
+const ACK: WorkerReply = WorkerReply::Ack {
+    stop_reason: None,
+    watchpoints: Vec::new(),
+};
 
 // Stop point of a command never cancelled
 fn never_stop(_: u64) -> Option<WorkerReply> {

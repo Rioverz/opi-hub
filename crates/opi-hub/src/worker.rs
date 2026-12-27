@@ -348,6 +348,14 @@ impl From<String> for IpcFailure {
     }
 }
 
+// A watchpoint refusal is in the user's words, sent as they are
+fn typed_text(code: WorkerErrorCode, message: &str) -> String {
+    match code {
+        WorkerErrorCode::WatchpointRefused => message.to_owned(),
+        code => format!("worker returned {}: {message}", code.as_str()),
+    }
+}
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum WorkerError {
     #[error("worker queue is full")]
@@ -358,7 +366,7 @@ pub enum WorkerError {
     Malformed(String),
     #[error("worker exited before replying")]
     Crashed,
-    #[error("worker returned {}: {message}", code.as_str())]
+    #[error("{}", typed_text(*code, message))]
     Typed {
         code: WorkerErrorCode,
         message: String,

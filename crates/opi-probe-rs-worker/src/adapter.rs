@@ -24,15 +24,15 @@ use crate::attached::{
 };
 use crate::core_state::{
     CPUID, ResetLatch, attached_reply, clear_left_watchpoints, core_mismatch, note_core_reset,
-    ram_regions, stop_reason, watch_access, with_core, with_core_read, with_core_reset_halt,
-    with_core_settle, with_core_wait,
+    ram_regions, stop_reason, watch_access, wipe_if_owed, with_core, with_core_read,
+    with_core_reset_halt, with_core_settle, with_core_wait,
 };
 use crate::debug_info::{self, LoadedDebugInfo};
 use crate::detach::detach;
 use crate::discovery::{probe_protocol, select_one, usb_probe};
 use crate::failure::{
     chain_message, error, error_text, failed_attach, gone_comparator_cleared, open_failure,
-    speed_refused,
+    speed_refused, watchpoint_refusal,
 };
 use crate::families::TargetRegistry;
 use crate::flash::{
@@ -93,10 +93,10 @@ impl ResetCore for probe_rs::Core<'_> {
 /// Run core only if it reads halted (as probe-rs resume)
 pub(crate) fn run(core: &mut (impl RunCore + ?Sized)) -> Result<WorkerReply, probe_rs::Error> {
     if !core.status()?.is_halted() {
-        return Ok(WorkerReply::Ack { stop_reason: None });
+        return Ok(WorkerReply::ack(None));
     }
     core.resume()?;
-    Ok(WorkerReply::Ack { stop_reason: None })
+    Ok(WorkerReply::ack(None))
 }
 
 /// Halt core only if it does not read halted (as probe-rs tools do)
@@ -109,9 +109,7 @@ pub(crate) fn halt(
     if !core.status()?.is_halted() {
         core.halt(timeout)?;
     }
-    Ok(WorkerReply::Ack {
-        stop_reason: Some(stop_reason(core.status()?)),
-    })
+    Ok(WorkerReply::ack(Some(stop_reason(core.status()?))))
 }
 
 /// Plain reset, first halting to clear a last attached RTT block if any
@@ -121,12 +119,12 @@ pub(crate) fn reset(
 ) -> Result<WorkerReply, probe_rs::Error> {
     let Some(block) = block else {
         core.reset()?;
-        return Ok(WorkerReply::Ack { stop_reason: None });
+        return Ok(WorkerReply::ack(None));
     };
     core.halt(Duration::from_millis(DEFAULT_HALT_TIMEOUT_MS))?;
     core.clear_rtt_block(block)?;
     core.reset()?;
-    Ok(WorkerReply::Ack { stop_reason: None })
+    Ok(WorkerReply::ack(None))
 }
 
 /// Reset-halt, clear the image block then the last attached one, run
@@ -155,9 +153,7 @@ pub(crate) fn reset_halt(
     if let Some(block) = block {
         core.clear_rtt_block(block)?;
     }
-    Ok(WorkerReply::Ack {
-        stop_reason: Some(StopReason::Reset),
-    })
+    Ok(WorkerReply::ack(Some(StopReason::Reset)))
 }
 
 /// RTT block a command clears: the last attached one, for a reset only
@@ -301,6 +297,8 @@ pub(crate) struct ProbeRsAdapter {
     pub(crate) registry: TargetRegistry,
     // Attached core watchpoint units (0 when detached, None when not read)
     pub(crate) watchpoint_units: Option<u32>,
+    // Attach wipe failed and no wipe has worked since
+    pub(crate) wipe_owed: bool,
     // RTT control block handle (dropped when target may restart)
     pub(crate) rtt: Option<Rtt>,
     // Block of the last RTT attach, kept after its handle drops
@@ -530,7 +528,8 @@ impl ProbeRsAdapter {
                     Err((code, text)) => return error_text(code, text, Known),
                 };
                 // probe-rs attach cleared breakpoints of every core it can reach
-                // Clear watchpoints previous worker left (attach keeps them)
+                // and turned off core 0 watchpoints, best effort
+                // Clear again, so a unit it left on is reported
                 let units = probed(|| {
                     session
                         .core(0)
@@ -541,7 +540,7 @@ impl ProbeRsAdapter {
                     probed(|| {
                         session
                             .core(0)
-                            .and_then(|mut core| core.clear_all_hw_watchpoints())
+                            .and_then(|mut core| core.wipe_hw_watchpoints())
                     })
                 });
                 for line in clear_failed.iter().flatten() {
@@ -552,6 +551,7 @@ impl ProbeRsAdapter {
                 }
                 self.session = Some(session);
                 self.watchpoint_units = units;
+                self.wipe_owed = clear_failed.is_some();
                 let speed_khz = self.session.as_mut().and_then(reported_clock);
                 // Comparator count from core breakpoint unit (absent if unknown)
                 let hardware_breakpoint_count = probed(|| {
@@ -702,11 +702,14 @@ impl ProbeRsAdapter {
                 note_core_reset(&mut core, &mut self.reset_latch)?;
                 // On a semihosting call the console knows the reason (its exit too)
                 if let Some(reason) = self.console.holds(&mut core)? {
-                    return Ok(WorkerReply::Ack {
-                        stop_reason: Some(reason),
-                    });
+                    return Ok(WorkerReply::ack(Some(reason)));
                 }
-                halt(&mut core, Duration::from_millis(timeout_ms))
+                let mut reply = halt(&mut core, Duration::from_millis(timeout_ms))?;
+                if let WorkerReply::Ack { watchpoints, .. } = &mut reply {
+                    // A halt names the watchpoints that matched, as a status does
+                    *watchpoints = core.matched_hw_watchpoints();
+                }
+                Ok(reply)
             }),
             WorkerCommand::Run => with_core_settle(session, |mut core| {
                 note_core_reset(&mut core, &mut self.reset_latch)?;
@@ -755,21 +758,36 @@ impl ProbeRsAdapter {
             ),
             WorkerCommand::ListRegisters => list_registers(session),
             WorkerCommand::DescribeTarget => describe_target(session),
-            WorkerCommand::BreakpointSet { address, .. } => with_core(session, |mut core| {
-                core.set_hw_breakpoint(address)?;
-                Ok(WorkerReply::Ack { stop_reason: None })
-            }),
+            WorkerCommand::BreakpointSet { address, .. } => {
+                // The hub forgets a breakpoint it could not set again
+                self.console.breakpoint_cleared(address);
+                with_core(session, |mut core| {
+                    core.set_hw_breakpoint(address)?;
+                    self.console.breakpoint_set(address);
+                    Ok(WorkerReply::ack(None))
+                })
+            }
+            // Kept on a failed clear, since the unit may still be set
             WorkerCommand::BreakpointClear { address } => with_core(session, |mut core| {
                 gone_comparator_cleared(core.clear_hw_breakpoint(address), core.architecture())?;
-                Ok(WorkerReply::Ack { stop_reason: None })
+                self.console.breakpoint_cleared(address);
+                Ok(WorkerReply::ack(None))
             }),
-            WorkerCommand::WatchpointSet { address, access } => with_core(session, |mut core| {
-                core.set_hw_watchpoint(address, watch_access(access))?;
-                Ok(WorkerReply::Ack { stop_reason: None })
+            WorkerCommand::WatchpointSet {
+                address,
+                length,
+                access,
+            } => with_core(session, |mut core| {
+                wipe_if_owed(&mut core, &mut self.wipe_owed)?;
+                match core.set_hw_watchpoint(address, length, watch_access(access)) {
+                    Ok(()) => Ok(WorkerReply::ack(None)),
+                    Err(failure) => watchpoint_refusal(&failure).ok_or(failure),
+                }
             }),
             WorkerCommand::WatchpointClear { address } => with_core(session, |mut core| {
+                wipe_if_owed(&mut core, &mut self.wipe_owed)?;
                 gone_comparator_cleared(core.clear_hw_watchpoint(address), core.architecture())?;
-                Ok(WorkerReply::Ack { stop_reason: None })
+                Ok(WorkerReply::ack(None))
             }),
             WorkerCommand::FlashProgram {
                 image_path,

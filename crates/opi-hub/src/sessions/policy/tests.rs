@@ -32,6 +32,7 @@ fn sent_command(method: Method) -> Option<WorkerCommand> {
         Method::DebugSetWatchpoint => WorkerCommand::WatchpointSet {
             address: 0,
             access: opi_protocol::WatchAccess::Write,
+            length: 4,
         },
         Method::DebugClearWatchpoint => WorkerCommand::WatchpointClear { address: 0 },
         Method::FlashProgram => WorkerCommand::FlashProgram {

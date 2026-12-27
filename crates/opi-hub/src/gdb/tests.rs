@@ -622,7 +622,7 @@ fn k_and_vkill_end_the_client_uncleanly() {
 }
 
 // Session error names errno (RPC argument refusal EINVAL whatever data)
-// No free comparator ENOSPC, any other refusal EIO
+// No free breakpoint comparator ENOSPC, any other refusal EIO
 #[test]
 fn a_session_refusal_names_its_errno() {
     let refusal = |code: i32, data: Option<serde_json::Value>| {
@@ -638,12 +638,9 @@ fn a_session_refusal_names_its_errno() {
     };
     let exhausted_breakpoints =
         serde_json::json!({"code": "breakpoint_units_exhausted", "limit": 4});
-    let exhausted_watchpoints =
-        serde_json::json!({"code": "watchpoint_units_exhausted", "limit": 2});
     assert_eq!(refusal(-32602, None), 22);
     assert_eq!(refusal(-32602, Some(exhausted_breakpoints.clone())), 22);
     assert_eq!(refusal(-32004, Some(exhausted_breakpoints)), 28);
-    assert_eq!(refusal(-32004, Some(exhausted_watchpoints)), 28);
     assert_eq!(
         refusal(
             -32004,
@@ -661,20 +658,18 @@ fn a_session_refusal_names_its_errno() {
     assert_eq!(refusal(-32012, None), 5);
 }
 
-// Contract -32031 exhausted-unit replies are ENOSPC
+// Contract -32031 breakpoint exhausted-unit reply is ENOSPC
+// (a refused watchpoint is EFAULT at its Z packet)
 #[test]
 fn a_contract_exhausted_unit_reply_is_enospc() {
-    for text in [
-        include_str!("../../../../contracts/fixtures/err_32031_breakpoint_units_exhausted.json"),
-        include_str!("../../../../contracts/fixtures/err_32031_watchpoint_units_exhausted.json"),
-    ] {
-        let reply: serde_json::Value = serde_json::from_str(text).unwrap();
-        let error: RpcError = serde_json::from_value(reply["error"].clone()).unwrap();
-        assert_eq!(error.code, -32031);
-        match refused::<()>(&error) {
-            TargetError::Errno(errno) => assert_eq!(errno, 28, "{text}"),
-            _ => panic!("{text}: not an errno"),
-        }
+    let text =
+        include_str!("../../../../contracts/fixtures/err_32031_breakpoint_units_exhausted.json");
+    let reply: serde_json::Value = serde_json::from_str(text).unwrap();
+    let error: RpcError = serde_json::from_value(reply["error"].clone()).unwrap();
+    assert_eq!(error.code, -32031);
+    match refused::<()>(&error) {
+        TargetError::Errno(errno) => assert_eq!(errno, 28, "{text}"),
+        _ => panic!("{text}: not an errno"),
     }
 }
 

@@ -124,7 +124,7 @@ fn an_unknown_scenario_is_refused_with_the_known_names() {
 }
 
 // Every command-line name in ALL order
-const TODAYS_NAMES: [&str; 118] = [
+const TODAYS_NAMES: [&str; 119] = [
     "attach-block-once",
     "block-on-detach",
     "crash",
@@ -243,6 +243,7 @@ const TODAYS_NAMES: [&str; 118] = [
     "semihosting-rdimon",
     "slow-detach",
     "block-on-detach-ignore-shutdown",
+    "watchpoint-hit",
 ];
 
 // Names and order unchanged, round trip, exactly four pinned
@@ -396,6 +397,7 @@ fn all_lists_every_scenario_exactly_once() {
             Scenario::SemihostingRdimon => 115,
             Scenario::SlowDetach => 116,
             Scenario::BlockOnDetachIgnoreShutdown => 117,
+            Scenario::WatchpointHit => 118,
         }
     };
     let mut seen = vec![false; Scenario::ALL.len()];
@@ -1955,7 +1957,8 @@ fn a_self_halted_scripted_core_steps_without_a_status_read() {
     assert_eq!(
         adapter.execute(WorkerCommand::Step),
         WorkerReply::Ack {
-            stop_reason: Some(StopReason::Step)
+            stop_reason: Some(StopReason::Step),
+            watchpoints: Vec::new(),
         }
     );
 }

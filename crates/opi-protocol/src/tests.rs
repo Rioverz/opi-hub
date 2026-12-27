@@ -1497,7 +1497,8 @@ fn worker_error_codes_match_the_contract() {
         WorkerErrorCode::UnsupportedOperation => 36,
         WorkerErrorCode::UnsupportedSpeed => 37,
         WorkerErrorCode::WatchpointCleanupFailed => 38,
-        WorkerErrorCode::WatchpointUnitsExhausted => 39,
+        WorkerErrorCode::WatchpointRefused => 39,
+        WorkerErrorCode::WatchpointUnitsExhausted => 40,
     };
     for (index, code) in WorkerErrorCode::ALL.iter().enumerate() {
         assert_eq!(position(*code), index, "{code:?}");
@@ -4013,6 +4014,8 @@ fn session_types_encode_the_contracts_properties() {
         port: 3333,
         holder: None,
     });
+    // Watchpoint stop, absent in detached fixture
+    status.watchpoint_address = Some(0x2000_0000);
     assert_eq!(
         encoded_keys(&status),
         schema_properties(&schemas["SessionStatus"])
@@ -4146,7 +4149,8 @@ fn full_operation_summary() -> Value {
         "image_bytes": 57_344, "base_address": 134_217_728_u64, "format": "raw", "region": "main",
         "address": 536_870_912_u64, "length": 4, "data": "AQIDBA==", "outcome": "verified",
         "bytes_written": 57_344, "register": "r0", "value": 305_419_896_u64,
-        "breakpoint_kind": "hardware", "access": "write", "stop_reason": "reset", "access_width": 32
+        "breakpoint_kind": "hardware", "access": "write", "stop_reason": "reset", "access_width": 32,
+        "watchpoint_address": 536_870_912_u64
     })
 }
 
@@ -4592,6 +4596,7 @@ fn debug_params_encode_the_contracts_properties() {
             session_id,
             client_id: Some(client_id()),
             address: 0x2000_0000,
+            length: Some(4),
             access: WatchAccess::Write,
         },
         "debug.set_watchpoint",
@@ -7791,6 +7796,7 @@ fn a_semihosting_report_carries_raw_bytes_and_the_exit_status() {
                 unsupported: 0,
                 exit: Some(exit),
             }),
+            watchpoints: Vec::new(),
         };
         let wire = serde_json::to_value(&status).unwrap();
         let report = &wire["semihosting"];

@@ -121,6 +121,7 @@ fn admitted_shapes() -> Vec<(Option<Vec<u8>>, WorkerCommand)> {
         let command = WorkerCommand::WatchpointSet {
             address: 0x2000_0100,
             access,
+            length: 4,
         };
         shapes.push((None, command));
     }

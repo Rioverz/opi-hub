@@ -293,7 +293,7 @@ fn scan_text(scan: opi_protocol::RttScan, asked: bool) -> String {
 pub(crate) enum OwnedChange {
     BreakpointSet(u64),
     BreakpointClear(u64),
-    WatchpointSet(u64, WatchAccess),
+    WatchpointSet(u64, WatchAccess, u32),
     WatchpointClear(u64),
     /// Core left at its reset (reset halt, flash not restarted)
     AtReset,
@@ -573,6 +573,7 @@ impl<W: SessionWorker> SessionHub<W> {
                 ),
                 breakpoints: BTreeSet::new(),
                 watchpoints: BTreeMap::new(),
+                matched_watchpoints: Vec::new(),
                 observers,
                 slot: WorkerSlot::Idle,
                 commands_waiting: 0,
@@ -879,6 +880,7 @@ impl<W: SessionWorker> SessionHub<W> {
             state: runtime.phase.state(),
             execution: runtime.execution,
             breakpoints: runtime.breakpoints.iter().copied().collect(),
+            watchpoint_address: runtime.named_watchpoint(),
             worker_generation: runtime.generation,
             target_epoch: runtime.target_epoch(),
             event_seq: self.last_event_seq(),

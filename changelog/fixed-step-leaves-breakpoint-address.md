@@ -1,0 +1,1 @@
+`debug.step` and `debug.run` on a Cortex-M core now move on from an address with a hardware breakpoint, whatever stopped the core there. Before, they did so only when the core had stopped on that breakpoint.

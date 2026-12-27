@@ -1,0 +1,1 @@
+`debug.set_watchpoint` takes an optional `length`: 1, 2, 4 or a power of two up to the largest the chip allows, at most 32768, with the address a multiple of it (4 when left out). A halt, a step and a status name the watchpoints that matched, and the GDB stop reply names the first with the kind it was set with.

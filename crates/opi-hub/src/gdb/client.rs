@@ -277,6 +277,27 @@ impl Client {
             credential: self.credential.clone(),
             session: self.session,
         };
+        // GDB knows none of the session's watchpoints, so all go first
+        let removal = {
+            let link = link.clone();
+            tokio::task::spawn_blocking(move || link.remove_watchpoints()).await
+        };
+        match removal {
+            Ok((removed, kept)) => {
+                for (address, error) in kept {
+                    self.log(&format!(
+                        "could not remove the watchpoint at {address:#010x}: {}",
+                        error.message
+                    ));
+                }
+                if removed > 0 {
+                    self.log(&format!(
+                        "a new GDB connection removed {removed} watchpoints"
+                    ));
+                }
+            }
+            Err(error) => self.log(&format!("the watchpoint removal did not finish: {error}")),
+        }
         let described = {
             let link = link.clone();
             tokio::task::spawn_blocking(move || link.describe()).await

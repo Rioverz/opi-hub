@@ -403,6 +403,7 @@ impl ScriptedAdapter {
             }
             // Reading halt reason clears it (as DFSR on silicon)
             // Later status on same halt says unknown
+            Scenario::WatchpointHit => self.watchpoint_hit(command),
             Scenario::StatusReasonClears if matches!(command, WorkerCommand::Status) => {
                 Some(match self.plain_reply(command.clone()) {
                     WorkerReply::Status {
@@ -418,6 +419,7 @@ impl ScriptedAdapter {
                         },
                         reset_seen: false,
                         semihosting: None,
+                        watchpoints: Vec::new(),
                     },
                     reply => {
                         self.reason_read = false;
@@ -434,7 +436,7 @@ impl ScriptedAdapter {
             {
                 // Ack write without holding it
                 let WorkerCommand::ReadRegister { name } = command else {
-                    return Some(WorkerReply::Ack { stop_reason: None });
+                    return Some(WorkerReply::ack(None));
                 };
                 self.drift += 1;
                 Some(WorkerReply::Register {
@@ -650,6 +652,70 @@ impl ScriptedAdapter {
         }
     }
 
+    // Watchpoint-hit replies (None leaves the plain reply)
+    // A running core stops at the watched data by the next status
+    fn watchpoint_hit(&mut self, command: &WorkerCommand) -> Option<WorkerReply> {
+        let armed = self.watch_armed && !self.watched.is_empty();
+        match command {
+            WorkerCommand::WatchpointSet { address, .. } => {
+                if !self.watched.contains(address) {
+                    self.watched.push(*address);
+                }
+                self.watch_armed = true;
+                None
+            }
+            WorkerCommand::WatchpointClear { address } => {
+                self.watched.retain(|watched| watched != address);
+                None
+            }
+            WorkerCommand::Status if armed && self.halted.is_none() => {
+                self.watch_armed = false;
+                self.halted = Some(StopReason::Watchpoint);
+                Some(self.watched_status())
+            }
+            WorkerCommand::Status if self.halted == Some(StopReason::Watchpoint) => {
+                Some(self.watched_status())
+            }
+            WorkerCommand::Halt { .. } | WorkerCommand::Step if armed => {
+                match self.plain_reply(command.clone()) {
+                    WorkerReply::Ack {
+                        stop_reason: Some(_),
+                        ..
+                    } => {
+                        self.watch_armed = false;
+                        self.halted = Some(StopReason::Watchpoint);
+                        Some(WorkerReply::Ack {
+                            stop_reason: Some(StopReason::Watchpoint),
+                            watchpoints: self.watched.clone(),
+                        })
+                    }
+                    other => Some(other),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    // Status naming the set watchpoints (core halted on them)
+    fn watched_status(&mut self) -> WorkerReply {
+        match self.plain_reply(WorkerCommand::Status) {
+            WorkerReply::Status {
+                run_state,
+                stop_reason,
+                reset_seen,
+                semihosting,
+                ..
+            } => WorkerReply::Status {
+                run_state,
+                stop_reason,
+                reset_seen,
+                semihosting,
+                watchpoints: self.watched.clone(),
+            },
+            other => other,
+        }
+    }
+
     // Sleep as probe library time (reply stays plain)
     fn sleep(&mut self, delay: Duration) {
         self.simulated = delay;
@@ -707,7 +773,7 @@ impl ScriptedAdapter {
         for (offset, byte) in (0_u64..).zip(data) {
             self.memory.insert(address.wrapping_add(offset), *byte);
         }
-        WorkerReply::Ack { stop_reason: None }
+        WorkerReply::ack(None)
     }
 
     // Reply with no scenario in the way
@@ -758,6 +824,7 @@ impl ScriptedAdapter {
                     stop_reason: self.halted,
                     reset_seen: false,
                     semihosting: None,
+                    watchpoints: Vec::new(),
                 }
             }
             WorkerCommand::ReadMemory {
@@ -775,7 +842,7 @@ impl ScriptedAdapter {
             },
             WorkerCommand::WriteRegister { name, value } => {
                 self.registers.insert(name, value);
-                WorkerReply::Ack { stop_reason: None }
+                WorkerReply::ack(None)
             }
             WorkerCommand::ListRegisters => {
                 let mut registers = vec!["pc".into(), "sp".into()];
@@ -822,7 +889,7 @@ impl ScriptedAdapter {
             // Runtime answers these itself (never reach here)
             | WorkerCommand::Hello { .. }
             | WorkerCommand::Shutdown
-            | WorkerCommand::Cancel { .. } => WorkerReply::Ack { stop_reason: None },
+            | WorkerCommand::Cancel { .. } => WorkerReply::ack(None),
         }
     }
 
@@ -856,7 +923,7 @@ impl ScriptedAdapter {
             RunControl::ResetHalt => self.halt(StopReason::Reset),
             RunControl::Run | RunControl::Reset => {
                 self.halted = None;
-                WorkerReply::Ack { stop_reason: None }
+                WorkerReply::ack(None)
             }
         };
         match command {
@@ -1049,6 +1116,7 @@ impl ScriptedAdapter {
                 stop_reason,
                 reset_seen,
                 semihosting: report,
+                watchpoints: Vec::new(),
             },
             other => other,
         }
@@ -1072,6 +1140,7 @@ impl ScriptedAdapter {
                 stop_reason,
                 reset_seen: true,
                 semihosting: None,
+                watchpoints: Vec::new(),
             },
             other => other,
         }

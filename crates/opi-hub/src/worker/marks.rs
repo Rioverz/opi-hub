@@ -210,6 +210,7 @@ fn probe_code(code: WorkerErrorCode) -> bool {
         | WorkerErrorCode::UnsupportedOperation
         | WorkerErrorCode::UnsupportedSpeed
         | WorkerErrorCode::WatchpointCleanupFailed
+        | WorkerErrorCode::WatchpointRefused
         | WorkerErrorCode::WatchpointUnitsExhausted => false,
     }
 }

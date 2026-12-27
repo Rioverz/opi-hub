@@ -113,7 +113,10 @@ impl WorkerAdapter for Warned {
     }
 
     fn execute(&mut self, _command: WorkerCommand) -> WorkerReply {
-        WorkerReply::Ack { stop_reason: None }
+        WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new(),
+        }
     }
 
     fn take_warn_tail(&mut self) -> Option<String> {
@@ -298,7 +301,10 @@ impl WorkerAdapter for Blocking {
     fn execute(&mut self, _: WorkerCommand) -> WorkerReply {
         let _ = self.entered.send(());
         let _ = self.release.recv();
-        WorkerReply::Ack { stop_reason: None }
+        WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new(),
+        }
     }
 }
 
@@ -453,7 +459,10 @@ impl WorkerAdapter for Seen {
 
     fn execute(&mut self, command: WorkerCommand) -> WorkerReply {
         self.0.push(format!("{command:?}"));
-        WorkerReply::Ack { stop_reason: None }
+        WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new(),
+        }
     }
 }
 
@@ -493,7 +502,10 @@ impl WorkerAdapter for Reporting {
                 warnings: Vec::new(),
             }
         } else {
-            WorkerReply::Ack { stop_reason: None }
+            WorkerReply::Ack {
+                stop_reason: None,
+                watchpoints: Vec::new(),
+            }
         }
     }
 
@@ -577,7 +589,14 @@ fn only_a_flash_writes_its_progress_and_before_its_reply() {
                     warnings: Vec::new(),
                 }
             ),
-            (7, 22, WorkerReply::Ack { stop_reason: None }),
+            (
+                7,
+                22,
+                WorkerReply::Ack {
+                    stop_reason: None,
+                    watchpoints: Vec::new()
+                }
+            ),
         ]
     );
 }
@@ -713,7 +732,13 @@ fn a_command_at_another_ipc_version_is_answered_and_the_worker_keeps_serving() {
         );
     }
     assert_eq!((replies[2].generation, replies[2].request_id), (6, 13));
-    assert_eq!(replies[2].body, WorkerReply::Ack { stop_reason: None });
+    assert_eq!(
+        replies[2].body,
+        WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new()
+        }
+    );
     assert_eq!(
         seen,
         ["Status"],
@@ -791,7 +816,10 @@ impl WorkerAdapter for Flashing {
     }
 
     fn execute(&mut self, _: WorkerCommand) -> WorkerReply {
-        WorkerReply::Ack { stop_reason: None }
+        WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new(),
+        }
     }
 
     fn execute_running(&mut self, command: WorkerCommand, running: &Running<'_>) -> WorkerReply {
@@ -1002,7 +1030,13 @@ fn a_cancel_for_anything_but_a_running_flash_changes_nothing() {
         assert_eq!(flash.reply().body, ack(42, false));
     }
     flash.send(10, WorkerCommand::Status);
-    assert_eq!(flash.reply().body, WorkerReply::Ack { stop_reason: None });
+    assert_eq!(
+        flash.reply().body,
+        WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new()
+        }
+    );
     flash.send(11, cancel(10));
     assert_eq!(flash.reply().body, ack(10, false));
     flash.send(FLASH_ID, erase());
@@ -1100,7 +1134,10 @@ impl WorkerAdapter for Plain {
             let _ = self.entered.send(());
             let _ = self.release.recv_timeout(BOUND);
         }
-        WorkerReply::Ack { stop_reason: None }
+        WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new(),
+        }
     }
 }
 
@@ -1270,7 +1307,10 @@ impl WorkerAdapter for Cued {
     }
 
     fn execute(&mut self, _: WorkerCommand) -> WorkerReply {
-        WorkerReply::Ack { stop_reason: None }
+        WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new(),
+        }
     }
 
     fn execute_running(&mut self, _: WorkerCommand, running: &Running<'_>) -> WorkerReply {
@@ -1519,7 +1559,12 @@ impl WorkerAdapter for Stepping {
                 "resulting_state": "unknown",
                 "target_state_uncertain": true,
             }),
-            _ => return WorkerReply::Ack { stop_reason: None },
+            _ => {
+                return WorkerReply::Ack {
+                    stop_reason: None,
+                    watchpoints: Vec::new(),
+                };
+            }
         };
         serde_json::from_value(body).unwrap()
     }
@@ -1641,7 +1686,10 @@ impl WorkerAdapter for Holding {
     fn execute(&mut self, _: WorkerCommand) -> WorkerReply {
         let _ = self.entered.send(());
         let _ = self.finish.recv();
-        WorkerReply::Ack { stop_reason: None }
+        WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new(),
+        }
     }
 
     fn release(&mut self) {

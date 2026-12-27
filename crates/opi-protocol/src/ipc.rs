@@ -190,6 +190,8 @@ pub enum WorkerCommand {
     },
     WatchpointSet {
         address: u64,
+        /// Bytes watched: a power of two, `address` a multiple of it
+        length: u32,
         access: WatchAccess,
     },
     WatchpointClear {
@@ -590,6 +592,9 @@ pub enum WorkerReply {
     Ack {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stop_reason: Option<StopReason>,
+        /// Halt and step: watchpoints that matched, in the order they were set
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        watchpoints: Vec<u64>,
     },
     Attached {
         target: String,
@@ -723,6 +728,9 @@ pub enum WorkerReply {
         /// Semihosting calls answered since last status
         #[serde(default, skip_serializing_if = "Option::is_none")]
         semihosting: Option<SemihostingReport>,
+        /// Watchpoints that matched at this halt, in the order they were set
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        watchpoints: Vec<u64>,
     },
     /// Part-way `write_memory` fault
     ///
@@ -782,6 +790,14 @@ pub enum WorkerReply {
 }
 
 impl WorkerReply {
+    /// Ack with no matched watchpoint
+    pub const fn ack(stop_reason: Option<StopReason>) -> Self {
+        Self::Ack {
+            stop_reason,
+            watchpoints: Vec::new(),
+        }
+    }
+
     /// Erase answer: nothing written, no reset, with its warning lines
     pub fn erased(warnings: Vec<String>) -> Self {
         Self::FlashResult {

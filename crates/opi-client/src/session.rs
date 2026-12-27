@@ -367,10 +367,23 @@ impl<'client> Session<'client> {
         address: u64,
         access: WatchAccess,
     ) -> Result<Ack, ClientError> {
+        self.set_watchpoint_with_length(address, None, access).await
+    }
+
+    /// As `set_watchpoint`, with the bytes to watch
+    ///
+    /// None leaves `length` out of the call (opi-hub default)
+    pub async fn set_watchpoint_with_length(
+        &self,
+        address: u64,
+        length: Option<u32>,
+        access: WatchAccess,
+    ) -> Result<Ack, ClientError> {
         let params = DebugSetWatchpointParams {
             session_id: self.id,
             client_id: Some(self.client.name().to_owned()),
             address,
+            length,
             access,
         };
         self.mutate::<DebugSetWatchpoint>(params).await

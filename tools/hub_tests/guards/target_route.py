@@ -348,16 +348,17 @@ def adapter_arm_mutants(adapter: str, attached: str) -> list[tuple[str, Path, st
     no_full_erase_check = replaced_once(attached, check + full_call, full_call)
     range_next = "    // Reports count whole sectors"
     no_range_erase_check = replaced_once(attached, check + range_next, range_next)
-    own_range_erase = replaced_once(attached, "flash_erase_range(session, running, start, length, restore)",
+    own_range_erase = replaced_once(attached, "flash_erase_range(session, running, start, length, restore, user_file)",
                                     "erase_reported(session, running, &[start..end])")
-    swapped_erase = replaced_once(adapter, "flash_erase_all(session, running)", "flash_erase(session, running)")
-    bare_erase = replaced_once(adapter, "=> flash_erase_sectors(session, running, range, restore_unwritten)",
-                               "=> erase_reply()")
+    swapped_erase = replaced_once(adapter, "flash_erase_all(session, running, user_file)",
+                                  "flash_erase(session, running, user_file)")
+    bare_erase = replaced_once(adapter, "flash_erase_sectors(session, running, range, restore_unwritten, user_file)",
+                               "erase_reply()")
     dropped = "    let _ = running.safe_point();\n"
     dropped_program_check = replaced_once(attached, check + "    let options",
                                           dropped + "    let options")
     reset_arm = ("reset_after_program(\n            session,\n            reset,\n"
-                 "            rtt_block,\n            last,\n"
+                 "            rtt_block,\n            last,\n            previous,\n"
                  "            program_reply(Ok(()), verify, written, rtt_block),\n        )")
     no_reset = replaced_once(attached, reset_arm, "program_reply(Ok(()), verify, written, rtt_block)")
     failed_arm = "failed => program_reply(failed, verify, written, None)"

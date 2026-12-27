@@ -2454,6 +2454,7 @@ fn a_status_keeps_the_first_halt_reason_and_maps_every_reply() {
             stop_reason,
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         })
     };
     assert_eq!(
@@ -2473,7 +2474,10 @@ fn a_status_keeps_the_first_halt_reason_and_maps_every_reply() {
         Ok(Some(CoreExecution::LockedUp))
     );
     assert!(matches!(
-        status_of(Ok(WorkerReply::Ack { stop_reason: None })),
+        status_of(Ok(WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new()
+        })),
         Err(WorkerError::Malformed(_))
     ));
     let typed = |code, target_state_uncertain| {
@@ -2529,6 +2533,7 @@ fn an_attach_reports_what_the_worker_status_says_without_an_extra_event() {
                 stop_reason: Some(StopReason::Breakpoint),
                 reset_seen: false,
                 semihosting: None,
+                watchpoints: Vec::new(),
             },
             halted(StopReason::Breakpoint),
         ),
@@ -2540,6 +2545,7 @@ fn an_attach_reports_what_the_worker_status_says_without_an_extra_event() {
                 stop_reason: Some(StopReason::Unknown),
                 reset_seen: false,
                 semihosting: None,
+                watchpoints: Vec::new(),
             },
             halted(StopReason::Reset),
         ),
@@ -2868,9 +2874,10 @@ fn the_hub_poll_claims_only_a_running_session_with_a_free_slot_and_needs_no_leas
     let poll = hub.begin_poll(session).unwrap().unwrap();
     assert_eq!(hub.finish_status(session, &poll, Ok(None)), Ok(None));
     // Detached session not polled
-    hub.workers
-        .script()
-        .set_status(Ok(WorkerReply::Ack { stop_reason: None }));
+    hub.workers.script().set_status(Ok(WorkerReply::Ack {
+        stop_reason: None,
+        watchpoints: Vec::new(),
+    }));
     test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
     assert_eq!(state_of(&hub, session), SessionState::Detached);
     assert!(hub.begin_poll(session).unwrap().is_none());
@@ -3386,6 +3393,7 @@ fn a_due_poll_never_outlives_the_poll_it_stands_for() {
         stop_reason: None,
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
     assert_eq!(state_of(&hub, session), SessionState::Connected);
@@ -3443,6 +3451,7 @@ fn a_status_request_finds_a_halt_or_recovers_a_lost_worker_with_nothing_cancelle
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     test_driver::refresh_status(&mut hub, session, &owner).unwrap();
     assert_eq!(
@@ -3553,9 +3562,10 @@ fn an_on_demand_status_refusal_changes_nothing_and_a_malformed_one_never_invents
     assert_eq!(hub.workers.starts(), starts);
     assert_eq!(execution_now(&hub, session), before);
     assert_eq!(state_of(&hub, session), SessionState::Connected);
-    hub.workers
-        .script()
-        .set_status(Ok(WorkerReply::Ack { stop_reason: None }));
+    hub.workers.script().set_status(Ok(WorkerReply::Ack {
+        stop_reason: None,
+        watchpoints: Vec::new(),
+    }));
     test_driver::refresh_status(&mut hub, session, &owner).unwrap();
     assert_eq!(state_of(&hub, session), SessionState::Detached);
     assert_eq!(hub.workers.starts(), starts + 1);
@@ -3597,6 +3607,7 @@ fn a_rebuild_reports_the_replacement_status_or_detaches_when_it_is_lost() {
         stop_reason: Some(StopReason::UserHalt),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
     let snapshot = hub
@@ -3681,6 +3692,7 @@ fn every_status_merge_keeps_the_first_halt_reason_and_takes_any_other_report() {
                 stop_reason: Some(first),
                 reset_seen: false,
                 semihosting: None,
+                watchpoints: Vec::new(),
             })),
             Ok(Some(halted(first)))
         );
@@ -3692,12 +3704,14 @@ fn every_status_merge_keeps_the_first_halt_reason_and_takes_any_other_report() {
             stop_reason: Some(StopReason::Breakpoint),
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         })),
         Ok(Some(running))
     );
     for other in [
         WorkerReply::Ack {
             stop_reason: Some(StopReason::UserHalt),
+            watchpoints: Vec::new(),
         },
         WorkerReply::Detached {
             initial_state: opi_protocol::DetachState::Halted,
@@ -3741,6 +3755,7 @@ fn an_attach_status_maps_every_report_and_a_lost_one_frees_the_probe() {
             stop_reason,
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         })
     };
     let (hub, session) = attach_with(under_reset.clone(), status(WorkerRunState::Running, None));
@@ -3774,7 +3789,10 @@ fn an_attach_status_maps_every_report_and_a_lost_one_frees_the_probe() {
         assert_eq!(hub.last_event_seq(), 1, "{reason:?}");
     }
     for lost in [
-        Ok(WorkerReply::Ack { stop_reason: None }),
+        Ok(WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new(),
+        }),
         Err(WorkerError::Typed {
             code: WorkerErrorCode::CoreStateUnknown,
             message: "scripted".into(),
@@ -3835,6 +3853,7 @@ fn a_rebuild_status_never_invents_a_halt_and_a_bad_one_detaches_once() {
                 stop_reason: Some(StopReason::Fault),
                 reset_seen: false,
                 semihosting: None,
+                watchpoints: Vec::new(),
             }),
             CoreExecution::Halted {
                 stop_reason: StopReason::Fault,
@@ -3846,6 +3865,7 @@ fn a_rebuild_status_never_invents_a_halt_and_a_bad_one_detaches_once() {
                 stop_reason: None,
                 reset_seen: false,
                 semihosting: None,
+                watchpoints: Vec::new(),
             }),
             CoreExecution::Running,
         ),
@@ -3855,6 +3875,7 @@ fn a_rebuild_status_never_invents_a_halt_and_a_bad_one_detaches_once() {
                 stop_reason: None,
                 reset_seen: false,
                 semihosting: None,
+                watchpoints: Vec::new(),
             }),
             CoreExecution::Halted {
                 stop_reason: StopReason::Unknown,
@@ -3896,7 +3917,10 @@ fn a_rebuild_status_never_invents_a_halt_and_a_bad_one_detaches_once() {
 // Malformed or uncertain half of test above
 fn a_bad_rebuild_status_detaches_once(owner: &ConnectionCredential) {
     for (index, lost) in [
-        Ok(WorkerReply::Ack { stop_reason: None }),
+        Ok(WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new(),
+        }),
         Err(WorkerError::Typed {
             code: WorkerErrorCode::CoreStateUnknown,
             message: "scripted".into(),
@@ -4037,8 +4061,12 @@ fn every_effect_reply_and_execution_pair_keeps_its_answer() {
     let halted = |stop_reason| CoreExecution::Halted { stop_reason };
     let ack_step = WorkerReply::Ack {
         stop_reason: Some(StopReason::Step),
+        watchpoints: Vec::new(),
     };
-    let ack = WorkerReply::Ack { stop_reason: None };
+    let ack = WorkerReply::Ack {
+        stop_reason: None,
+        watchpoints: Vec::new(),
+    };
     let other = WorkerReply::Shutdown;
     let running = Some(CoreExecution::Running);
     let replies = [
@@ -4151,7 +4179,7 @@ fn a_halt_keeps_the_held_reason_unless_its_answer_tells_a_new_stop() {
             stop_reason: Some(answered.into()),
             ..opi_protocol::OperationSummary::default()
         };
-        hub.complete_command_with(session, pending, outcome, Some(answer))
+        hub.complete_command_with(session, pending, outcome, Some(answer), None)
             .unwrap();
         assert_eq!(execution_of_session(&hub, session), halted(shown), "{row}");
         let SessionEventKind::OperationResult {
@@ -4348,6 +4376,7 @@ fn watchpoints_are_owned_by_the_session_within_its_unit_count() {
             WorkerCommand::WatchpointSet {
                 address,
                 access: WatchAccess::Write,
+                length: WATCH_WORD,
             },
         )
     };
@@ -4444,6 +4473,7 @@ fn software_breakpoints_and_watchpoints_are_refused_as_capabilities() {
     let watch = WorkerCommand::WatchpointSet {
         address: 0x2000_0000,
         access: WatchAccess::Write,
+        length: WATCH_WORD,
     };
     let unwatch = WorkerCommand::WatchpointClear {
         address: 0x2000_0000,
@@ -4461,7 +4491,7 @@ fn software_breakpoints_and_watchpoints_are_refused_as_capabilities() {
         ))
     );
     for (method, command) in [
-        (Method::DebugSetWatchpoint, watch),
+        (Method::DebugSetWatchpoint, watch.clone()),
         (Method::DebugClearWatchpoint, unwatch),
     ] {
         assert_eq!(
@@ -4512,13 +4542,7 @@ fn software_breakpoints_and_watchpoints_are_refused_as_capabilities() {
                 kind: BreakpointKind::Software,
             },
         ),
-        (
-            Method::DebugSetWatchpoint,
-            WorkerCommand::WatchpointSet {
-                address: 0x2000_0000,
-                access: WatchAccess::Write,
-            },
-        ),
+        (Method::DebugSetWatchpoint, watch),
         (
             Method::DebugSetBreakpoint,
             WorkerCommand::BreakpointSet {
@@ -5453,7 +5477,7 @@ fn a_finished_command_says_how_long_it_took_from_issue() {
             .unwrap();
         let operation_id = pending.operation_id;
         std::thread::sleep(HELD_COMMAND);
-        hub.complete_command_with(session, pending, outcome, Some(answer.clone()))
+        hub.complete_command_with(session, pending, outcome, Some(answer.clone()), None)
             .unwrap();
         endings.push(ending_of(&hub, operation_id));
     }
@@ -5565,8 +5589,14 @@ fn the_issued_image_length_is_the_staged_length() {
         )
         .unwrap();
     let operation_id = pending.operation_id;
-    hub.complete_command_with(session, pending, CommandOutcome::Succeeded(None), None)
-        .unwrap();
+    hub.complete_command_with(
+        session,
+        pending,
+        CommandOutcome::Succeeded(None),
+        None,
+        None,
+    )
+    .unwrap();
     let summary = hub
         .events
         .iter()
@@ -5630,8 +5660,14 @@ fn issued_for(
         .begin_command(session, owner, method, command)
         .unwrap_or_else(|error| panic!("{command:?}: {error:?}"));
     let operation_id = pending.operation_id;
-    hub.complete_command_with(session, pending, CommandOutcome::Succeeded(None), None)
-        .unwrap();
+    hub.complete_command_with(
+        session,
+        pending,
+        CommandOutcome::Succeeded(None),
+        None,
+        None,
+    )
+    .unwrap();
     hub.events
         .iter()
         .find_map(|event| match &event.kind {
@@ -5762,6 +5798,7 @@ fn a_breakpoint_or_watchpoint_says_in_issued_where_and_what_kind() {
         let set = WorkerCommand::WatchpointSet {
             address: ram,
             access,
+            length: WATCH_WORD,
         };
         assert_eq!(
             issued_for(&mut hub, session, &owner, Method::DebugSetWatchpoint, &set),
@@ -6859,6 +6896,7 @@ fn every_worker_command() -> Vec<(&'static str, WorkerCommand)> {
             WorkerCommand::WatchpointSet {
                 address: 0x2000_0000,
                 access: WatchAccess::Write,
+                length: WATCH_WORD,
             },
         ),
         (
@@ -7182,7 +7220,13 @@ fn a_failed_status_after_a_flash_leaves_its_reply() {
     )
     .unwrap();
     assert!(
-        matches!(reply, WorkerReply::Ack { stop_reason: None }),
+        matches!(
+            reply,
+            WorkerReply::Ack {
+                stop_reason: None,
+                ..
+            }
+        ),
         "{reply:?}"
     );
     let commands = hub.workers.script().commands();
@@ -7223,7 +7267,13 @@ fn a_failed_status_after_a_flash_leaves_its_reply() {
     )
     .unwrap();
     assert!(
-        matches!(reply, WorkerReply::Ack { stop_reason: None }),
+        matches!(
+            reply,
+            WorkerReply::Ack {
+                stop_reason: None,
+                ..
+            }
+        ),
         "{reply:?}"
     );
     assert_eq!(hub.workers.starts(), starts + 1);
@@ -7257,6 +7307,7 @@ fn an_erase_records_the_core_state_its_status_reports() {
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     test_driver::execute_authorized(
         &mut hub,
@@ -7313,6 +7364,7 @@ fn an_erase_that_kept_the_core_reads_its_status() {
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     test_driver::execute_authorized(
         &mut hub,
@@ -7360,7 +7412,10 @@ fn flash_restart_of_reads_the_method_and_reply() {
         target_state_uncertain: opi_protocol::TargetStateKnowledge::Uncertain,
     };
     let fallback = opi_protocol::FALLBACK_ERASE_WARNING;
-    let ack = WorkerReply::Ack { stop_reason: None };
+    let ack = WorkerReply::Ack {
+        stop_reason: None,
+        watchpoints: Vec::new(),
+    };
     let verify_failed = WorkerReply::FlashResult {
         bytes_written: 0,
         outcome: opi_protocol::FlashOutcome::VerifyFailed,
@@ -7483,6 +7538,7 @@ fn program_from_a_user_halt(
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     let mut command = program_command();
     if let WorkerCommand::FlashProgram { reset: asked, .. } = &mut command {
@@ -7549,6 +7605,7 @@ fn a_lost_flash_reads_an_unknown_halt_whatever_the_first_attach_asked() {
             stop_reason: Some(StopReason::Breakpoint),
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         }));
         hub.workers.script().set_lose_commands(true);
         let starts = hub.workers.starts();
@@ -7601,6 +7658,7 @@ fn a_flash_refused_known_keeps_the_earlier_halt_reason() {
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     hub.workers.script().set_refuse_flash(true);
     let refused = test_driver::execute_command(
@@ -7652,6 +7710,7 @@ fn a_rebuild_after_a_non_flash_loss_keeps_the_reported_breakpoint() {
             stop_reason: Some(StopReason::Breakpoint),
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         }));
         let starts = hub.workers.starts();
         match lost {
@@ -8450,6 +8509,7 @@ fn the_halt_reporting_tick_drains_once_and_a_status_request_never() {
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     let from = sent_count(&hub);
     tick(&mut hub, session);
@@ -9385,6 +9445,7 @@ fn halted_tick(hub: &mut Scripted, session: SessionId) -> Vec<WorkerCommand> {
         stop_reason: Some(StopReason::UserHalt),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     let from = sent_count(hub);
     tick(hub, session);
@@ -10883,6 +10944,7 @@ fn halt_by(
                 stop_reason: Some(StopReason::Breakpoint),
                 reset_seen: false,
                 semihosting: None,
+                watchpoints: Vec::new(),
             }));
             if matches!(path, HaltPath::Status) {
                 test_driver::refresh_status(&mut hub, session, owner).unwrap();
@@ -11124,6 +11186,7 @@ fn halted_status(stop_reason: StopReason) -> WorkerReply {
         stop_reason: Some(stop_reason),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }
 }
 
@@ -11405,6 +11468,7 @@ fn a_core_that_ran_since_its_reset_drains_on_subscribe() {
         stop_reason: Some(stop_reason),
         reset_seen: true,
         semihosting: None,
+        watchpoints: Vec::new(),
     };
     let refused = || {
         Err(WorkerError::Typed {
@@ -11419,6 +11483,7 @@ fn a_core_that_ran_since_its_reset_drains_on_subscribe() {
         stop_reason: None,
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     };
     for route in [
         SinceReset::Step,
@@ -11741,6 +11806,7 @@ fn a_rebuild_ends_the_drain_run_until_the_next_tick() {
         stop_reason: None,
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
     assert_eq!(state_of(&hub, session), SessionState::Connected);
@@ -11928,6 +11994,7 @@ fn observer_reads_waiting_at_every_tick_never_keep_status_out_two_ticks_running(
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     tick(&mut hub, session);
     tick(&mut hub, session);
@@ -12047,8 +12114,14 @@ fn every_flash_erase_read_and_write_says_in_issued_each_frozen_field() {
                 .begin_authorized_command(session, &owner, method, command, Some(&grant), Some(64))
                 .unwrap_or_else(|error| panic!("{command:?}: {error:?}"));
             let operation_id = pending.operation_id;
-            hub.complete_command_with(session, pending, CommandOutcome::Succeeded(None), None)
-                .unwrap();
+            hub.complete_command_with(
+                session,
+                pending,
+                CommandOutcome::Succeeded(None),
+                None,
+                None,
+            )
+            .unwrap();
             hub.events
                 .iter()
                 .find_map(|event| match &event.kind {
@@ -12271,6 +12344,7 @@ fn reset_reply(run_state: WorkerRunState) -> WorkerReply {
         run_state,
         reset_seen: true,
         semihosting: None,
+        watchpoints: Vec::new(),
     }
 }
 
@@ -12318,6 +12392,7 @@ fn a_reset_raises_the_epoch_once_drops_the_rtt_handle_and_emits_one_state_change
         stop_reason: None,
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     assert_eq!(sent_since(&hub, from), [WorkerCommand::Status]);
     assert_eq!(epochs(&hub, session), (generation, epoch + 1));
@@ -12388,8 +12463,15 @@ fn breakpoint_set(address: u64) -> WorkerCommand {
     }
 }
 
+// Length a set without one gets (one word)
+const WATCH_WORD: u32 = 4;
+
 fn watchpoint_set(address: u64, access: WatchAccess) -> WorkerCommand {
-    WorkerCommand::WatchpointSet { address, access }
+    WorkerCommand::WatchpointSet {
+        address,
+        length: WATCH_WORD,
+        access,
+    }
 }
 
 // Target refuses every set again, each leaves session set
@@ -12442,6 +12524,7 @@ fn a_breakpoint_and_a_watchpoint_at_one_address_are_refused_apart() {
     let report = StatusReport {
         execution: CoreExecution::Running,
         reset_seen: true,
+        watchpoints: Vec::new(),
     };
     let rearmed = Rearmed {
         refused: vec![Refused {
@@ -12461,6 +12544,399 @@ fn a_breakpoint_and_a_watchpoint_at_one_address_are_refused_apart() {
     assert_eq!(hub.watchpoints(session).unwrap(), [address]);
 }
 
+// Status of a core a watchpoint stopped, naming the ones that matched
+fn watchpoint_halt(matched: Vec<u64>) -> WorkerReply {
+    WorkerReply::Status {
+        run_state: WorkerRunState::Halted,
+        stop_reason: Some(StopReason::Watchpoint),
+        reset_seen: false,
+        semihosting: None,
+        watchpoints: matched,
+    }
+}
+
+// Status read the worker refuses with the target known (no loss)
+fn refused_status() -> WorkerError {
+    WorkerError::Typed {
+        code: WorkerErrorCode::CoreStateUnknown,
+        message: "scripted refused status".into(),
+        target_state_uncertain: TargetStateKnowledge::Known,
+    }
+}
+
+// Status commands the worker got
+fn status_reads(hub: &TestHub<ScriptedDiscoverySource, ScriptedWorkerFactory>) -> usize {
+    hub.workers
+        .script()
+        .commands()
+        .iter()
+        .filter(|command| matches!(command, WorkerCommand::Status))
+        .count()
+}
+
+// Watchpoint sets that reached the worker
+fn watchpoint_sets(
+    hub: &TestHub<ScriptedDiscoverySource, ScriptedWorkerFactory>,
+) -> Vec<WorkerCommand> {
+    hub.workers
+        .script()
+        .commands()
+        .into_iter()
+        .filter(|command| matches!(command, WorkerCommand::WatchpointSet { .. }))
+        .collect()
+}
+
+// Session on a target with two watchpoint units, each address set for writes
+fn watching_session(
+    hub: &mut TestHub<ScriptedDiscoverySource, ScriptedWorkerFactory>,
+    owner: &ConnectionCredential,
+    addresses: &[u64],
+) -> SessionId {
+    hub.workers.script().set_attach(ScriptedAttach::Watchpoints);
+    let session = attached_session(hub, owner);
+    for &address in addresses {
+        test_driver::execute_command(
+            &mut *hub,
+            session,
+            owner,
+            Method::DebugSetWatchpoint,
+            watchpoint_set(address, WatchAccess::Write),
+        )
+        .unwrap();
+    }
+    session
+}
+
+// A refused status read changes nothing: the match of the last halt stays
+// for the GDB stop reply and the session status
+#[test]
+fn a_refused_status_read_keeps_the_watchpoint_that_matched() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let address = 0x2000_0010;
+    let session = watching_session(&mut hub, &owner, &[address]);
+    hub.workers
+        .script()
+        .set_status(Ok(watchpoint_halt(vec![address])));
+    test_driver::refresh_status(&mut hub, session, &owner).unwrap();
+    let matched = vec![(address, WatchAccess::Write)];
+    assert_eq!(hub.matched_watchpoints(session).unwrap(), matched);
+    hub.workers.script().set_status(Err(refused_status()));
+    let reads = status_reads(&hub);
+    test_driver::refresh_status(&mut hub, session, &owner).unwrap();
+    // The refused read did happen
+    assert_eq!(status_reads(&hub), reads + 1);
+    assert_eq!(state_of(&hub, session), SessionState::Connected);
+    assert_eq!(hub.matched_watchpoints(session).unwrap(), matched);
+    let status = status_of_session(&hub, session);
+    assert_eq!(
+        status.execution,
+        CoreExecution::Halted {
+            stop_reason: StopReason::Watchpoint
+        }
+    );
+    assert_eq!(status.watchpoint_address, Some(address));
+}
+
+// Status names the first matched watchpoint the session still has
+// A cleared one is passed over, a run forgets the match
+#[test]
+fn the_status_names_the_first_matched_watchpoint_the_session_still_has() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let (first, second) = (0x2000_0010, 0x2000_0020);
+    let session = watching_session(&mut hub, &owner, &[first, second]);
+    hub.workers
+        .script()
+        .set_status(Ok(watchpoint_halt(vec![first, second])));
+    test_driver::refresh_status(&mut hub, session, &owner).unwrap();
+    let named = |hub: &TestHub<ScriptedDiscoverySource, ScriptedWorkerFactory>| {
+        status_of_session(hub, session).watchpoint_address
+    };
+    assert_eq!(named(&hub), Some(first));
+    let clear = |address| WorkerCommand::WatchpointClear { address };
+    for (address, expected) in [(first, Some(second)), (second, None)] {
+        test_driver::execute_command(
+            &mut hub,
+            session,
+            &owner,
+            Method::DebugClearWatchpoint,
+            clear(address),
+        )
+        .unwrap();
+        assert_eq!(named(&hub), expected, "{address:#x} cleared");
+    }
+    // Set again and stopped there again, then the core runs
+    test_driver::execute_command(
+        &mut hub,
+        session,
+        &owner,
+        Method::DebugSetWatchpoint,
+        watchpoint_set(first, WatchAccess::Write),
+    )
+    .unwrap();
+    hub.workers
+        .script()
+        .set_status(Ok(watchpoint_halt(vec![first])));
+    test_driver::refresh_status(&mut hub, session, &owner).unwrap();
+    assert_eq!(named(&hub), Some(first));
+    hub.workers.script().set_status(Ok(WorkerReply::Status {
+        run_state: WorkerRunState::Running,
+        stop_reason: None,
+        reset_seen: false,
+        semihosting: None,
+        watchpoints: Vec::new(),
+    }));
+    test_driver::execute_command(
+        &mut hub,
+        session,
+        &owner,
+        Method::DebugRun,
+        WorkerCommand::Run,
+    )
+    .unwrap();
+    assert!(hub.matched_watchpoints(session).unwrap().is_empty());
+    assert_eq!(named(&hub), None);
+    // Stopped by a breakpoint: no watchpoint named
+    hub.workers.script().set_status(Ok(WorkerReply::Status {
+        run_state: WorkerRunState::Halted,
+        stop_reason: Some(StopReason::Breakpoint),
+        reset_seen: false,
+        semihosting: None,
+        watchpoints: Vec::new(),
+    }));
+    test_driver::refresh_status(&mut hub, session, &owner).unwrap();
+    assert_eq!(
+        status_of_session(&hub, session).execution,
+        CoreExecution::Halted {
+            stop_reason: StopReason::Breakpoint
+        }
+    );
+    assert_eq!(named(&hub), None);
+}
+
+// A watchpoint halt whose match the worker could not read is still the
+// halt, with no watchpoint named
+#[test]
+fn a_watchpoint_halt_with_no_match_is_reported_naming_no_watchpoint() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = watching_session(&mut hub, &owner, &[0x2000_0010]);
+    hub.workers
+        .script()
+        .set_status(Ok(watchpoint_halt(Vec::new())));
+    test_driver::refresh_status(&mut hub, session, &owner).unwrap();
+    let status = status_of_session(&hub, session);
+    assert_eq!(
+        status.execution,
+        CoreExecution::Halted {
+            stop_reason: StopReason::Watchpoint
+        }
+    );
+    assert_eq!(status.watchpoint_address, None);
+    assert!(hub.matched_watchpoints(session).unwrap().is_empty());
+}
+
+// Halt or step answer that stopped at a watchpoint, as the worker sends it
+fn watchpoint_stop(
+    hub: &mut TestHub<ScriptedDiscoverySource, ScriptedWorkerFactory>,
+    owner: &ConnectionCredential,
+    session: SessionId,
+    (method, command): (Method, WorkerCommand),
+    matched: Vec<u64>,
+) -> opi_protocol::OperationSummary {
+    let pending = hub.begin_command(session, owner, method, &command).unwrap();
+    let operation_id = pending.operation_id;
+    let stopped = CoreExecution::Halted {
+        stop_reason: StopReason::Watchpoint,
+    };
+    let answer = opi_protocol::OperationSummary {
+        stop_reason: Some(StopReason::Watchpoint.into()),
+        ..opi_protocol::OperationSummary::default()
+    };
+    hub.complete_command_with(
+        session,
+        pending,
+        CommandOutcome::Succeeded(Some(stopped)),
+        Some(answer),
+        Some(matched),
+    )
+    .unwrap();
+    let SessionEventKind::OperationResult {
+        summary: Some(summary),
+        ..
+    } = ending_of(hub, operation_id)
+    else {
+        panic!("{method:?}: no result");
+    };
+    summary
+}
+
+// A step that stops on a watchpoint names it in the state event of that
+// stop, in the summary and in the status (one place names it)
+#[test]
+fn a_step_onto_a_watchpoint_names_it_in_the_state_event_the_summary_and_the_status() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let address = 0x2000_0010;
+    let session = watching_session(&mut hub, &owner, &[address]);
+    hub.runtime_mut(session).unwrap().execution = CoreExecution::Halted {
+        stop_reason: StopReason::Breakpoint,
+    };
+    let mut events = recording(&mut hub);
+    let step = (Method::DebugStep, WorkerCommand::Step);
+    let summary = watchpoint_stop(&mut hub, &owner, session, step, vec![address]);
+    let told: Vec<(CoreExecution, Option<u64>)> = hub
+        .poll(&mut events)
+        .unwrap()
+        .iter()
+        .filter_map(stored_status)
+        .map(|status| (status.execution, status.watchpoint_address))
+        .collect();
+    let stopped = CoreExecution::Halted {
+        stop_reason: StopReason::Watchpoint,
+    };
+    assert_eq!(told, vec![(stopped, Some(address))]);
+    assert_eq!(summary.watchpoint_address, Some(address));
+    assert_eq!(
+        status_of_session(&hub, session).watchpoint_address,
+        Some(address)
+    );
+}
+
+// Two steps in a row that each stop on a different watchpoint: the core
+// state is the same, the named watchpoint is not, so each gets its event
+#[test]
+fn two_watchpoint_stops_in_a_row_each_send_a_state_event_naming_their_own() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let (first, second) = (0x2000_0010, 0x2000_0020);
+    let session = watching_session(&mut hub, &owner, &[first, second]);
+    hub.runtime_mut(session).unwrap().execution = CoreExecution::Halted {
+        stop_reason: StopReason::Breakpoint,
+    };
+    let mut events = recording(&mut hub);
+    for address in [first, second] {
+        let step = (Method::DebugStep, WorkerCommand::Step);
+        watchpoint_stop(&mut hub, &owner, session, step, vec![address]);
+    }
+    let told: Vec<Option<u64>> = hub
+        .poll(&mut events)
+        .unwrap()
+        .iter()
+        .filter_map(stored_status)
+        .map(|status| status.watchpoint_address)
+        .collect();
+    assert_eq!(told, vec![Some(first), Some(second)]);
+}
+
+// The halt summary and the status name the same watchpoint: the first that
+// matched and is still set; one cleared before is passed over
+#[test]
+fn a_halt_summary_and_the_status_pass_over_a_cleared_watchpoint() {
+    let (first, second) = (0x2000_0010, 0x2000_0020);
+    let rows = [
+        (vec![], vec![first, second], Some(first)),
+        (vec![first], vec![first, second], Some(second)),
+        (vec![first], vec![first], None),
+    ];
+    for (cleared, matched, named) in rows {
+        let row = format!("cleared {cleared:#x?}, matched {matched:#x?}");
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let session = watching_session(&mut hub, &owner, &[first, second]);
+        for address in cleared {
+            test_driver::execute_command(
+                &mut hub,
+                session,
+                &owner,
+                Method::DebugClearWatchpoint,
+                WorkerCommand::WatchpointClear { address },
+            )
+            .unwrap();
+        }
+        hub.runtime_mut(session).unwrap().execution = CoreExecution::Running;
+        let _recording = recording(&mut hub);
+        let halt = (Method::DebugHalt, WorkerCommand::Halt { timeout_ms: 100 });
+        let summary = watchpoint_stop(&mut hub, &owner, session, halt, matched);
+        assert_eq!(summary.watchpoint_address, named, "{row}: summary");
+        assert_eq!(
+            status_of_session(&hub, session).watchpoint_address,
+            named,
+            "{row}: status"
+        );
+    }
+}
+
+// A set the target refused is not listed, so its clear is refused before
+// the worker (turning the comparator off is the engine's)
+#[test]
+fn the_clear_of_a_watchpoint_the_target_refused_is_watchpoint_not_set() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = watching_session(&mut hub, &owner, &[]);
+    let address = 0x2000_0010;
+    hub.workers.script().set_refuse_breakpoints(true);
+    assert!(matches!(
+        test_driver::execute_command(
+            &mut hub,
+            session,
+            &owner,
+            Method::DebugSetWatchpoint,
+            watchpoint_set(address, WatchAccess::Write),
+        ),
+        Err(SessionError::Worker(WorkerError::Typed { .. }))
+    ));
+    let sent = hub.workers.script().commands().len();
+    assert_eq!(
+        test_driver::execute_command(
+            &mut hub,
+            session,
+            &owner,
+            Method::DebugClearWatchpoint,
+            WorkerCommand::WatchpointClear { address },
+        ),
+        Err(SessionError::WatchpointRefused(
+            WatchpointRefusal::WatchpointNotSet
+        ))
+    );
+    assert_eq!(hub.workers.script().commands().len(), sent);
+    assert!(hub.watchpoints(session).unwrap().is_empty());
+}
+
+// The same set after a refusal goes to the worker again and its answer is
+// the answer: the hub never answers it OK on its own
+#[test]
+fn the_same_watchpoint_set_after_a_refusal_reaches_the_worker_each_time() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = watching_session(&mut hub, &owner, &[]);
+    let address = 0x2000_0010;
+    let set = |hub: &mut TestHub<_, _>| {
+        test_driver::execute_command(
+            hub,
+            session,
+            &owner,
+            Method::DebugSetWatchpoint,
+            watchpoint_set(address, WatchAccess::Write),
+        )
+    };
+    hub.workers.script().set_refuse_breakpoints(true);
+    for _ in 0..2 {
+        assert!(matches!(
+            set(&mut hub),
+            Err(SessionError::Worker(WorkerError::Typed { .. }))
+        ));
+    }
+    hub.workers.script().set_refuse_breakpoints(false);
+    assert!(set(&mut hub).is_ok());
+    assert_eq!(
+        watchpoint_sets(&hub),
+        vec![watchpoint_set(address, WatchAccess::Write); 3]
+    );
+    assert_eq!(hub.watchpoints(session).unwrap(), [address]);
+}
+
 // Loss during re-arm goes to recovery, reset not counted on its own
 // Rebuild then raises generation and epoch, so epoch never goes down
 #[test]
@@ -12474,6 +12950,7 @@ fn a_lost_rearm_rebuilds_without_the_reset_bookkeeping() {
     let report = StatusReport {
         execution: CoreExecution::Running,
         reset_seen: true,
+        watchpoints: Vec::new(),
     };
     let rearmed = Rearmed {
         refused: Vec::new(),
@@ -12504,6 +12981,7 @@ fn a_rebuild_after_a_reset_never_lowers_the_epoch() {
         stop_reason: None,
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     assert_eq!(epochs(&hub, session), (generation, epoch + 1));
     test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
@@ -15250,6 +15728,7 @@ fn only_a_lost_link_or_an_undetected_target_is_tried_again() {
         stop_reason: None,
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     poll_until_settled(&mut hub, session);
     assert_eq!(state_of(&hub, session), SessionState::Connected);
@@ -15425,6 +15904,7 @@ fn a_recovery_under_reset_after_three_tries_attaches_hot_on_every_try() {
         stop_reason: Some(StopReason::UserHalt),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     });
     hub.workers.script().set_status(halted);
     let session = test_driver::attach_target(&mut hub, "a", &owner, under_reset).unwrap();
@@ -15558,6 +16038,7 @@ fn a_rebuilt_under_reset_session_takes_its_core_state_from_the_status_reply() {
             stop_reason,
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         }));
         let _ = test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed);
         poll_until_settled(&mut hub, session);
@@ -15752,6 +16233,7 @@ fn a_status_report_reaches_the_feed_with_its_exit() {
             1,
             Some(error_exit()),
         )),
+        watchpoints: Vec::new(),
     }));
     test_driver::poll_tick(&mut hub, session).unwrap();
     let (feed, unsupported, exit) = hub.semihosting_feed(session).unwrap().unwrap();
@@ -15782,6 +16264,7 @@ fn an_outside_reset_clears_the_exit_before_its_own_report_counts() {
             stop_reason: None,
             reset_seen: true,
             semihosting: Some(semihosting_report(&[], 0, fresh)),
+            watchpoints: Vec::new(),
         }));
         test_driver::poll_tick(&mut hub, session).unwrap();
         let (feed, unsupported, exit) = hub.semihosting_feed(session).unwrap().unwrap();
@@ -15834,6 +16317,7 @@ fn running_status() -> WorkerReply {
         stop_reason: None,
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }
 }
 
@@ -17178,6 +17662,7 @@ fn a_core_that_may_have_run_unseen_forgets_the_read_halt() {
         stop_reason,
         reset_seen,
         semihosting: None,
+        watchpoints: Vec::new(),
     };
     let breakpoint = Some(StopReason::Breakpoint);
     for status in [
@@ -17250,6 +17735,7 @@ fn a_halt_no_event_told_of_is_named_by_the_next_one() {
         stop_reason: Some(StopReason::Breakpoint),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }));
     let attach = attach_command();
     let session = test_driver::attach_target(&mut hub, "a", &owner, attach).unwrap();

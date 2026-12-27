@@ -196,7 +196,8 @@ fn scripted_worker_success() {
             .request(WorkerCommand::Halt { timeout_ms: 1000 })
             .unwrap(),
         WorkerReply::Ack {
-            stop_reason: Some(StopReason::UserHalt)
+            stop_reason: Some(StopReason::UserHalt),
+            watchpoints: Vec::new(),
         }
     );
     worker.shutdown().unwrap();
@@ -1104,7 +1105,8 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
                 .request(WorkerCommand::Halt { timeout_ms: 1000 })
                 .unwrap(),
             WorkerReply::Ack {
-                stop_reason: Some(StopReason::UserHalt)
+                stop_reason: Some(StopReason::UserHalt),
+                watchpoints: Vec::new(),
             }
         );
     }
@@ -1225,7 +1227,8 @@ fn stale_generation_is_ignored_before_matching_reply() {
             .request(WorkerCommand::Halt { timeout_ms: 1000 })
             .unwrap(),
         WorkerReply::Ack {
-            stop_reason: Some(StopReason::UserHalt)
+            stop_reason: Some(StopReason::UserHalt),
+            watchpoints: Vec::new(),
         }
     );
     assert_eq!(worker.generation(), generation);
@@ -1242,7 +1245,8 @@ fn delayed_reply_arrives_within_deadline() {
             Duration::from_secs(1)
         ),
         Ok(WorkerReply::Ack {
-            stop_reason: Some(StopReason::UserHalt)
+            stop_reason: Some(StopReason::UserHalt),
+            ..
         })
     ));
     worker.shutdown().unwrap();
@@ -1343,6 +1347,7 @@ fn status_running() -> WorkerReply {
         stop_reason: None,
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }
 }
 
@@ -1352,6 +1357,7 @@ fn status_halted(reason: StopReason) -> WorkerReply {
         stop_reason: Some(reason),
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     }
 }
 
@@ -5131,18 +5137,18 @@ async fn breakpoint_and_watchpoint_parameter_errors_never_reach_the_worker() {
         let refused = rpc(&mut owner, "debug.set_watchpoint", params).await;
         assert_eq!(refused.error.unwrap().code, -32602, "{access}");
     }
-    // Watchpoint covers one aligned word
-    // Unaligned address is param error, judged before session units
+    // Watched bytes must end below 2^32 (the length rule is the worker's)
+    // Param error, judged before session units
     let refused = rpc(
         &mut owner,
         "debug.set_watchpoint",
         serde_json::json!({"session_id": session, "client_id": "cli",
-                           "address": 0x2000_0002_u32, "access": "write"}),
+                           "address": 0xffff_fffc_u32, "length": 8, "access": "write"}),
     )
     .await;
     let error = refused.error.unwrap();
     assert_eq!(error.code, -32602);
-    assert_eq!(error.message, "address must be a multiple of 4");
+    assert_eq!(error.message, "the watched bytes must end below 2^32");
     let refused = rpc(
         &mut owner,
         "flash.erase",
@@ -17033,7 +17039,7 @@ async fn an_external_reset_raises_the_epoch_sets_every_comparator_again_and_atta
             "breakpoint_set",
             "breakpoint_set 134217984",
             "watchpoint_set",
-            "watchpoint_set 536870928 write",
+            "watchpoint_set 536870928 write 4",
         ],
         "{after:?}"
     );

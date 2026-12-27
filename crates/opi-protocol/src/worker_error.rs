@@ -52,12 +52,14 @@ pub enum WorkerErrorCode {
     UnsupportedOperation,
     UnsupportedSpeed,
     WatchpointCleanupFailed,
+    /// Length, address or kind the units refuse, before any write
+    WatchpointRefused,
     WatchpointUnitsExhausted,
 }
 
 impl WorkerErrorCode {
     /// Every code in wire-name order (schema list and tests iterate it)
-    pub const ALL: [WorkerErrorCode; 40] = [
+    pub const ALL: [WorkerErrorCode; 41] = [
         Self::AccessFault,
         Self::AlreadyAttached,
         Self::AmbiguousMainFlash,
@@ -97,6 +99,7 @@ impl WorkerErrorCode {
         Self::UnsupportedOperation,
         Self::UnsupportedSpeed,
         Self::WatchpointCleanupFailed,
+        Self::WatchpointRefused,
         Self::WatchpointUnitsExhausted,
     ];
 
@@ -142,6 +145,7 @@ impl WorkerErrorCode {
             Self::UnsupportedOperation => "unsupported_operation",
             Self::UnsupportedSpeed => "unsupported_speed",
             Self::WatchpointCleanupFailed => "watchpoint_cleanup_failed",
+            Self::WatchpointRefused => "watchpoint_refused",
             Self::WatchpointUnitsExhausted => "watchpoint_units_exhausted",
         }
     }

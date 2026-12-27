@@ -160,6 +160,7 @@ fn rows() -> Vec<Row> {
             WorkerCommand::WatchpointSet {
                 address: 0x2000_0000,
                 access: WatchAccess::Write,
+                length: 4,
             },
         ),
         row(

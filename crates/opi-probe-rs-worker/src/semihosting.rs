@@ -1,5 +1,6 @@
 //! Semihosting console calls of a core the client ran
 
+use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
 use opi_protocol::{
@@ -44,6 +45,8 @@ pub(crate) struct Console {
     fresh: bool,
     // PC written since the last run, step or reset
     pc_written: bool,
+    // Breakpoint addresses the client set, bit 0 clear
+    breakpoints: BTreeSet<u64>,
     // Opens not closed yet, stdout and stderr
     open: [u32; 2],
     // Read position in the features file, None while it is closed
@@ -139,6 +142,16 @@ impl Console {
         self.pc_written = true;
     }
 
+    /// Client set a breakpoint at this address
+    pub(crate) fn breakpoint_set(&mut self, address: u64) {
+        self.breakpoints.insert(address & !1);
+    }
+
+    /// Client cleared the breakpoint at this address
+    pub(crate) fn breakpoint_cleared(&mut self, address: u64) {
+        self.breakpoints.remove(&(address & !1));
+    }
+
     /// Whether status read answers this halt (never a user halt)
     ///
     /// First status after attach only reports. A core it finds running is
@@ -153,6 +166,8 @@ impl Console {
 
     /// Answer calls until core runs, halts otherwise or a bound stops
     ///
+    /// A call on a breakpoint the client set halts the core unanswered
+    ///
     ///   return: status to report (running when a bound left a call waiting)
     pub(crate) fn serve(
         &mut self,
@@ -161,6 +176,15 @@ impl Console {
     ) -> Result<CoreStatus, probe_rs::Error> {
         let (mut calls, mut bytes) = (0, 0);
         while let Some(command) = call_of(status) {
+            let exit = matches!(
+                command,
+                SemihostingCommand::ExitSuccess | SemihostingCommand::ExitError(_)
+            );
+            // The next run or step answers it in before_run
+            if !exit && self.breakpoint_holds(core) {
+                self.client_run = false;
+                return Ok(status);
+            }
             // probe-rs keeps the call for next poll
             if calls == SEMIHOSTING_CALLS_PER_POLL || bytes >= SEMIHOSTING_BYTES_PER_POLL {
                 return Ok(CoreStatus::Running);
@@ -219,6 +243,7 @@ impl Console {
             run_state,
             stop_reason,
             reset_seen,
+            watchpoints,
             ..
         } = reply
         else {
@@ -236,7 +261,20 @@ impl Console {
             }),
             reset_seen,
             semihosting: (held != SemihostingReport::default()).then_some(held),
+            watchpoints,
         }
+    }
+
+    // Whether a breakpoint the client set holds the PC
+    // No target read with none set, and a failed PC read counts as none
+    fn breakpoint_holds(&self, core: &mut Core<'_>) -> bool {
+        if self.breakpoints.is_empty() {
+            return false;
+        }
+        let Ok(pc) = core.read_core_reg::<u64>(core.program_counter()) else {
+            return false;
+        };
+        self.breakpoints.contains(&(pc & !1))
     }
 
     // Answer one call and count it

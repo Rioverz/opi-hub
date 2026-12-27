@@ -412,9 +412,7 @@ impl WorkerScript {
         let program = matches!(command, WorkerCommand::FlashProgram { .. });
         match self.program_reply.lock().unwrap().clone() {
             Some(reply) if program => reply,
-            Some(_) | None => WorkerReply::Ack {
-                stop_reason: self.stop_reason(command),
-            },
+            Some(_) | None => WorkerReply::ack(self.stop_reason(command)),
         }
     }
 
@@ -453,6 +451,7 @@ impl WorkerScript {
                 stop_reason: None,
                 reset_seen: false,
                 semihosting: None,
+                watchpoints: Vec::new(),
             }))
     }
 

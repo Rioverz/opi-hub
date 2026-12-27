@@ -16,7 +16,7 @@ are removed.
 | upstream commit | `27677f28349a7795c54a647a6d9f043bbfeced74` (upstream `master`, an exact upstream master commit) |
 | OPI fork repo (production) | `https://github.com/Rioverz/opi-engine` |
 | OPI fork branch | `opi/master-27677f28349a` |
-| OPI fork revision | `1b3e343dce6ce1b15deeec2143f8a900bb4001a6` |
+| OPI fork revision | `f268c054a3b480cc57e0bbabc5506ff4225f2209` |
 | legacy vendored core (input) | `<legacy>/vendor/probe-rs-0.32.0-opi` in a local copy of the legacy OPI workspace (`.cargo_vcs_info` sha1 `48f5e4d5…`; historical input only, not the production fork) |
 
 The `origin` remote is OPI's own production fork; `upstream` names the
@@ -30,7 +30,7 @@ series on the approved base is `opi/main`.
 
 The synchronized OPI probe-rs fork is published at
 `https://github.com/Rioverz/opi-engine`, branch `opi/master-27677f28349a`,
-revision `1b3e343dc…`, with the local and remote branch tips synchronized. It
+revision `f268c054a…`, with the local and remote branch tips synchronized. It
 carries the OPI patch stack directly on top of the pinned upstream base
 `27677f283…`, an exact upstream master commit (the workspace version there is
 still 0.32.0). The previous publication was branch `opi/main` at `3c74ae57b…`
@@ -44,7 +44,7 @@ pinned — it is not upgraded or rebased without a separate rebaseline decision.
 
 ### Downstream commit stack
 
-The fork adds exactly twenty-three OPI commits on top of the upstream base, in order:
+The fork adds exactly twenty-eight OPI commits on top of the upstream base, in order:
 
 | Order | Commit | Patch ids | Upstream equivalent | Change |
 | --- | --- | --- | --- | --- |
@@ -71,14 +71,19 @@ The fork adds exactly twenty-three OPI commits on top of the upstream base, in o
 | 20 | `8a4e37e19ebd1a83edf5b5566edbccd2aa0f391b` | OPI-STLINK-HALFWORD-CHUNK-ADDRESS | — | a 16-bit ST-LINK read or write longer than one chunk uses the right address for every chunk after the first |
 | 21 | `c0225832034738be66b682efe56cda2ea100b9c7` | OPI-ARMV6M-BKPT-TYPED-REFUSAL | — | an ARMv6-M hardware breakpoint at or above 0x2000_0000 is refused with `UnsupportedBreakpointAddress`, as on ARMv7-M |
 | 22 | `890a279cff84379988b308ce7516cda53f712604` | OPI-STM32G47X-256K-ALGORITHM | — | the 256 KB STM32G471, G473 and G474 variants use the size-aware `stm32g47x-8x_512` flash algorithm |
-| 23 | `1b3e343dce6ce1b15deeec2143f8a900bb4001a6` | OPI-USB-BUSY-PROBE-CLAIM | — | a USB interface claim refused because another program, a kernel driver or a handle holds it, or because Windows denies access, is reported as busy (`DebugProbeError::is_busy`); a CMSIS-DAP probe held over v2 no longer falls back to HID (fork tip) |
+| 23 | `1b3e343dce6ce1b15deeec2143f8a900bb4001a6` | OPI-USB-BUSY-PROBE-CLAIM | — | a USB interface claim refused because another program, a kernel driver or a handle holds it, or because Windows denies access, is reported as busy (`DebugProbeError::is_busy`); a CMSIS-DAP probe held over v2 no longer falls back to HID |
+| 24 | `e364b7840239cdbbb4d8cc24b63cbd6237ec3f0b` | OPI-DWT-SESSION-TABLE | — | Armv6-M and Armv7-M watchpoints from one table per core: lengths up to 32768, units that are not the session's left alone, a refused set not listed as set, every attach turns the units of core 0 off |
+| 25 | `c0cdca1bd3a0cec77a57c535845ca27e2a482305` | OPI-DWT-MATCHED | — | the watchpoints that matched at a halt are kept (a failed read is logged and leaves none), and a watchpoint halt with another cause but BKPT decodes as `Watchpoint` |
+| 26 | `bb0fbf0f8a184bb85434083c11ceb9cdb57c92eb` | OPI-DWT-RESET-WRITE-BACK | — | the session's watchpoints are written back after a reset |
+| 27 | `fc3790464e8d25fcdfc80f51e4aa47c49d1029c5` | OPI-CORTEXM-RUN-STEP-BREAKPOINT | — | run steps first only over a breakpoint it halted on or a breakpoint unit at the PC, and keeps a halt the step raised |
+| 28 | `f268c054a3b480cc57e0bbabc5506ff4225f2209` | OPI-DWT-FLASH-OFF | — | watchpoints are off while a flash routine runs, written back after it (fork tip) |
 
 The table is read by `tools/probe_rs_update.py`: full SHAs only, and every patch
 id must have its section under "Patch inventory". An upstream equivalent is an
 upstream commit carrying the same change; when the update target contains it,
 the updater skips that row as already upstream.
 
-`27677f283…` is an ancestor of the fork tip `1b3e343dc…`. The root
+`27677f283…` is an ancestor of the fork tip `f268c054a…`. The root
 `Cargo.toml` pins the fork revision; no per-target hashes are kept (removed
 2026-12-01).
 
@@ -564,6 +569,72 @@ No other core file differs for this change; it is additive and defaults to
 | Kind | missing probe-rs feature (generic) and a probe-rs bug (found by OPI): a CMSIS-DAP probe held over v2 could be opened a second time over HID |
 | opi-hub workaround avoided | the hub and worker digging the USB library's error out of the open error and knowing that Windows reports a held interface as access denied |
 | Known limit | a probe held over HID can still be opened over v2; when one selector matches several probes, the error is that of the last failed claim |
+
+### OPI-DWT-SESSION-TABLE — watchpoints from one table per core
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `e364b784…` |
+| Purpose | The Armv6-M and Armv7-M cores keep a table of the watchpoints the session set (unit, address, length, access). A set takes only a unit with no row whose FUNCTION reads 0, never lists the units, and refuses a different watchpoint at an address already watched. An equal set answers Ok with no access only when the earlier write reached the unit. A failed write turns the unit off and drops the row; if that fails too, the row stays marked not taken, so an equal set writes again and a clear still turns the unit off. Lengths are powers of two up to the largest the unit takes (read at the wipe, at most 32768). A failed read keeps a length read before; with none, lengths above 4 are refused as unread. Before a wipe read it, lengths above 4 are refused with the new `WatchpointLengthUnread`. Clear all clears only the session's rows. Every attach turns off all watchpoint units of core 0 in the halted pass that clears the breakpoints. Each unit count sets TRCENA if it is clear and reads NUMCOMP once. `WatchpointError::NotWordAligned` is removed. |
+| Files | `probe-rs/src/{core.rs, session.rs, error.rs}`, `probe-rs/src/architecture/arm/core/{armv6m.rs, armv7m.rs, dwt_watchpoint.rs, mod.rs}`, `changelog/fixed-watchpoint-units-owned-by-session.md` |
+| Tests | unit tests in `armv7m.rs`: `watchpoint_count_is_read_once`; `dwt_watchpoint.rs`: `the_mask_is_the_number_of_low_address_bits_the_length_covers`, `with_no_wipe_a_word_is_the_largest_length`, `a_wipe_disables_only_the_units_without_a_row_unread_and_reads_the_largest_length`, `the_largest_length_is_2_to_the_mask_read_back_and_at_most_32768`, `a_failed_first_mask_read_refuses_more_than_a_word`, `a_failed_mask_read_keeps_the_length_read_before`, `a_failed_set_whose_unit_is_turned_off_forgets_its_row_so_the_same_set_takes_a_unit_again`, `a_failed_set_whose_turn_off_fails_keeps_its_row_not_taken_and_the_same_set_writes_it_whole` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base keeps per-session watchpoint ownership with lengths |
+| Kind | probe-rs bug (found by OPI): a set took or cleared units the session did not own, and one word was the only length |
+| opi-hub workaround avoided | the worker tracking units and lengths itself |
+
+### OPI-DWT-MATCHED — the watchpoints that matched at a halt
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `c0cdca1b…` |
+| Purpose | On a halt with DFSR.DWTTRAP the core reads FUNCTION of each row once, before the DFSR clear, and keeps the addresses whose MATCHED is set, in the order they were set; `Core::matched_hw_watchpoints` returns them. A failed read is logged and leaves no match; the halt is still reported. DWTTRAP with any other cause but BKPT decodes as `Watchpoint` (Armv8-M too), as OpenOCD reads it. |
+| Files | `probe-rs/src/core.rs`, `probe-rs/src/architecture/arm/core/{armv6m.rs, armv7m.rs, dwt_watchpoint.rs, mod.rs}`, `changelog/added-matched-watchpoints.md` |
+| Tests | unit tests in `armv7m.rs`: `a_step_that_hits_a_watchpoint_halts_for_the_watchpoint_with_its_address`, `a_halt_with_no_dwt_trap_reads_no_watchpoint_unit`, `the_matched_watchpoints_are_forgotten_when_the_core_runs`; `watchpoint_halt.rs`: `a_breakpoint_halt_that_also_matched_a_watchpoint_stays_a_breakpoint_and_keeps_the_match`; `dwt_watchpoint.rs`: `a_halt_keeps_the_rows_whose_function_reads_matched`, `a_halt_forgets_its_matches_when_the_core_runs` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base reports which watchpoint halted the core |
+| Kind | missing probe-rs feature (generic) and a decode bug: a step that hit a watchpoint decoded as `Multiple` |
+| opi-hub workaround avoided | the worker reading FUNCTION.MATCHED by memory reads |
+
+### OPI-DWT-RESET-WRITE-BACK — watchpoints written back after a reset
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `bb0fbf0f…` |
+| Purpose | After `reset`, `reset_and_halt` and a status read that finds the debug logic reset, the Armv6-M and Armv7-M cores write every row back to its unit, then restore the vector catches. A failed write-back is logged and does not fail the reset; an equal set writes it again. Halting debug counts as needed while any watchpoint is set, as for a halt or a vector catch. |
+| Files | `probe-rs/src/architecture/arm/core/{armv6m.rs, armv7m.rs, armv8m.rs, cortex_m.rs, dwt_watchpoint.rs, mod.rs}`, `changelog/fixed-watchpoints-kept-over-reset.md` |
+| Tests | unit tests in `armv7m.rs`: `a_reset_of_the_debug_logic_writes_the_watchpoints_back_with_no_vector_catch`; `dwt_watchpoint.rs`: `a_write_back_sets_trcena_again_and_writes_every_row`, `a_row_the_write_back_cannot_write_does_not_stop_the_next`, `a_failed_demcr_read_writes_no_row_back`, `a_row_the_write_back_cannot_write_is_not_taken_and_the_same_set_writes_it`, `a_failed_trcena_read_in_the_write_back_leaves_every_row_not_taken`; `reset_halt_tests.rs`: `reset_and_reset_and_halt_write_every_watchpoint_back`, `a_watchpoint_the_reset_cannot_write_back_does_not_fail_the_reset` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base keeps watchpoints over a reset |
+| Kind | probe-rs bug (found by OPI): a reset that cleared the DWT left the watchpoints off while they still counted as set |
+| opi-hub workaround avoided | the hub setting every watchpoint again after each reset |
+
+### OPI-CORTEXM-RUN-STEP-BREAKPOINT — run steps first only over a breakpoint at the PC
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `fc379046…` |
+| Purpose | Before a run the Cortex-M cores step first over a breakpoint the core halted on, when the PC was not written since, or over an enabled breakpoint unit at the PC; the step turns the units off for that one instruction, as does a plain step from such a PC. A halt the step raised, such as a watchpoint, stays for the caller. A step moves the PC past a BKPT only after a breakpoint halt with no PC write recorded since. A step that passes a BKPT reports `Halted(Step)`; a semihosting call is kept only when the step's own halt decoded it. |
+| Files | `probe-rs/src/architecture/arm/core/{armv6m.rs, armv7m.rs, armv8m.rs, cortex_m.rs}`, `probe-rs/src/core.rs`, `probe-rs-tools/src/bin/probe-rs/rpc/utils/run_loop.rs` (one doc line), `changelog/fixed-run-keeps-a-halt-its-step-raised.md` |
+| Tests | unit tests in `run_after_halt.rs`: `run_steps_over_a_breakpoint_and_releases_the_core`, `run_releases_any_other_halt_with_no_step`, `a_watchpoint_hit_by_the_step_over_a_breakpoint_keeps_the_core_halted`, `run_takes_no_step_after_the_pc_was_written`, `run_steps_over_a_breakpoint_unit_the_step_landed_on`, `a_step_and_a_run_pass_a_breakpoint_unit_at_the_pc_whatever_the_halt`, `run_steps_over_a_breakpoint_unit_at_a_written_pc`, `run_takes_no_step_on_a_watchpoint_halt_with_no_breakpoint_unit_at_the_pc`, `run_fails_with_no_write_when_the_pc_or_a_breakpoint_unit_cannot_be_read`, `a_bkpt_that_did_not_run_yet_halts_the_run_and_the_step_over_its_breakpoint_unit`, `a_breakpoint_halt_on_a_bkpt_under_a_breakpoint_unit_is_passed_and_reported_once`, `a_bkpt_at_a_written_pc_halts_the_step_and_the_run_over_its_breakpoint_unit`, `a_flash_patch_unit_fails_no_run_and_hides_no_breakpoint_unit_at_the_pc` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base keeps a halt its hidden step raised |
+| Kind | probe-rs bug (found by OPI): the step before a run hid a watchpoint it hit |
+| opi-hub workaround avoided | none |
+
+### OPI-DWT-FLASH-OFF — watchpoints off while a flash routine runs
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `f268c054…` |
+| Purpose | `ActiveFlasher` turns the session's watchpoints off (FUNCTION 0) after the routine is loaded and writes them back when it drops on a halted core. On a core that still runs, or whose status cannot be read, the rows are cleared and logged. |
+| Files | `probe-rs/src/flashing/flasher.rs`, `probe-rs/src/core.rs`, `probe-rs/src/architecture/arm/core/{armv6m.rs, armv7m.rs, dwt_watchpoint.rs}`, its changelog fragment |
+| Tests | unit tests in `dwt_watchpoint.rs`: `a_turned_off_row_is_kept_and_written_back_whole_at_each_write_back`, `with_no_row_turn_off_and_write_back_make_no_access`, `the_same_watchpoint_on_a_turned_off_row_answers_ok_with_no_access`, `a_failed_turn_off_write_does_not_stop_the_next_row`; `flasher.rs`: `a_flash_turns_the_watchpoints_off_and_writes_them_back_on_a_halted_core`, `after_a_flash_that_ends_on_a_running_core_the_same_set_writes_again_and_matches`, `a_flash_with_no_watchpoint_makes_no_access_for_them` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base keeps watchpoints off during flash routines |
+| Kind | probe-rs bug (found by OPI): a watchpoint could halt the flash routine |
+| opi-hub workaround avoided | the hub clearing and setting every watchpoint around a flash |
+| Known limit | if the status read at the drop fails after routines that all succeeded, the rows are cleared while the flash returns Ok |
 
 ## Patch history
 

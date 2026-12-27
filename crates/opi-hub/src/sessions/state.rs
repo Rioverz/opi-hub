@@ -129,9 +129,11 @@ impl CoreExecution {
 pub(crate) fn execution_of(effect: ExecutionEffect, reply: &WorkerReply) -> Option<CoreExecution> {
     match (effect, reply) {
         (ExecutionEffect::Resumes, WorkerReply::Ack { .. }) => Some(CoreExecution::Running),
-        (ExecutionEffect::Halts, WorkerReply::Ack { stop_reason }) => Some(CoreExecution::Halted {
-            stop_reason: stop_reason.unwrap_or(StopReason::Unknown),
-        }),
+        (ExecutionEffect::Halts, WorkerReply::Ack { stop_reason, .. }) => {
+            Some(CoreExecution::Halted {
+                stop_reason: stop_reason.unwrap_or(StopReason::Unknown),
+            })
+        }
         (
             ExecutionEffect::None
             | ExecutionEffect::Resumes
@@ -152,6 +154,21 @@ pub(crate) fn status_of(
     status_report(reply).map(|report| report.map(|report| report.execution))
 }
 
+/// Status exchange result that also takes the matched watchpoints
+///
+///   return: as [`status_of`], matched set on a status reply
+pub(crate) fn status_noting_matched(
+    reply: Result<WorkerReply, WorkerError>,
+    matched: &mut Option<Vec<u64>>,
+) -> Result<Option<CoreExecution>, WorkerError> {
+    status_report(reply).map(|report| {
+        report.map(|report| {
+            *matched = Some(report.watchpoints);
+            report.execution
+        })
+    })
+}
+
 /// Console report a status reply carries (taken out of the reply)
 pub(crate) fn take_semihosting(
     reply: &mut Result<WorkerReply, WorkerError>,
@@ -163,11 +180,13 @@ pub(crate) fn take_semihosting(
 }
 
 /// Status reply as opi-hub reads it
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StatusReport {
     pub(crate) execution: CoreExecution,
     /// Target reset since last status, not by the hub
     pub(crate) reset_seen: bool,
+    /// Watchpoints that matched at this halt, in the order they were set
+    pub(crate) watchpoints: Vec<u64>,
 }
 
 /// Status exchange result with reset report of the worker
@@ -176,28 +195,32 @@ pub(crate) struct StatusReport {
 pub(crate) fn status_report(
     reply: Result<WorkerReply, WorkerError>,
 ) -> Result<Option<StatusReport>, WorkerError> {
-    let (execution, reset_seen) = match reply {
+    let (execution, reset_seen, watchpoints) = match reply {
         Ok(WorkerReply::Status {
             run_state: WorkerRunState::Running,
             reset_seen,
+            watchpoints,
             ..
-        }) => (CoreExecution::Running, reset_seen),
+        }) => (CoreExecution::Running, reset_seen, watchpoints),
         Ok(WorkerReply::Status {
             run_state: WorkerRunState::Halted,
             stop_reason,
             reset_seen,
+            watchpoints,
             ..
         }) => (
             CoreExecution::Halted {
                 stop_reason: stop_reason.unwrap_or(StopReason::Unknown),
             },
             reset_seen,
+            watchpoints,
         ),
         Ok(WorkerReply::Status {
             run_state: WorkerRunState::LockedUp,
             reset_seen,
+            watchpoints,
             ..
-        }) => (CoreExecution::LockedUp, reset_seen),
+        }) => (CoreExecution::LockedUp, reset_seen, watchpoints),
         Ok(other) => {
             return Err(WorkerError::Malformed(format!(
                 "status: unexpected reply {other:?}"
@@ -209,6 +232,7 @@ pub(crate) fn status_report(
     Ok(Some(StatusReport {
         execution,
         reset_seen,
+        watchpoints,
     }))
 }
 
@@ -358,6 +382,9 @@ pub struct SessionStatus {
     /// Rebuilds plus resets the hub did not command (never goes down)
     pub target_epoch: u64,
     pub detached_reason: Option<SessionDetachedReason>,
+    /// First watchpoint that matched at this halt, one still set
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watchpoint_address: Option<u64>,
     /// GDB endpoint address, while open
     pub gdb_address: Option<SocketAddr>,
     /// GDB port chosen by system, not probe fixed port (false when closed)
@@ -405,6 +432,9 @@ pub struct SessionSnapshot {
     pub execution: CoreExecution,
     /// Owned hardware breakpoints (ascending)
     pub breakpoints: Vec<u64>,
+    /// First watchpoint that matched at this halt, one still set
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watchpoint_address: Option<u64>,
     pub worker_generation: u64,
     /// Rebuilds plus resets the hub did not command (never goes down)
     pub target_epoch: u64,
@@ -440,6 +470,7 @@ impl SessionSnapshot {
             worker_generation: self.worker_generation,
             target_epoch: self.target_epoch,
             detached_reason: self.detached_reason,
+            watchpoint_address: self.watchpoint_address,
             gdb_address: self.gdb_address,
             gdb_port_fallback: self.gdb_port_fallback,
             gdb_door_withheld: self.gdb_door_withheld.clone(),

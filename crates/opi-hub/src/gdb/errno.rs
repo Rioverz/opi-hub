@@ -1,16 +1,18 @@
-//! GDB error numbers (one of three, never `E00` or catch-all `E79`)
+//! GDB error numbers (one of four, never `E00` or catch-all `E79`)
 
 use gdbstub::target::TargetError;
 use opi_protocol::RpcError;
 use serde_json::Value;
 
-use crate::sessions::{BreakpointRefusal, WatchpointRefusal};
+use crate::sessions::BreakpointRefusal;
 
 /// Request outside packet matrix limits
 pub(super) const EINVAL: u8 = 22;
 /// Session operation refused or failed
 pub(super) const EIO: u8 = 5;
-// No free breakpoint or watchpoint comparator
+/// Watchpoint refused or not removed, as GDB reads it for a watchpoint
+pub(super) const EFAULT: u8 = 14;
+// No free breakpoint comparator
 const ENOSPC: u8 = 28;
 
 // RPC InvalidParams code (copy until both sides use ErrorCode)
@@ -23,13 +25,9 @@ fn errno(error: &RpcError) -> u8 {
         Ok(BreakpointRefusal::BreakpointUnitsExhausted { .. }) => true,
         Ok(BreakpointRefusal::BreakpointNotSet) | Err(_) => false,
     };
-    let watchpoints_exhausted = match serde_json::from_value::<WatchpointRefusal>(data()) {
-        Ok(WatchpointRefusal::WatchpointUnitsExhausted { .. }) => true,
-        Ok(WatchpointRefusal::WatchpointNotSet) | Err(_) => false,
-    };
     if error.code == INVALID_PARAMS {
         EINVAL
-    } else if breakpoints_exhausted || watchpoints_exhausted {
+    } else if breakpoints_exhausted {
         ENOSPC
     } else {
         EIO

@@ -2430,7 +2430,7 @@ impl super::DetachSteps for RecordingSteps {
     }
 }
 
-fn detached(reads: [opi_protocol::DetachState; 2]) -> (Vec<&'static str>, WorkerReply) {
+fn detached(reads: [opi_protocol::DetachState; 3]) -> (Vec<&'static str>, WorkerReply) {
     let mut steps = RecordingSteps {
         calls: Vec::new(),
         reads: reads.to_vec(),
@@ -2442,7 +2442,7 @@ fn detached(reads: [opi_protocol::DetachState; 2]) -> (Vec<&'static str>, Worker
 
 // Detach of session whose core reported watchpoint units
 fn detached_with_watchpoints(
-    reads: [opi_protocol::DetachState; 2],
+    reads: [opi_protocol::DetachState; 3],
     watchpoint_clear_fails: bool,
 ) -> (Vec<&'static str>, WorkerReply) {
     let mut steps = RecordingSteps {
@@ -2458,10 +2458,17 @@ fn detached_with_watchpoints(
 #[test]
 fn detach_clears_the_watchpoints_before_it_resumes() {
     use opi_protocol::DetachState::{Halted, Running};
-    let (calls, reply) = detached_with_watchpoints([Halted, Running], false);
+    let (calls, reply) = detached_with_watchpoints([Halted, Halted, Running], false);
     assert_eq!(
         calls,
-        ["read", "clear", "clear watchpoints", "resume", "read"]
+        [
+            "read",
+            "clear",
+            "clear watchpoints",
+            "read",
+            "resume",
+            "read"
+        ]
     );
     assert!(matches!(reply, WorkerReply::Detached { reason: None, .. }));
 }
@@ -2469,7 +2476,7 @@ fn detach_clears_the_watchpoints_before_it_resumes() {
 #[test]
 fn a_failed_watchpoint_clear_fails_the_release_step() {
     use opi_protocol::DetachState::Running;
-    let (_, reply) = detached_with_watchpoints([Running, Running], true);
+    let (_, reply) = detached_with_watchpoints([Running, Running, Running], true);
     assert!(matches!(
         reply,
         WorkerReply::Detached {
@@ -2483,7 +2490,7 @@ fn a_failed_watchpoint_clear_fails_the_release_step() {
 #[test]
 fn a_core_without_watchpoint_units_clears_none_at_detach() {
     use opi_protocol::DetachState::{Halted, Running};
-    let (calls, _) = detached([Halted, Running]);
+    let (calls, _) = detached([Halted, Halted, Running]);
     assert!(!calls.contains(&"clear watchpoints"), "{calls:?}");
 }
 
@@ -2616,10 +2623,57 @@ fn watchpoint_refusals_keep_their_code_and_a_known_state() {
     );
 }
 
+// Refusal of a length past one word while the largest is unread
+const LENGTH_UNREAD_WORDS: &str = "the largest watchpoint length could not be read at attach, so length must be 1, 2 or 4, and the address a multiple of the length";
+
+// The user reads the approved words bare, with no comparator written
+#[test]
+fn an_unread_largest_length_is_refused_in_the_users_words_with_a_known_state() {
+    use crate::failure::{CoreCall, watchpoint_refusal};
+    use probe_rs::WatchpointError;
+    let unread: probe_rs::Error = WatchpointError::WatchpointLengthUnread { len: 8 }.into();
+    let known = TargetStateKnowledge::Known;
+    assert_eq!(
+        classify(&unread, CoreCall::Mutation),
+        (WorkerErrorCode::WatchpointRefused, known)
+    );
+    let reply = watchpoint_refusal(&unread).expect("a refusal in the user's words");
+    assert_eq!(
+        refusal(reply),
+        (
+            WorkerErrorCode::WatchpointRefused,
+            known,
+            LENGTH_UNREAD_WORDS.to_owned()
+        )
+    );
+}
+
+// The fake core has no comparators, so no wipe reads the largest length:
+// 8 is refused by the length rule, 4 passes it and meets the unit count
+#[test]
+fn with_the_largest_length_unread_8_is_refused_and_4_passes_the_length_rule() {
+    let (mut adapter, _) = observed_adapter(true);
+    let set = |length| WorkerCommand::WatchpointSet {
+        address: 0x2000_0000,
+        length,
+        access: opi_protocol::WatchAccess::Write,
+    };
+    assert_eq!(
+        refusal(adapter.execute(set(8))),
+        (
+            WorkerErrorCode::WatchpointRefused,
+            TargetStateKnowledge::Known,
+            LENGTH_UNREAD_WORDS.to_owned()
+        )
+    );
+    let (code, ..) = refusal(adapter.execute(set(4)));
+    assert_eq!(code, WorkerErrorCode::WatchpointUnitsExhausted);
+}
+
 #[test]
 fn detach_clears_the_breakpoints_before_it_releases() {
     use opi_protocol::DetachState::Running;
-    let (calls, reply) = detached([Running, Running]);
+    let (calls, reply) = detached([Running, Running, Running]);
     assert_eq!(calls[..2], ["read", "clear"]);
     assert!(matches!(reply, WorkerReply::Detached { reason: None, .. }));
 }
@@ -2627,8 +2681,8 @@ fn detach_clears_the_breakpoints_before_it_releases() {
 #[test]
 fn detach_resumes_only_a_core_that_was_not_running() {
     use opi_protocol::DetachState::{Halted, Running};
-    let (calls, reply) = detached([Halted, Running]);
-    assert_eq!(calls, ["read", "clear", "resume", "read"]);
+    let (calls, reply) = detached([Halted, Halted, Running]);
+    assert_eq!(calls, ["read", "clear", "read", "resume", "read"]);
     assert_eq!(
         reply,
         WorkerReply::Detached {
@@ -2638,8 +2692,25 @@ fn detach_resumes_only_a_core_that_was_not_running() {
             target_state_uncertain: TargetStateKnowledge::Known,
         }
     );
-    let (calls, _) = detached([Running, Running]);
-    assert_eq!(calls, ["read", "clear", "read"]);
+    let (calls, _) = detached([Running, Running, Running]);
+    assert_eq!(calls, ["read", "clear", "read", "read"]);
+}
+
+// Core halted during the clears is resumed, reply says running
+#[test]
+fn detach_resumes_a_core_that_halted_during_the_clears() {
+    use opi_protocol::DetachState::{Halted, Running};
+    let (calls, reply) = detached([Running, Halted, Running]);
+    assert_eq!(calls, ["read", "clear", "read", "resume", "read"]);
+    assert_eq!(
+        reply,
+        WorkerReply::Detached {
+            initial_state: Running,
+            resulting_state: Running,
+            reason: None,
+            target_state_uncertain: TargetStateKnowledge::Known,
+        }
+    );
 }
 
 // Initial state, resulting state and reason of detach reply
@@ -2769,7 +2840,14 @@ fn a_run_resumes_only_a_halted_core() {
             ..ScriptedCore::default()
         };
         let reply = crate::adapter::run(&mut core).unwrap();
-        assert_eq!(reply, WorkerReply::Ack { stop_reason: None }, "{status:?}");
+        assert_eq!(
+            reply,
+            WorkerReply::Ack {
+                stop_reason: None,
+                watchpoints: Vec::new()
+            },
+            "{status:?}"
+        );
         assert_eq!(core.resumes, resumes, "{status:?}");
         if resumes == 0 {
             assert_eq!(core.calls, [CoreStep::Status], "{status:?}");
@@ -2814,7 +2892,12 @@ fn a_halt_asks_only_a_core_that_is_not_halted() {
         };
         let reply = crate::adapter::halt(&mut core, ASKED).unwrap();
         let stop_reason = Some(stop_reason);
-        assert_eq!(reply, WorkerReply::Ack { stop_reason }, "{status:?}");
+        let watchpoints = Vec::new();
+        let ack = WorkerReply::Ack {
+            stop_reason,
+            watchpoints,
+        };
+        assert_eq!(reply, ack, "{status:?}");
         assert_eq!(core.calls, [CoreStep::Status; 2], "{status:?}");
     }
     for status in [
@@ -2829,7 +2912,12 @@ fn a_halt_asks_only_a_core_that_is_not_halted() {
         };
         let reply = crate::adapter::halt(&mut core, ASKED).unwrap();
         let stop_reason = Some(StopReason::UserHalt);
-        assert_eq!(reply, WorkerReply::Ack { stop_reason }, "{status:?}");
+        let watchpoints = Vec::new();
+        let ack = WorkerReply::Ack {
+            stop_reason,
+            watchpoints,
+        };
+        assert_eq!(reply, ack, "{status:?}");
         assert_eq!(
             core.calls,
             [CoreStep::Status, CoreStep::Halt(ASKED), CoreStep::Status],
@@ -2846,7 +2934,13 @@ fn a_run_on_a_running_fake_core_acks_and_leaves_it_running() {
     core.run().unwrap();
     let reply = crate::adapter::run(&mut core).unwrap();
     assert!(
-        matches!(reply, WorkerReply::Ack { stop_reason: None }),
+        matches!(
+            reply,
+            WorkerReply::Ack {
+                stop_reason: None,
+                ..
+            }
+        ),
         "{reply:?}"
     );
     let status = core.status().unwrap();
@@ -2968,12 +3062,24 @@ const DEFAULT_HALT: Duration = Duration::from_millis(opi_protocol::DEFAULT_HALT_
 fn a_reset_with_a_held_rtt_block_halts_clears_it_then_resets() {
     let mut core = ScriptedCore::default();
     let reply = crate::adapter::reset(&mut core, None).unwrap();
-    assert_eq!(reply, WorkerReply::Ack { stop_reason: None });
+    assert_eq!(
+        reply,
+        WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new()
+        }
+    );
     assert_eq!(core.calls, [CoreStep::Reset]);
 
     let mut core = ScriptedCore::default();
     let reply = crate::adapter::reset(&mut core, Some(HELD_BLOCK)).unwrap();
-    assert_eq!(reply, WorkerReply::Ack { stop_reason: None });
+    assert_eq!(
+        reply,
+        WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new()
+        }
+    );
     assert_eq!(
         core.calls,
         [
@@ -3235,6 +3341,7 @@ fn a_running_image_that_re_creates_its_block_keeps_no_pre_reset_text_after_a_res
 fn a_reset_halt_with_a_held_rtt_block_clears_it_and_stays_halted() {
     let halted = WorkerReply::Ack {
         stop_reason: Some(opi_protocol::StopReason::Reset),
+        watchpoints: Vec::new(),
     };
     let mut core = ScriptedCore::default();
     let reply = crate::adapter::reset_halt(&mut core, ASKED_HALT, None).unwrap();
@@ -3466,7 +3573,13 @@ fn a_run_acks_right_after_resuming_a_halted_core() {
     };
     let reply = crate::adapter::run(&mut core).unwrap();
     assert!(
-        matches!(reply, WorkerReply::Ack { stop_reason: None }),
+        matches!(
+            reply,
+            WorkerReply::Ack {
+                stop_reason: None,
+                ..
+            }
+        ),
         "{reply:?}"
     );
     assert_eq!(core.resumes, 1);
@@ -3480,7 +3593,13 @@ fn a_run_on_a_halted_fake_core_still_runs_it() {
     core.halt(Duration::from_millis(100)).unwrap();
     let reply = crate::adapter::run(&mut core).unwrap();
     assert!(
-        matches!(reply, WorkerReply::Ack { stop_reason: None }),
+        matches!(
+            reply,
+            WorkerReply::Ack {
+                stop_reason: None,
+                ..
+            }
+        ),
         "{reply:?}"
     );
     let status = core.status().unwrap();
@@ -3874,6 +3993,176 @@ fn a_failed_status_read_keeps_a_latched_reset_for_the_next_status() {
     );
 }
 
+// Outside reset with one watchpoint set: the status that reports the
+// reset first writes its comparator back (before the hub's re-arm)
+#[test]
+fn an_outside_reset_writes_the_set_watchpoint_back_to_its_comparator() {
+    const DWT_CTRL: u64 = 0xE000_1000;
+    const COMPARATOR_0: std::ops::Range<u64> = 0xE000_1020..0xE000_1030;
+    const TWO_COMPARATORS: u32 = 2 << 28;
+    const ADDRESS: u32 = 0x2000_0010;
+    let (probe, handles) = FakeProbe::with_mocked_core_observable();
+    {
+        let mut words = handles.words.lock().unwrap();
+        words.insert(DEMCR, DEMCR_DWT);
+        words.insert(DWT_CTRL, TWO_COMPARATORS);
+        for unit in 0..2 {
+            for register in [0x20, 0x24, 0x28] {
+                words.insert(DWT_CTRL + register + 16 * unit, 0);
+            }
+        }
+    }
+    let mut session = probe
+        .into_probe()
+        .attach("STM32F072RB", Permissions::default())
+        .unwrap();
+    session
+        .core(0)
+        .unwrap()
+        .set_hw_watchpoint(u64::from(ADDRESS), 4, probe_rs::WatchpointAccess::Write)
+        .unwrap();
+    let comparator_0 = |writes: &[(u64, u32)]| -> Vec<(u64, u32)> {
+        writes
+            .iter()
+            .filter(|(address, _)| COMPARATOR_0.contains(address))
+            .copied()
+            .collect()
+    };
+    // FUNCTION off, COMP, MASK of a word, then FUNCTION as a write watch
+    let written = vec![
+        (0xE000_1028, 0),
+        (0xE000_1020, ADDRESS),
+        (0xE000_1024, 2),
+        (0xE000_1028, 6),
+    ];
+    let set = comparator_0(&handles.writes.lock().unwrap());
+    assert!(set.ends_with(&written), "{set:x?}");
+    handles.writes.lock().unwrap().clear();
+    let mut latch = ResetLatch::default();
+    latch.note(DHCSR_RESET);
+    let reply = crate::attached::target_status(&mut session, &mut latch, &mut Console::default());
+    assert!(
+        matches!(
+            reply,
+            WorkerReply::Status {
+                reset_seen: true,
+                ..
+            }
+        ),
+        "{reply:?}"
+    );
+    let after_reset = comparator_0(&handles.writes.lock().unwrap());
+    assert_eq!(after_reset, written);
+}
+
+// Adapter on a fake core with two free comparators; `owed` as an attach
+// whose watchpoint clear failed leaves it
+fn adapter_with_wipe_owed(owed: bool) -> (ProbeRsAdapter, MockCoreHandles) {
+    const DWT_CTRL: u64 = 0xE000_1000;
+    const TWO_COMPARATORS: u32 = 2 << 28;
+    let (probe, handles) = FakeProbe::with_mocked_core_observable();
+    {
+        let mut words = handles.words.lock().unwrap();
+        words.insert(DEMCR, DEMCR_DWT);
+        words.insert(DWT_CTRL, TWO_COMPARATORS);
+        for unit in 0..2 {
+            for register in [0x20, 0x24, 0x28] {
+                words.insert(DWT_CTRL + register + 16 * unit, 0);
+            }
+        }
+    }
+    let session = probe
+        .into_probe()
+        .attach("STM32F072RB", Permissions::default())
+        .unwrap();
+    handles.writes.lock().unwrap().clear();
+    let adapter = ProbeRsAdapter {
+        session: Some(session),
+        wipe_owed: owed,
+        ..Default::default()
+    };
+    (adapter, handles)
+}
+
+// FUNCTION of comparator 1: only a wipe writes it, a set takes comparator 0
+const COMPARATOR_1_OFF: (u64, u32) = (0xE000_1038, 0);
+// COMP of comparator 0: written by the set itself
+const COMPARATOR_0_COMP: u64 = 0xE000_1020;
+
+fn watch_write_at(address: u64) -> WorkerCommand {
+    WorkerCommand::WatchpointSet {
+        address,
+        length: 4,
+        access: opi_protocol::WatchAccess::Write,
+    }
+}
+
+// While the attach wipe is owed, a set wipes first and answers only after
+// it; the wipe that works clears the debt, so the next set wipes nothing
+#[test]
+fn an_owed_wipe_runs_before_the_next_watchpoint_set_and_only_once() {
+    let (mut adapter, handles) = adapter_with_wipe_owed(true);
+    let reply = adapter.execute(watch_write_at(0x2000_0010));
+    assert_eq!(reply, WorkerReply::ack(None));
+    let writes = handles.writes.lock().unwrap().clone();
+    let wiped = writes.iter().position(|write| *write == COMPARATOR_1_OFF);
+    let set = writes
+        .iter()
+        .position(|(address, _)| *address == COMPARATOR_0_COMP);
+    assert!(wiped.is_some() && set.is_some(), "{writes:x?}");
+    assert!(wiped < set, "{writes:x?}");
+    assert!(!adapter.wipe_owed);
+    handles.writes.lock().unwrap().clear();
+    let clear = adapter.execute(WorkerCommand::WatchpointClear {
+        address: 0x2000_0010,
+    });
+    assert_eq!(clear, WorkerReply::ack(None));
+    let writes = handles.writes.lock().unwrap().clone();
+    assert!(!writes.contains(&COMPARATOR_1_OFF), "{writes:x?}");
+}
+
+// An owed wipe that fails answers the set with its error, writes no
+// comparator and stays owed; the clear after it wipes first
+#[test]
+fn a_failed_owed_wipe_answers_the_command_and_stays_owed() {
+    let (mut adapter, handles) = adapter_with_wipe_owed(true);
+    handles.failing_reads.lock().unwrap().insert(DEMCR);
+    let reply = adapter.execute(watch_write_at(0x2000_0010));
+    assert!(!matches!(reply, WorkerReply::Ack { .. }), "{reply:?}");
+    let writes = handles.writes.lock().unwrap().clone();
+    assert!(
+        !writes
+            .iter()
+            .any(|(address, _)| *address == COMPARATOR_0_COMP),
+        "{writes:x?}"
+    );
+    assert!(adapter.wipe_owed);
+    handles.failing_reads.lock().unwrap().clear();
+    handles.writes.lock().unwrap().clear();
+    let clear = adapter.execute(WorkerCommand::WatchpointClear {
+        address: 0x2000_0010,
+    });
+    let writes = handles.writes.lock().unwrap().clone();
+    assert!(writes.contains(&COMPARATOR_1_OFF), "{clear:?} {writes:x?}");
+    assert!(!adapter.wipe_owed);
+}
+
+// With no wipe owed, a set writes only its own comparator
+#[test]
+fn a_watchpoint_set_with_no_wipe_owed_wipes_nothing() {
+    let (mut adapter, handles) = adapter_with_wipe_owed(false);
+    let reply = adapter.execute(watch_write_at(0x2000_0010));
+    assert_eq!(reply, WorkerReply::ack(None));
+    let writes = handles.writes.lock().unwrap().clone();
+    assert!(!writes.contains(&COMPARATOR_1_OFF), "{writes:x?}");
+    assert!(
+        writes
+            .iter()
+            .any(|(address, _)| *address == COMPARATOR_0_COMP),
+        "{writes:x?}"
+    );
+}
+
 // Refused FP_CTRL write is an error (Status arm sends it uncertain)
 // Latch not taken, so no reset is reported by this status
 #[test]
@@ -4075,7 +4364,13 @@ fn a_register_command_on_a_running_fake_core_sends_no_register_access() {
                 ),
                 "{read:?}"
             );
-            assert_eq!(written, WorkerReply::Ack { stop_reason: None });
+            assert_eq!(
+                written,
+                WorkerReply::Ack {
+                    stop_reason: None,
+                    watchpoints: Vec::new()
+                }
+            );
             assert!(read_count > REFUSED_READ_CHECKS, "{read_count}");
             assert!(write_count > HALTED_WRITE_CHECKS, "{write_count}");
         } else {
@@ -4125,7 +4420,8 @@ fn a_step_reply_refuses_only_the_debugger_halt_text_and_keeps_probe_errors() {
     assert_eq!(
         stepped.unwrap(),
         WorkerReply::Ack {
-            stop_reason: Some(opi_protocol::StopReason::Step)
+            stop_reason: Some(opi_protocol::StopReason::Step),
+            watchpoints: Vec::new(),
         }
     );
     let refused = step_reply(Err(DebugError::Other(STEP_NOT_HALTED.into())));
@@ -4194,7 +4490,8 @@ fn a_debugger_step_refuses_a_running_fake_core_with_one_read_and_steps_a_halted_
         matches!(
             stepped,
             WorkerReply::Ack {
-                stop_reason: Some(_)
+                stop_reason: Some(_),
+                ..
             }
         ),
         "{stepped:?}"
@@ -5652,7 +5949,10 @@ fn the_flashed_block_is_the_last_flash_result_that_named_one() {
         target_state_uncertain: TargetStateKnowledge::Known,
     };
     let verify_failed = flash_result(FlashOutcome::VerifyFailed, None);
-    let ack = WorkerReply::Ack { stop_reason: None };
+    let ack = WorkerReply::Ack {
+        stop_reason: None,
+        watchpoints: Vec::new(),
+    };
     assert_eq!(previous_block(&elf_a, None), held);
     assert_eq!(
         previous_block(&elf_b, held),
