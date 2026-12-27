@@ -148,12 +148,7 @@ impl Link {
             {
                 Ok(Err(error))
             }
-            Ok(answered) => {
-                if let Ok(erased) = &answered {
-                    self.log_warnings("erase", erased);
-                }
-                Ok(self.logged(Method::FlashErase, answered))
-            }
+            Ok(answered) => Ok(self.logged(Method::FlashErase, answered)),
         }
     }
 
@@ -261,8 +256,11 @@ pub(super) struct HubTarget {
     armed: Option<Armed>,
     // Ranges erased in this load (cleared at vFlashDone or a refusal)
     erased: Vec<Range<u64>>,
+    // Lines of the erases of this load, for monitor load-warnings
+    erase_lines: Vec<String>,
+    // Erase or block refused, so the next erase starts another load
+    load_refused: bool,
     // Warning lines of the last vFlashDone (None: no load yet)
-    // Seen by gdb tests: no scripted load keeps two lines
     pub(super) load_warnings: Option<Vec<String>>,
 }
 
@@ -296,6 +294,8 @@ impl HubTarget {
             load: Some(FlashImage::default()),
             armed: None,
             erased: Vec::new(),
+            erase_lines: Vec::new(),
+            load_refused: false,
             load_warnings: None,
         }
     }
@@ -914,13 +914,20 @@ impl MemoryMap for HubTarget {
 // Each erase sent at once, blocks kept until vFlashDone
 impl Flash for HubTarget {
     // Erase GDB range in boot flash and start a fresh image
-    // Drops blocks of an aborted load and their arm
+    // Drops blocks of an aborted load, their arm and its erase lines
+    // An erase after a refused erase or block starts another load
     fn flash_erase(&mut self, start_addr: u64, length: u64) -> TargetResult<(), Self> {
-        if self.load.as_ref().is_some_and(|image| !image.is_empty()) {
+        let blocks = self.load.as_ref().is_some_and(|image| !image.is_empty());
+        if blocks {
             self.armed = None;
         }
+        if blocks || self.load_refused {
+            self.erase_lines.clear();
+        }
+        self.load_refused = false;
         self.load = Some(FlashImage::default());
         if !self.inside_flash(start_addr, length) {
+            self.load_refused = true;
             return Err(TargetError::Errno(EINVAL));
         }
         let acceptance = self.armed.as_ref().map(Armed::acceptance);
@@ -931,23 +938,31 @@ impl Flash for HubTarget {
                 self.load = None;
                 self.armed = None;
                 self.erased.clear();
+                self.erase_lines.clear();
                 return Err(refused(&refusal));
             }
         };
         let end = start_addr + length;
         match answered {
-            Ok(_) => {
+            Ok(answer) => {
                 self.erased.push(start_addr..end);
+                self.erase_lines
+                    .extend(self.link.log_warnings("erase", &answer));
                 Ok(())
             }
             // Range outside boot flash is left as it is (the load goes on)
             Err(error) if worker_code(&error) == Some(WorkerErrorCode::UnsupportedFlashRegion) => {
-                self.link.log(&format!(
+                let line = format!(
                     "erase not done: {start_addr:#010x}..{end:#010x} is outside boot flash"
-                ));
+                );
+                self.link.log(&line);
+                self.erase_lines.push(line);
                 Ok(())
             }
-            Err(error) => Err(refused(&error)),
+            Err(error) => {
+                self.load_refused = true;
+                Err(refused(&error))
+            }
         }
     }
 
@@ -962,14 +977,17 @@ impl Flash for HubTarget {
         if kept {
             return Ok(());
         }
+        self.load_refused = true;
         Err(TargetError::Errno(EINVAL))
     }
 
     // Program kept blocks, refusal errors, arm used up whatever the outcome
     // Worker resets and halts after write, failed reset logged, load OK
-    // Warning lines kept for monitor load-warnings, any outcome
+    // Erase then program lines kept for monitor load-warnings
     fn flash_done(&mut self) -> TargetResult<(), Self> {
-        self.load_warnings = Some(Vec::new());
+        self.load_refused = false;
+        let mut lines = std::mem::take(&mut self.erase_lines);
+        self.load_warnings = Some(lines.clone());
         let acceptance = self.armed.take().as_ref().map(Armed::acceptance);
         let erased = std::mem::take(&mut self.erased);
         let image = self
@@ -986,7 +1004,8 @@ impl Flash for HubTarget {
             .link
             .load(runs, acceptance, skip_erase)
             .map_err(|error| refused(&error))?;
-        self.load_warnings = Some(self.link.log_warnings("load", &programmed));
+        lines.extend(self.link.log_warnings("load", &programmed));
+        self.load_warnings = Some(lines);
         if programmed["outcome"] != LOADED {
             return Err(TargetError::Errno(EIO));
         }

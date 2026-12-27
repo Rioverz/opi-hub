@@ -87,6 +87,8 @@ pub(crate) struct ScriptedAdapter {
     pub(crate) refuse_run_after_breakpoint: bool,
     // A breakpoint set was acked
     pub(crate) breakpoint_acked: bool,
+    // First range erase answers with a warning (--first-erase-warns)
+    pub(crate) erase_warning_owed: bool,
     // Last written register values (unwritten reads 0)
     pub(crate) registers: BTreeMap<String, u64>,
     // Session RAM by address (read finds last written bytes)
@@ -898,6 +900,7 @@ pub(crate) fn adapter(scenario: Scenario, args: &[String]) -> ScriptedAdapter {
             .iter()
             .any(|arg| arg == "--refuse-run-after-breakpoint"),
         breakpoint_acked: false,
+        erase_warning_owed: args.iter().any(|arg| arg == "--first-erase-warns"),
         registers: BTreeMap::new(),
         memory: BTreeMap::new(),
         rtt: None,
