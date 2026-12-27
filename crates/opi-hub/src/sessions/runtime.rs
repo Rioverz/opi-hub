@@ -315,6 +315,10 @@ impl<W: Clone> Runtime<W> {
     }
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one command, not one state"
+)]
 #[derive(Debug)]
 pub(crate) struct PendingCommand<W> {
     pub(crate) operation_id: u64,
@@ -323,6 +327,8 @@ pub(crate) struct PendingCommand<W> {
     pub(super) owned: Option<OwnedChange>,
     // Read effect with status after reply
     pub(super) reads_status: bool,
+    // Halt answer goes through after_halt (may keep the held reason)
+    pub(super) is_halt: bool,
     // RTT step after command (halt drain or write handle drop)
     pub(super) rtt_after: RttAfter,
     // One RTT drain before command (due mark or owed catch-up)

@@ -152,6 +152,8 @@ pub struct WorkerScript {
     status: Mutex<Option<Result<WorkerReply, WorkerError>>>,
     // Time every status takes before its answer
     status_delay: Mutex<Option<Duration>>,
+    // Reason the core halted for by a command (None once it may run)
+    held: Mutex<Option<StopReason>>,
     commands: Mutex<Vec<WorkerCommand>>,
     // Commands with a watch (only ones a cancel can reach)
     watched: Mutex<Vec<WorkerCommand>>,
@@ -411,9 +413,26 @@ impl WorkerScript {
         match self.program_reply.lock().unwrap().clone() {
             Some(reply) if program => reply,
             Some(_) | None => WorkerReply::Ack {
-                stop_reason: stop_reason(command),
+                stop_reason: self.stop_reason(command),
             },
         }
+    }
+
+    // Stop reason as production worker reports it
+    // A halt keeps the reason of a halted core (scripted status first)
+    fn stop_reason(&self, command: &WorkerCommand) -> Option<StopReason> {
+        let mut held = self.held.lock().unwrap();
+        if let Some(Ok(WorkerReply::Status { stop_reason, .. })) = &*self.status.lock().unwrap() {
+            *held = *stop_reason;
+        }
+        let mut answer = stop_reason(command);
+        if matches!(command, WorkerCommand::Halt { .. }) {
+            answer = held.or(answer);
+        }
+        if answer.is_some() || may_run(command) {
+            *held = answer;
+        }
+        answer
     }
 
     // Status answer after its delay (running core unless scripted)
@@ -988,7 +1007,19 @@ fn scripted_stack_trace(loaded: bool, max_frames: u32) -> Result<WorkerReply, Wo
     Ok(WorkerReply::StackTrace { frames, truncated })
 }
 
-// Stop reason as production worker reports it
+// Commands that leave the core running or in an unknown state
+fn may_run(command: &WorkerCommand) -> bool {
+    matches!(
+        command,
+        WorkerCommand::Attach { .. }
+            | WorkerCommand::Detach
+            | WorkerCommand::Run
+            | WorkerCommand::Reset
+            | WorkerCommand::FlashProgram { .. }
+    )
+}
+
+// Stop reason of a command on a running core
 fn stop_reason(command: &WorkerCommand) -> Option<StopReason> {
     match command {
         WorkerCommand::Halt { .. } => Some(StopReason::UserHalt),

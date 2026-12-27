@@ -99,6 +99,21 @@ pub(crate) fn run(core: &mut (impl RunCore + ?Sized)) -> Result<WorkerReply, pro
     Ok(WorkerReply::Ack { stop_reason: None })
 }
 
+/// Halt core only if it does not read halted (as probe-rs tools do)
+///
+/// A halt request on a halted core would set its reason to `user_halt`
+pub(crate) fn halt(
+    core: &mut impl ResetCore,
+    timeout: Duration,
+) -> Result<WorkerReply, probe_rs::Error> {
+    if !core.status()?.is_halted() {
+        core.halt(timeout)?;
+    }
+    Ok(WorkerReply::Ack {
+        stop_reason: Some(stop_reason(core.status()?)),
+    })
+}
+
 /// Plain reset, first halting to clear a last attached RTT block if any
 pub(crate) fn reset(
     core: &mut impl ResetCore,
@@ -685,16 +700,13 @@ impl ProbeRsAdapter {
         match command {
             WorkerCommand::Halt { timeout_ms } => with_core_wait(session, |mut core| {
                 note_core_reset(&mut core, &mut self.reset_latch)?;
-                // A halt request here would lose the call the core stands on
+                // On a semihosting call the console knows the reason (its exit too)
                 if let Some(reason) = self.console.holds(&mut core)? {
                     return Ok(WorkerReply::Ack {
                         stop_reason: Some(reason),
                     });
                 }
-                core.halt(Duration::from_millis(timeout_ms))?;
-                Ok(WorkerReply::Ack {
-                    stop_reason: Some(stop_reason(core.status()?)),
-                })
+                halt(&mut core, Duration::from_millis(timeout_ms))
             }),
             WorkerCommand::Run => with_core_settle(session, |mut core| {
                 note_core_reset(&mut core, &mut self.reset_latch)?;

@@ -151,6 +151,7 @@ impl<W: SessionWorker> SessionHub<W> {
             worker: runtime.worker.clone(),
             owned,
             reads_status: policy.effect.reads_status(),
+            is_halt: matches!(command, WorkerCommand::Halt { .. }),
             rtt_after: policy.rtt_after,
             rtt_due,
             waited: false,
@@ -376,9 +377,18 @@ impl<W: SessionWorker> SessionHub<W> {
         &mut self,
         session: SessionId,
         pending: PendingCommand<W>,
-        outcome: CommandOutcome,
-        answer: Option<OperationSummary>,
+        mut outcome: CommandOutcome,
+        mut answer: Option<OperationSummary>,
     ) -> Result<(), SessionError> {
+        if pending.is_halt
+            && let CommandOutcome::Succeeded(Some(execution)) = &mut outcome
+        {
+            *execution = self.runtime(session)?.execution.after_halt(*execution);
+            if let (CoreExecution::Halted { stop_reason }, Some(answer)) = (*execution, &mut answer)
+            {
+                answer.stop_reason = Some(stop_reason.into());
+            }
+        }
         // Use opi-hub generation (replacement supervisor restarts count at 1)
         self.complete_in_flight_with(session, pending.generation, &outcome, answer)?;
         let (owned, execution) = match outcome {

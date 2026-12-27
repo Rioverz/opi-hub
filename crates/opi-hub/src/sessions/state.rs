@@ -85,6 +85,32 @@ impl CoreExecution {
         }
     }
 
+    /// Execution after a halt answer (answer wins, it has any new stop)
+    ///
+    /// Held reason stays when the answer cannot name the stop:
+    ///   answer unknown
+    ///   held unknown, unless `user_halt` (lost flash leaves the flash routine BKPT)
+    ///   held reset, answer fault (reset catch) or breakpoint (flash routine BKPT)
+    pub(crate) fn after_halt(self, answered: Self) -> Self {
+        let (Self::Halted { stop_reason: held }, Self::Halted { stop_reason: new }) =
+            (self, answered)
+        else {
+            return answered;
+        };
+        let keeps = match new {
+            StopReason::Unknown => true,
+            StopReason::UserHalt => false,
+            StopReason::Fault | StopReason::Breakpoint => {
+                matches!(held, StopReason::Unknown | StopReason::Reset)
+            }
+            StopReason::Watchpoint
+            | StopReason::SemihostingExit
+            | StopReason::Reset
+            | StopReason::Step => held == StopReason::Unknown,
+        };
+        if keeps { self } else { answered }
+    }
+
     /// Replace halt reason
     ///
     /// After non-restart flash the halt is the flash routine BKPT

@@ -789,6 +789,8 @@ struct Soak {
     // Core may be running (unknown after attach)
     // So core_not_halted on a register or memory read is no failure
     running: bool,
+    // Stop reason the core is halted for (a halt keeps it, a run ends it)
+    held_reason: Option<String>,
     // Comparator count from session capabilities (once attached)
     breakpoint_units: Option<u64>,
     // Watchpoint unit count from session capabilities
@@ -864,6 +866,7 @@ impl Soak {
             owner_controls: false,
             observer_controls: false,
             running: true,
+            held_reason: None,
             breakpoint_units: None,
             watchpoint_units: None,
             strict,
@@ -1385,6 +1388,7 @@ impl Soak {
             self.observer_controls = false;
             // Rebuilt core runs unless listed halted (locked is not halted)
             self.running = run_state != "halted";
+            self.held_reason = listed["stop_reason"].as_str().map(str::to_owned);
             self.outcomes().rebuilt += 1;
             return AfterLoss::Rebuilt;
         }
@@ -1574,8 +1578,11 @@ impl Soak {
             return false;
         }
         self.running = false;
-        self.check_execution(action, "debug.halt", Some("user_halt"))
+        let held = self.held_reason.take();
+        let held = held.unwrap_or_else(|| "user_halt".to_owned());
+        self.check_execution(action, "debug.halt", Some(&held))
             .await;
+        self.held_reason = Some(held);
         true
     }
 
@@ -1588,6 +1595,7 @@ impl Soak {
             .is_some()
         {
             self.running = true;
+            self.held_reason = None;
             self.check_execution(action, "debug.run", None).await;
         }
     }
@@ -2130,7 +2138,7 @@ async fn hooked_soak(stop_on_first_failure: bool) -> Value {
 // Report holds only it, with prior exchanges oldest first
 #[tokio::test]
 async fn stop_on_first_failure_ends_at_the_failure_with_its_last_exchanges() {
-    let report = hooked_soak(true).await;
+    let report = Box::pin(hooked_soak(true)).await;
     assert_eq!(report["iterations"], HOOK_AT);
     let failures = report["failures"].as_array().unwrap();
     assert_eq!(failures.len(), 1, "{failures:?}");
@@ -2158,7 +2166,7 @@ async fn stop_on_first_failure_ends_at_the_failure_with_its_last_exchanges() {
 // Failure entry has exactly the fields of any other
 #[tokio::test]
 async fn without_the_option_the_hook_failure_is_kept_and_the_run_goes_on() {
-    let report = hooked_soak(false).await;
+    let report = Box::pin(hooked_soak(false)).await;
     assert_eq!(report["iterations"], HOOK_ITERATIONS);
     let failures = report["failures"].as_array().unwrap();
     assert_eq!(failures.len(), 1, "{failures:?}");
