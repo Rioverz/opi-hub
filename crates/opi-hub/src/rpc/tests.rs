@@ -7804,8 +7804,9 @@ async fn fill(link: &mut Link) -> Ended {
 // Send to silent client waits on full socket until read timeout
 #[tokio::test]
 async fn a_send_to_a_client_silent_both_ways_gives_up_at_the_read_timeout() {
-    let (mut link, _client) = linked(UNPINGED).await;
+    // Before linked(): the link's silence clock starts inside it
     let started = tokio::time::Instant::now();
+    let (mut link, _client) = linked(UNPINGED).await;
     let ended = tokio::time::timeout(LINK_TEST_BOUND, fill(&mut link))
         .await
         .expect("a send stuck on a full socket never timed out");

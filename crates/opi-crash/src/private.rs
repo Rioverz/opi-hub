@@ -35,7 +35,10 @@ use std::io::{self, Read, Write};
 use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use crate::{Durability, Temporary, write_step};
-pub use named::{NamedEntry, NamedFile, NamedPath, OtherFile, check_named_file, check_named_path};
+pub use named::{
+    NamedEntry, NamedFile, NamedPath, OtherFile, check_named_file, check_named_path,
+    other_owner_refusal,
+};
 
 // Group and other rights
 pub(crate) const LOOSE_BITS: u32 = 0o077;
@@ -47,6 +50,9 @@ const OTHER_WRITE: u32 = 0o002;
 const GROUP_WRITE: u32 = 0o020;
 const STICKY: u32 = 0o1000;
 const ROOT: u32 = 0;
+/// What to do about a refusal (the section title is part of the address)
+pub const DATA_FOLDER_DOCS: &str =
+    "https://github.com/Rioverz/opi-hub/blob/main/docs/run.md#the-data-folder";
 // Links one walk may follow before it is refused (Linux's limit)
 const MAX_LINKS: usize = 40;
 
@@ -120,32 +126,93 @@ pub enum EntryReason {
 impl fmt::Display for EntryReason {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Link => formatter.write_str("a link"),
-            Self::Other => formatter.write_str("not a plain file"),
-            Self::Owner(uid) => write!(formatter, "owned by {}", owner_name(*uid)),
-            Self::Links(_) => formatter.write_str("a file with another hard link"),
-            Self::Rights(_) => formatter.write_str("open to other accounts"),
-            Self::NoAccessLists => {
-                formatter.write_str("on a file system that keeps no access lists")
+            Self::Link => formatter.write_str("is a link"),
+            Self::Other => formatter.write_str("is not a plain file"),
+            Self::Owner(uid) => write!(formatter, "belongs to {}", owner_name(*uid)),
+            Self::Links(_) => formatter.write_str("has another hard link"),
+            Self::Rights(mode) if lets_others_write(*mode) => {
+                formatter.write_str("is writable by other accounts")
             }
+            Self::Rights(_) => formatter.write_str("is open to other accounts"),
+            Self::NoAccessLists => formatter.write_str("is on a drive that keeps no access lists"),
         }
     }
 }
 
-/// Folder or entry refused (owner or entry refusal), or I/O failure
+/// Where a refused path stands to what was checked
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// The checked folder itself
+    Folder,
+    /// A file in it, or a file named by path
+    Entry,
+    /// A folder on the way to it
+    Above,
+    /// A link on the way to it that the link rule refused
+    LinkAbove,
+    /// The link on the way at which a walk passed `MAX_LINKS` links
+    LinkLimit,
+}
+
+/// Path a check refused and why, facts only (docs/run.md has the advice)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub place: Place,
+    /// Kind of the checked folder, none for a file named by path
+    pub kind: Option<FolderKind>,
+    pub path: PathBuf,
+    pub reason: EntryReason,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let label = match (self.place, self.reason) {
+            (Place::LinkAbove | Place::LinkLimit, _) | (_, EntryReason::Link) => "Link",
+            (Place::Above, _) => "Folder above",
+            (Place::Folder, _) => "Folder",
+            (Place::Entry, EntryReason::Other) => "Path",
+            (Place::Entry, _) => "File",
+        };
+        writeln!(formatter, "{label}: {}", self.path.display())?;
+        let object = match self.place {
+            Place::Folder | Place::Entry => "it".to_owned(),
+            _ => self.object(),
+        };
+        writeln!(
+            formatter,
+            "It {}, so OPI will not use {object}",
+            self.fact()
+        )?;
+        write!(formatter, "See <{DATA_FOLDER_DOCS}>")
+    }
+}
+
+impl Refusal {
+    /// What the path is, after "It" (the place, then the reason)
+    pub fn fact(&self) -> String {
+        match (self.place, self.reason) {
+            (Place::Above, reason) => format!("is a folder above {} and {reason}", self.object()),
+            (Place::LinkAbove, EntryReason::Link) => {
+                "is a link another account could have made".to_owned()
+            }
+            (Place::LinkLimit, _) => format!("leads through more than {MAX_LINKS} links"),
+            (_, reason) => reason.to_string(),
+        }
+    }
+
+    // What OPI will not use: the checked folder, or the named file
+    fn object(&self) -> String {
+        match self.kind {
+            Some(kind) => format!("the {kind} folder"),
+            None => "the file".to_owned(),
+        }
+    }
+}
+
+/// Folder or entry refused, or an owner-only step or I/O failure
 #[derive(Debug)]
 pub enum FolderRefusal {
-    Owner {
-        kind: FolderKind,
-        path: PathBuf,
-        owner: u32,
-        you: u32,
-    },
-    Entry {
-        kind: Option<FolderKind>,
-        path: PathBuf,
-        reason: EntryReason,
-    },
+    Refused(Refusal),
     OwnerOnly {
         step: OwnerOnlyStep,
         path: PathBuf,
@@ -157,29 +224,7 @@ pub enum FolderRefusal {
 impl fmt::Display for FolderRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Owner {
-                kind,
-                path,
-                owner,
-                you,
-            } => write!(
-                formatter,
-                "the {kind} folder {} belongs to {}, not to {}. \
-                 Remove it, or choose another folder with --data-dir.",
-                path.display(),
-                owner_name(*owner),
-                owner_name(*you)
-            ),
-            Self::Entry { kind, path, reason } => {
-                write!(formatter, "{}", path.display())?;
-                if let Some(kind) = kind {
-                    write!(formatter, " in the {kind} folder")?;
-                }
-                write!(
-                    formatter,
-                    " is {reason}, so opi-hub will not use it. Remove it and start again."
-                )
-            }
+            Self::Refused(refusal) => refusal.fmt(formatter),
             Self::OwnerOnly { step, path, error } => write!(
                 formatter,
                 "could not make the {step} {} owner-only: {error}",
@@ -194,7 +239,7 @@ impl std::error::Error for FolderRefusal {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) | Self::OwnerOnly { error, .. } => Some(error),
-            Self::Owner { .. } | Self::Entry { .. } => None,
+            Self::Refused(_) => None,
         }
     }
 }
@@ -212,8 +257,8 @@ impl From<FolderRefusal> for io::Error {
             FolderRefusal::OwnerOnly { step, path, error } => {
                 io::Error::new(error.kind(), FolderRefusal::OwnerOnly { step, path, error })
             }
-            refusal @ (FolderRefusal::Owner { .. } | FolderRefusal::Entry { .. }) => {
-                io::Error::new(io::ErrorKind::PermissionDenied, refusal.to_string())
+            refusal @ FolderRefusal::Refused(_) => {
+                io::Error::new(io::ErrorKind::PermissionDenied, refusal)
             }
         }
     }
@@ -497,7 +542,7 @@ fn others_write(own_group: bool) -> u32 {
 }
 
 /// Account name, or `user id <n>` when the system has none
-pub(crate) fn owner_name(uid: u32) -> String {
+pub fn owner_name(uid: u32) -> String {
     os::user_name(uid).unwrap_or_else(|| format!("user id {uid}"))
 }
 
@@ -554,7 +599,7 @@ impl PrivateFolder {
         let user = os::user().ok_or_else(not_checked)?;
         let (folder, walked, name) = match Self::walk_to(path, user, Some(kind), mode, None)? {
             WalkEnd::Folder(folder, walked) => {
-                return Self::owned(folder, walked, Some(kind), user, true, mode);
+                return Self::owned(folder, walked, Some(kind), user, mode);
             }
             WalkEnd::Name {
                 folder,
@@ -565,17 +610,14 @@ impl PrivateFolder {
         };
         let shown = os::stat_at(&folder, &name)?;
         if shown.is_some_and(|facts| facts.kind == EntryKind::Link) {
-            return Err(FolderRefusal::Entry {
-                kind: Some(kind),
-                path: walked,
-                reason: EntryReason::Link,
-            });
+            let kind = Some(kind);
+            return Err(refused(Place::Folder, kind, walked, EntryReason::Link));
         }
         if shown.is_none() && mode == CheckMode::Fix {
             make_missing(&folder, &name)?;
         }
         let handle = os::open_folder(&folder, &name, false)?;
-        Self::owned(handle, walked, Some(kind), user, true, mode)
+        Self::owned(handle, walked, Some(kind), user, mode)
     }
 
     // Walk from the root to the last step, each folder below it checked
@@ -635,11 +677,6 @@ impl PrivateFolder {
                     name,
                 });
             }
-            let refuse = |reason| FolderRefusal::Entry {
-                kind,
-                path: trail.walked.clone(),
-                reason,
-            };
             current = match os::stat_at(&current, &name)? {
                 None => {
                     // A link's target is used as it is, never made
@@ -656,8 +693,9 @@ impl PrivateFolder {
                         None => link_verdict(link.owner, folder.owner, folder.mode, user, own),
                         Some(passed) => {
                             let walked = &trail.walked;
-                            passed.record(link.owner, user, walked);
+                            passed.record(Place::LinkAbove, link.owner, user, walked);
                             passed.record(
+                                Place::Above,
                                 folder.owner,
                                 user,
                                 walked.parent().unwrap_or(walked.as_path()),
@@ -674,7 +712,8 @@ impl PrivateFolder {
                         }
                     };
                     if links > MAX_LINKS || !followed {
-                        return Err(refuse(EntryReason::Link));
+                        let place = link_place(links);
+                        return Err(refused(place, kind, trail.walked, EntryReason::Link));
                     }
                     // Target walked from the link's folder, then the named path again
                     let target = os::read_link_at(&current, &name)?;
@@ -698,21 +737,10 @@ impl PrivateFolder {
         let user = os::user().ok_or_else(not_checked)?;
         os::make_path(path)?;
         if os::stat_path(path)?.is_some_and(|facts| facts.kind == EntryKind::Link) {
-            return Err(FolderRefusal::Entry {
-                kind,
-                path: path.to_path_buf(),
-                reason: EntryReason::Link,
-            });
+            return Err(refused(Place::Folder, kind, path, EntryReason::Link));
         }
         let handle = os::open_path(path)?;
-        Self::owned(
-            handle,
-            path.to_path_buf(),
-            kind,
-            user,
-            false,
-            CheckMode::Fix,
-        )
+        Self::owned(handle, path.to_path_buf(), kind, user, CheckMode::Fix)
     }
 
     /// Open the existing folder of `path` (a bare name: the current one)
@@ -738,46 +766,28 @@ impl PrivateFolder {
         path: PathBuf,
         kind: Option<FolderKind>,
         user: u32,
-        named_owner: bool,
         mode: CheckMode,
     ) -> Result<Self, FolderRefusal> {
         if let Some(reason) = volume_verdict(os::keeps_access_lists(&handle)?) {
-            return Err(FolderRefusal::Entry { kind, path, reason });
+            return Err(refused(Place::Folder, kind, path, reason));
         }
         let facts = os::facts(&handle)?.ok_or_else(not_checked)?;
         if !OWNER_RULES.owner_ok(facts.owner, user) {
-            return Err(match kind {
-                Some(kind) if named_owner => FolderRefusal::Owner {
-                    kind,
-                    path,
-                    owner: facts.owner,
-                    you: user,
-                },
-                _ => FolderRefusal::Entry {
-                    kind,
-                    path,
-                    reason: EntryReason::Owner(facts.owner),
-                },
-            });
+            let reason = EntryReason::Owner(facts.owner);
+            return Err(refused(Place::Folder, kind, path, reason));
         }
         let found = if facts.mode & LOOSE_BITS == 0 {
             FolderFound::Private
         } else {
             if mode == CheckMode::ReadOnly {
-                return Err(FolderRefusal::Entry {
-                    kind,
-                    path,
-                    reason: EntryReason::Rights(facts.mode),
-                });
+                let reason = EntryReason::Rights(facts.mode);
+                return Err(refused(Place::Folder, kind, path, reason));
             }
             owner_only(&handle, OwnerOnlyStep::Folder, &path)?;
             let again = os::facts(&handle)?.ok_or_else(not_checked)?;
             if again.mode & LOOSE_BITS != 0 {
-                return Err(FolderRefusal::Entry {
-                    kind,
-                    path,
-                    reason: EntryReason::Rights(again.mode),
-                });
+                let reason = EntryReason::Rights(again.mode);
+                return Err(refused(Place::Folder, kind, path, reason));
             }
             FolderFound::Loose
         };
@@ -805,7 +815,7 @@ impl PrivateFolder {
         let (admitted, credential): (bool, &[u32]) = match passed {
             None => (parent_verdict(facts.owner, facts.mode, user, own), &[]),
             Some(passed) => {
-                passed.record(facts.owner, user, walked);
+                passed.record(Place::Above, facts.owner, user, walked);
                 let admitted = parent_verdict_for(facts.owner, facts.mode, user, &owner, own);
                 (admitted, &owner)
             }
@@ -818,11 +828,7 @@ impl PrivateFolder {
         } else {
             EntryReason::Owner(facts.owner)
         };
-        Err(FolderRefusal::Entry {
-            kind,
-            path: walked.to_path_buf(),
-            reason,
-        })
+        Err(refused(Place::Above, kind, walked, reason))
     }
 
     pub fn path(&self) -> &Path {
@@ -853,11 +859,8 @@ impl PrivateFolder {
         if let Some(facts) = os::stat_at(&self.handle, OsStr::new(name))?
             && facts.kind != EntryKind::File
         {
-            return Err(FolderRefusal::Entry {
-                kind: self.kind,
-                path: shown,
-                reason: kind_reason(facts.kind),
-            });
+            let reason = kind_reason(facts.kind);
+            return Err(refused(Place::Entry, self.kind, shown, reason));
         }
         let file = os::open_entry(&self.handle, OsStr::new(name), how)?;
         checked(file, &shown, self.kind, self.found, self.mode)
@@ -963,17 +966,36 @@ pub fn open_existing(path: &Path, options: &OpenOptions, folder: FolderFound) ->
     if let Some(facts) = os::stat_path(path)?
         && facts.kind != EntryKind::File
     {
-        return Err(FolderRefusal::Entry {
-            kind: None,
-            path: path.to_path_buf(),
-            reason: kind_reason(facts.kind),
-        }
-        .into());
+        return Err(refused(Place::Entry, None, path, kind_reason(facts.kind)).into());
     }
     let mut options = options.clone();
     os::guard_flags(&mut options);
     let file = options.open(path)?;
     Ok(checked(file, path, None, folder, CheckMode::Fix)?)
+}
+
+// Refusal of a path by a check
+fn refused(
+    place: Place,
+    kind: Option<FolderKind>,
+    path: impl Into<PathBuf>,
+    reason: EntryReason,
+) -> FolderRefusal {
+    FolderRefusal::Refused(Refusal {
+        place,
+        kind,
+        path: path.into(),
+        reason,
+    })
+}
+
+// Place of a refused link: past the limit, or refused by the rule
+fn link_place(links: usize) -> Place {
+    if links > MAX_LINKS {
+        Place::LinkLimit
+    } else {
+        Place::LinkAbove
+    }
 }
 
 // One post-open check of open_entry and open_existing
@@ -988,11 +1010,7 @@ fn checked(
     let Some(facts) = os::facts(&file)? else {
         return Ok(file);
     };
-    let refuse = |reason| FolderRefusal::Entry {
-        kind,
-        path: shown.to_path_buf(),
-        reason,
-    };
+    let refuse = |reason| refused(Place::Entry, kind, shown, reason);
     match entry_verdict(&facts, user, folder) {
         EntryVerdict::Use => Ok(file),
         EntryVerdict::OwnerOnly if mode == CheckMode::ReadOnly => {

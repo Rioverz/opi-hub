@@ -819,8 +819,8 @@ fn write_batch(
             let left = (total - written) as u64;
             let run = failing.get_or_insert_with(|| {
                 shared.warn(&format!(
-                    "action log: cannot write {ACTION_LOG_FILE} ({error}); \
-                     lines are counted until a write succeeds"
+                    "action log: cannot write {ACTION_LOG_FILE}, \
+                     lines are counted until a write succeeds: {error}"
                 ));
                 Failing {
                     from_ms: unix_time_ms(),

@@ -613,7 +613,7 @@ async fn a_trust_handshake_leaves_the_tls_hub_serving() {
 use opi_crash::test_support::{OTHER_UID, is_root, mode, set_mode};
 
 #[cfg(unix)]
-use super::pinned::{LOOSE_FILE, account_name, their_folder};
+use super::pinned::{FILE_TYPE, LOOSE_FILE, account_name, their_folder};
 
 // Key file of another account with a real key, in a folder of theirs
 #[cfg(unix)]
@@ -671,10 +671,12 @@ async fn another_account_s_key_file_readable_by_others_is_refused_with_a_saved_p
     let dials = hub.connections.load(Ordering::SeqCst);
     set_mode(&key_file, LOOSE_FILE).unwrap();
     let error = connect(&hub.url(), &key_file, &state).await.unwrap_err();
-    let expected = ClientError::Access(AccessError::NamedUnsafe {
+    let expected = ClientError::Access(AccessError::NamedUnsafe(opi_crash::private::Refusal {
+        place: opi_crash::private::Place::Entry,
+        kind: None,
         path: key_file.clone(),
-        reason: crate::UnsafeReason::ReadableByOther,
-    });
+        reason: opi_crash::private::EntryReason::Rights(FILE_TYPE | LOOSE_FILE),
+    }));
     assert_eq!(whole(&error), whole(&expected));
     assert_eq!(hub.connections.load(Ordering::SeqCst), dials);
     assert!(hub.authorizations.lock().unwrap().is_empty());
@@ -785,6 +787,64 @@ async fn a_group_readable_pin_store_is_refused_and_nothing_is_sent() {
     assert_eq!(hub.connections.load(Ordering::SeqCst), dials);
     assert!(hub.authorizations.lock().unwrap().is_empty());
     assert_eq!(mode(&store_path(&state)).unwrap(), GROUP_READABLE);
+}
+
+// New: a pin store refused by the folder check prints the whole refusal
+#[cfg(unix)]
+#[tokio::test]
+async fn a_refused_pin_store_prints_the_whole_refusal() {
+    const GROUP_READABLE: u32 = 0o640;
+    let key = test_key(false);
+    let dir = tempfile::tempdir().unwrap();
+    let key_file = named_key(dir.path(), TOKEN, &key.pem);
+    let state = dir.path().join("state");
+    let hub = serving(&key, upgrading(TOKEN)).await;
+    trust(&hub.url(), &key_file, by(pin_of(&key)), &state)
+        .await
+        .unwrap();
+    let dials = hub.connections.load(Ordering::SeqCst);
+    set_mode(&store_path(&state), GROUP_READABLE).unwrap();
+    let error = connect(&hub.url(), &key_file, &state).await.unwrap_err();
+    assert_eq!(
+        access(&error).to_string(),
+        format!(
+            "cannot use the saved opi-hub pins, the client sent nothing: File: {}\nIt is open to other \
+             accounts, so OPI will not use it\nSee <https://github.com/Rioverz/opi-hub/blob/main/docs/run.md#the-data-folder>",
+            store_path(&state).display()
+        )
+    );
+    assert_eq!(hub.connections.load(Ordering::SeqCst), dials);
+}
+
+// New: a certificate refused by the named-file check prints the whole refusal
+#[cfg(unix)]
+#[tokio::test]
+async fn a_refused_certificate_prints_the_whole_refusal() {
+    let key = test_key(false);
+    let dir = tempfile::tempdir().unwrap();
+    let key_file = named_key(dir.path(), TOKEN, &key.pem);
+    let cert = private_file(dir.path(), CERT_FILE, key.pem.as_bytes());
+    fs::hard_link(&cert, dir.path().join("second.crt")).unwrap();
+    let state = dir.path().join("state");
+    let listener = serving(&key, Upgrade::Never).await;
+    let error = trust(
+        &listener.url(),
+        &key_file,
+        TrustSource::Certificate(cert.clone()),
+        &state,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        access(&error).to_string(),
+        format!(
+            "cannot use the certificate, the client saved nothing: File: {}\nIt has another hard link, \
+             so OPI will not use it\nSee <https://github.com/Rioverz/opi-hub/blob/main/docs/run.md#the-data-folder>",
+            cert.display()
+        )
+    );
+    assert_eq!(listener.connections.load(Ordering::SeqCst), 0);
+    assert!(!state.exists());
 }
 
 // A held pins lock refuses the save with its path, the store kept

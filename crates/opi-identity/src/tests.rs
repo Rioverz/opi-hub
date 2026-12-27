@@ -76,10 +76,7 @@ fn a_linked_key_is_refused_and_no_key_is_made() {
     let IdentityError::Refused(refusal) = &refused else {
         panic!("{refused:?}");
     };
-    assert!(
-        matches!(refusal, FolderRefusal::Entry { .. }),
-        "{refusal:?}"
-    );
+    assert!(matches!(refusal, FolderRefusal::Refused(_)), "{refusal:?}");
     assert_eq!(refused.to_string(), refusal.to_string());
     assert_eq!(fs::read(&elsewhere).unwrap(), b"kept");
     assert_eq!(names(dir.path()), [IDENTITY_KEY_FILE]);
@@ -252,10 +249,10 @@ fn a_linked_run_folder_inside_the_state_folder_is_refused() {
     assert!(
         matches!(
             refused,
-            FolderRefusal::Entry {
+            FolderRefusal::Refused(opi_crash::private::Refusal {
                 reason: opi_crash::private::EntryReason::Link,
                 ..
-            }
+            })
         ),
         "{refused:?}"
     );

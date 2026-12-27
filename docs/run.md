@@ -35,19 +35,30 @@ With no port or address, the hub takes the first free port of 8391 to 8399. An e
 
 ## The data folder
 
-On Linux and Windows the hub refuses a data folder that belongs to another account and refuses a planted link. A folder open to other accounts is made owner-only. On Windows it also refuses a folder whose parent other accounts may change, so pick one under your user profile.
+The data folder holds the hub's key, its settings and its records: `~/.local/state/opi-hub` on Linux (`$XDG_STATE_HOME/opi-hub` if that is set), `%LOCALAPPDATA%\OPI\Hub` on Windows, or the folder you give with `--data-dir` or `OPI_HUB_DATA_DIR`. On Linux the hub also has a run folder, `$XDG_RUNTIME_DIR/opi-hub` (or `run` in the data folder without it); with `--data-dir`, and on Windows, the run folder is the data folder itself. Clients find a hub in another folder only when `OPI_HUB_DATA_DIR` names it for them too.
 
-On Windows the hub can do that only when you may change the folder's rights. A folder that belongs to Administrators, such as one made from an elevated prompt, can still stop the hub with "Access is denied". Pick a folder of your own then.
+The hub does not start, and a client does not connect, when another account could read or change a file or folder that OPI checks. The exception is its own folders (the data or run folder, `logs` and the folders in it): if one is yours and open, the hub makes it owner-only and starts. On Windows the files already in them keep their rights, and other accounts may still reach them by their full path. The message names the path and the reason. For some records the hub starts without them and says so in `hub.log`.
 
-On Windows only the folder itself is made owner-only. The files already in it keep their rights. Every start stops at a file it checks that is open to other accounts: `hub-identity.key`, `hub.lock` or `endpoint.json`. To close all files in the folder, start the hub once so the folder is owner-only, then run this and start the hub again:
+**A folder above** (OPI never changes it): only its owner can take away the other accounts' write right (`chmod go-w`). Otherwise use a new folder, as below.
 
-```
-icacls "<data folder>\*" /reset /t
-```
+**More than 40 links** (a loop of links): fix the links so the path ends.
 
-You can also remove the file. If you remove `hub-identity.key` the hub makes a new key, so its fingerprint changes.
+**Any other reason** (open to or writable by other accounts, a link, a second hard link, not a plain file, another account's, a folder of Administrators that gives "Access is denied", or a drive that keeps no access lists, such as FAT or exFAT): do not repair it; another account may already have read or changed it. For `client-pins.json` and files you named yourself, see the end of this section. Use a new folder:
 
-Files the hub does not check stay as open as they were, and other accounts may still reach them by their full path. One of them is `hub-config.json`, which the hub reads and follows. If the folder was open to other accounts, check what is in it or remove it.
+1. End the old hub (see [Stop](#stop)). If `opi hub stop` is refused, end the `opi-hub` process, but not while a flash runs.
+2. Set `OPI_HUB_DATA_DIR` to a new folder of your own, for the hub and every client; not on a FAT or exFAT drive, and on Windows under your user profile. If you start the hub with `--data-dir`, give it the same folder: `--data-dir` wins over the variable.
+3. Leave the old folder as it is. Other accounts may still read what is in it.
+
+In the new folder the hub starts with:
+
+- a new key: clients that trusted the old one run `opi hub trust` again;
+- default settings: take what you need from the old `hub-config.json` after you have read it;
+- no records: the old session files stay in the old folder;
+- no list of flashes that did not settle: that list stays in `flash-uncertain.json` in the old folder; flash those chips again.
+
+If you use `OPI_HUB_KEY_FILE`, the hub keys you trusted stay in `client-pins.json` in the default data folder, whatever `OPI_HUB_DATA_DIR` says. If that file or `client-pins.lock` is refused, move it aside and run `opi hub trust` again for each hub; if the default data folder itself is refused, have it moved aside (by its owner if it is not yours) and trust each hub again. Copy `access.key` again into a folder of your own after the hub's last start; if the old copy was refused, restart the hub first, since each start makes a new token. For a file you gave to `opi hub trust --cert`, copy `hub.crt` again into a folder of your own.
+
+The hub does not check `hub-config.json`; it reads and follows it. If its folder was ever open to or writable by other accounts, read it and correct it before you start the hub.
 
 ## Re-attach after a link loss
 
