@@ -10061,6 +10061,187 @@ async fn rtt_read_holds_a_split_character_back_only_while_it_can_finish() {
     }
 }
 
+// Raw read gives the written bytes at once, the tail too, text is the
+// lossy text of the same bytes, without raw the tail is held back
+#[tokio::test]
+async fn rtt_read_raw_returns_the_written_bytes_at_once() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let state = rtt_state();
+    let owner = ConnectionCredential::issue();
+    let id = attached_session_id(&state, &owner);
+    let session = id.to_string();
+    subscribe_rtt(&state, &owner, &session, 1);
+    let feed = rtt_feed_of(&state, &owner, id, 1);
+    // NUL, newline, a byte no UTF-8 holds, then an unfinished euro sign
+    let written = [0x00, b'a', 0x0A, 0xFF, 0xE2, 0x82];
+    feed.push(1, 0, &written);
+    let read = json!({"session_id": session, "channel": 1, "from": 0, "max_bytes": 64});
+    let raw = read_rtt_at(
+        &state,
+        &owner,
+        with_members(read.clone(), &json!({"raw": true})),
+    )
+    .await;
+    assert_eq!(raw["data"], base64_of(&written), "{raw}");
+    assert_eq!(raw["next"], 6, "{raw}");
+    assert_eq!(
+        raw["text"],
+        String::from_utf8_lossy(&written).as_ref(),
+        "{raw}"
+    );
+    let plain = read_rtt_at(&state, &owner, read).await;
+    assert_eq!(plain["next"], 4, "{plain}");
+    assert!(plain.get("data").is_none(), "{plain}");
+}
+
+// Without raw (or with raw false) the reply is today's, with no data
+// key, with raw it is the same reply plus data
+#[tokio::test]
+async fn rtt_read_without_raw_has_no_data_key() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let state = rtt_state();
+    let owner = ConnectionCredential::issue();
+    let id = attached_session_id(&state, &owner);
+    let session = id.to_string();
+    subscribe_rtt(&state, &owner, &session, 1);
+    let feed = rtt_feed_of(&state, &owner, id, 1);
+    feed.push(1, 0, b"boot ok\n");
+    let read = json!({"session_id": session, "channel": 1, "from": 0, "max_bytes": 64});
+    let plain = read_rtt_at(&state, &owner, read.clone()).await;
+    let off = read_rtt_at(
+        &state,
+        &owner,
+        with_members(read.clone(), &json!({"raw": false})),
+    )
+    .await;
+    assert_eq!(off, plain);
+    assert!(plain.get("data").is_none(), "{plain}");
+    assert_eq!(plain["text"], "boot ok\n", "{plain}");
+    let mut raw = read_rtt_at(&state, &owner, with_members(read, &json!({"raw": true}))).await;
+    let data = raw.as_object_mut().unwrap().remove("data");
+    assert_eq!(data, Some(json!(base64_of(b"boot ok\n"))));
+    assert_eq!(raw, plain);
+}
+
+// Raw reads from next to next give every byte once, none lost, a split
+// character at a read boundary included, lost is the same with raw
+#[tokio::test]
+async fn rtt_read_raw_from_next_to_next_repeats_and_loses_nothing() {
+    // Window size that puts the euro sign across a boundary
+    const WINDOW: u64 = 7;
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let state = rtt_state();
+    let owner = ConnectionCredential::issue();
+    let id = attached_session_id(&state, &owner);
+    let session = id.to_string();
+    subscribe_rtt(&state, &owner, &session, 1);
+    let feed = rtt_feed_of(&state, &owner, id, 1);
+    let mut written: Vec<u8> = (0..=255).collect();
+    let boundary = usize::try_from(6 * WINDOW).unwrap();
+    written.splice(boundary - 1..boundary - 1, "\u{20ac}".bytes());
+    written.resize(300, b'z');
+    feed.push(1, 0, &written);
+    let mut got = Vec::new();
+    let mut from = 0_u64;
+    loop {
+        let read = json!({"session_id": session, "channel": 1, "from": from,
+            "max_bytes": WINDOW, "raw": true});
+        let reply = read_rtt_at(&state, &owner, read).await;
+        assert_eq!(reply["lost"], 0, "{reply}");
+        let next = reply["next"].as_u64().unwrap();
+        let data = reply["data"].as_str().unwrap();
+        if next == from {
+            assert_eq!(data, "", "{reply}");
+            break;
+        }
+        assert!(next - from <= WINDOW, "{reply}");
+        got.extend_from_slice(
+            &written[usize::try_from(from).unwrap()..usize::try_from(next).unwrap()],
+        );
+        assert_eq!(
+            data,
+            base64_of(&written[usize::try_from(from).unwrap()..usize::try_from(next).unwrap()]),
+            "{reply}"
+        );
+        from = next;
+    }
+    assert_eq!(got, written);
+
+    // Gap of 3 lost bytes: the read after it reports them with and
+    // without raw, and the replies differ only by data
+    let state = rtt_state();
+    let id = attached_session_id(&state, &owner);
+    let session = id.to_string();
+    subscribe_rtt(&state, &owner, &session, 1);
+    let feed = rtt_feed_of(&state, &owner, id, 1);
+    feed.push(1, 0, b"ab");
+    feed.push(1, 3, b"cd");
+    for from in [0, 2] {
+        let read = json!({"session_id": session, "channel": 1, "from": from, "max_bytes": 64});
+        let plain = read_rtt_at(&state, &owner, read.clone()).await;
+        let mut raw = read_rtt_at(&state, &owner, with_members(read, &json!({"raw": true}))).await;
+        let data = raw.as_object_mut().unwrap().remove("data");
+        assert_eq!(raw, plain, "from {from}");
+        let text = plain["text"].as_str().unwrap();
+        assert_eq!(data, Some(json!(base64_of(text.as_bytes()))), "from {from}");
+    }
+    let after = read_rtt_at(
+        &state,
+        &owner,
+        json!({"session_id": session, "channel": 1, "from": 2, "max_bytes": 64, "raw": true}),
+    )
+    .await;
+    assert_eq!(
+        (&after["lost"], &after["next"], &after["data"]),
+        (&json!(3), &json!(7), &json!(base64_of(b"cd")))
+    );
+}
+
+// Raw read with nothing new gives empty data, a raw window stops at an
+// epoch start like a text one and holds only the first epoch's bytes
+#[tokio::test]
+async fn rtt_read_raw_gives_empty_data_when_nothing_is_new_and_stops_at_an_epoch() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let state = rtt_state();
+    let owner = ConnectionCredential::issue();
+    let id = attached_session_id(&state, &owner);
+    let session = id.to_string();
+    subscribe_rtt(&state, &owner, &session, 1);
+    let feed = rtt_feed_of(&state, &owner, id, 1);
+    let read = |from: u64| json!({"session_id": session, "channel": 1, "from": from, "max_bytes": 64, "raw": true});
+    let empty = read_rtt_at(&state, &owner, read(0)).await;
+    assert_eq!((&empty["data"], &empty["next"]), (&json!(""), &json!(0)));
+    feed.push(1, 0, b"ab");
+    feed.push(2, 0, b"cd");
+    let first = read_rtt_at(&state, &owner, read(0)).await;
+    assert_eq!(
+        (&first["data"], &first["next"], &first["stopped"]),
+        (&json!(base64_of(b"ab")), &json!(2), &json!("epoch"))
+    );
+}
+
+// Semihosting read is untouched: raw is an unknown member there, and its
+// replies have no data
+#[tokio::test]
+async fn semihosting_read_refuses_raw_and_never_answers_data() {
+    use opi_protocol::SemihostingStream::Stdout;
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let owner = ConnectionCredential::issue();
+    let (state, id) = semihosting_state(&owner);
+    push_console(&state, id, Stdout, b"a\xff");
+    let read = json!({"session_id": id.to_string(), "from": 0, "max_bytes": 8});
+    for raw in [true, false] {
+        refused_at_once(
+            &state,
+            &owner,
+            "semihosting.read",
+            &with_members(read.clone(), &json!({"raw": raw})),
+        );
+    }
+    let reply = read_console(&state, &owner, read).await;
+    assert!(reply.get("data").is_none(), "{reply}");
+}
+
 // First subscribe after a worker restart attaches on the new worker
 #[tokio::test]
 async fn rtt_subscribe_after_a_worker_restart_attaches() {
@@ -17668,4 +17849,11 @@ fn a_read_that_names_a_halt_holds_all_text_before_it() {
     assert_eq!(reply["read_halt_seq"], halt, "{reply}");
     let text = reply["text"].as_str().unwrap();
     assert!(text.ends_with("last words"), "{reply}");
+    // Raw read tells the same halt
+    let raw = with_members(params.clone(), &json!({"raw": true}));
+    let Err(wait) = session::run_inline(dispatched(&state, &owner, "rtt.read", &raw)) else {
+        panic!("answered with no wait: {raw}")
+    };
+    let raw = answer(wait);
+    assert_eq!(raw["read_halt_seq"], halt, "{raw}");
 }

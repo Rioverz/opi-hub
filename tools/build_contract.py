@@ -1926,11 +1926,15 @@ METHODS: list[tuple] = [
     ("rtt.read", "Read RTT text from the opi-hub ring of a subscribed channel. "
      "from is a byte offset, oldest or latest; the caller keeps next as its "
      "cursor. lost counts bytes between from and the text it will never see. "
-     "Text never spans an epoch start or a gap. An unfinished UTF-8 "
-     "character at the newest byte is held back. wait_ms waits for bytes; "
-     "the wait holds this connection's next request, so read on its own "
-     "connection. stopped tells why it returned. read_halt_seq can come "
-     "without new text, so wait for it with a short wait_ms.",
+     "Text never spans an epoch start or a gap. Without raw, an unfinished "
+     "UTF-8 character at the newest byte is held back. wait_ms waits for "
+     "bytes; the wait holds this connection's next request, so read on its "
+     "own connection. stopped tells why it returned. raw true adds data, "
+     "the bytes of this read as they came: they start after the lost bytes "
+     "and end at next. Restart your decoder when lost is not 0 or epoch "
+     "changed. With raw nothing is held back, so text may show a cut "
+     "character as U+FFFD. read_halt_seq can come without new text, so wait "
+     "for it with a short wait_ms.",
      _sess({"channel": U32,
             "from": {"oneOf": [U64, {"type": "string",
                                      "enum": ["oldest", "latest"]}]},
@@ -1940,7 +1944,8 @@ METHODS: list[tuple] = [
                         "maximum": MAX_RTT_WAIT_MS, "default": 0},
             "idle_ms": {"type": "integer", "minimum": 1,
                         "maximum": MAX_RTT_WAIT_MS,
-                        "description": "at most wait_ms"}},
+                        "description": "at most wait_ms"},
+            "raw": {"type": "boolean", "default": False}},
            ["channel", "from", "max_bytes"], client=False),
      {"type": "object", "additionalProperties": False,
       "required": ["text", "next", "lost", "epoch", "stopped", "attached"],
@@ -1963,7 +1968,8 @@ METHODS: list[tuple] = [
                          "can raise it, but not every one does, so wait until it is "
                          "at least the event_seq of the event in which run_state "
                          "became halted. On a target with more than one core, "
-                         "another core may still write."))}},
+                         "another core may still write.")),
+                     "data": BYTES_B64}},
      ["InvalidParams", "InvalidState"]),
     ("rtt.write", "Write bytes to an RTT down channel of the target "
      "(controller only). channel defaults to 0. One write is one "
@@ -3319,6 +3325,14 @@ def _rpc_fixtures() -> dict[str, dict]:
     fx["res_rtt_read_halt_read"] = {
         "jsonrpc": "2.0", "id": 31,
         "result": {**fx["res_rtt_read"]["result"], "read_halt_seq": 42}}
+    fx["req_rtt_read_raw"] = {
+        "jsonrpc": "2.0", "id": 31, "method": "rtt.read",
+        "params": {**fx["req_rtt_read"]["params"], "raw": True}}
+    # Text and data of the same two bytes, the second is no UTF-8
+    fx["res_rtt_read_raw"] = {
+        "jsonrpc": "2.0", "id": 31,
+        "result": {**fx["res_rtt_read"]["result"], "text": "a\ufffd",
+                   "next": 7, "lost": 3, "data": "Yf8="}}
     fx["err_rtt_read_not_subscribed"] = {
         "jsonrpc": "2.0", "id": 31,
         "error": {"code": -32012,

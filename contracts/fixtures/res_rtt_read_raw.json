@@ -1,0 +1,13 @@
+{
+  "id": 31,
+  "jsonrpc": "2.0",
+  "result": {
+    "attached": true,
+    "data": "Yf8=",
+    "epoch": 1,
+    "lost": 3,
+    "next": 7,
+    "stopped": "idle",
+    "text": "a\ufffd"
+  }
+}

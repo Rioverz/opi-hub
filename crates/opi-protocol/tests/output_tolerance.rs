@@ -58,7 +58,9 @@ const OUTPUTS: &[(&str, Check, &[&str])] = &[
     ]),
     ("probe.temperature", result::<ProbeTemperature>, &["res_probe_temperature"]),
     ("probe.vtref", result::<ProbeVtref>, &["res_probe_vtref"]),
-    ("rtt.read", result::<RttRead>, &["res_rtt_read", "res_rtt_read_halt_read"]),
+    ("rtt.read", result::<RttRead>, &[
+        "res_rtt_read", "res_rtt_read_halt_read", "res_rtt_read_raw",
+    ]),
     ("rtt.subscribe", result::<RttSubscribe>, &["res_rtt_subscribe"]),
     ("rtt.unsubscribe", result::<RttUnsubscribe>, &["res_rtt_unsubscribe"]),
     ("rtt.write", result::<RttWrite>, &["res_rtt_write"]),
@@ -133,6 +135,7 @@ const INPUTS: &[(&str, Check)] = &[
     ("req_probe_temperature", params::<ProbeTemperature>),
     ("req_probe_vtref", params::<ProbeVtref>),
     ("req_rtt_read", params::<RttRead>),
+    ("req_rtt_read_raw", params::<RttRead>),
     ("req_rtt_subscribe", params::<RttSubscribe>),
     ("req_rtt_unsubscribe", params::<RttUnsubscribe>),
     ("req_rtt_write", params::<RttWrite>),
@@ -424,6 +427,26 @@ fn an_unread_count_and_core_state_read_back_as_sent() {
         read.run_state,
         opi_protocol::RunState::Unknown("synthetic".into())
     );
+}
+
+// Raw bytes read back as sent, and a request without raw does not name it
+#[test]
+fn raw_rtt_bytes_read_back_and_raw_false_is_not_written() {
+    let replies = fixtures("res_");
+    for (name, data) in [
+        ("res_rtt_read", None),
+        ("res_rtt_read_raw", Some(vec![0x61, 0xff])),
+    ] {
+        let sent = &replies[name]["result"];
+        let read: <RttRead as Call>::Result = serde_json::from_value(sent.clone()).unwrap();
+        assert_eq!(read.data, data, "{name}");
+        assert_eq!(serde_json::to_value(&read).unwrap(), *sent, "{name}");
+    }
+    let sent = &fixtures("req_")["req_rtt_read_raw"]["params"];
+    let mut asked: <RttRead as Call>::Params = serde_json::from_value(sent.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&asked).unwrap(), *sent);
+    asked.raw = false;
+    assert_eq!(serde_json::to_value(&asked).unwrap().get("raw"), None);
 }
 
 // Halt whose text was all read: number kept, member absent without one

@@ -5036,6 +5036,10 @@
                 "minimum": 1,
                 "type": "integer"
               },
+              "raw": {
+                "default": false,
+                "type": "boolean"
+              },
               "session_id": {
                 "$ref": "#/components/schemas/SessionId"
               },
@@ -5063,6 +5067,11 @@
           "properties": {
             "attached": {
               "type": "boolean"
+            },
+            "data": {
+              "contentEncoding": "base64",
+              "description": "base64-encoded bytes",
+              "type": "string"
             },
             "epoch": {
               "minimum": 0,
@@ -5105,7 +5114,7 @@
           "type": "object"
         }
       },
-      "summary": "Read RTT text from the opi-hub ring of a subscribed channel. from is a byte offset, oldest or latest; the caller keeps next as its cursor. lost counts bytes between from and the text it will never see. Text never spans an epoch start or a gap. An unfinished UTF-8 character at the newest byte is held back. wait_ms waits for bytes; the wait holds this connection's next request, so read on its own connection. stopped tells why it returned. read_halt_seq can come without new text, so wait for it with a short wait_ms."
+      "summary": "Read RTT text from the opi-hub ring of a subscribed channel. from is a byte offset, oldest or latest; the caller keeps next as its cursor. lost counts bytes between from and the text it will never see. Text never spans an epoch start or a gap. Without raw, an unfinished UTF-8 character at the newest byte is held back. wait_ms waits for bytes; the wait holds this connection's next request, so read on its own connection. stopped tells why it returned. raw true adds data, the bytes of this read as they came: they start after the lost bytes and end at next. Restart your decoder when lost is not 0 or epoch changed. With raw nothing is held back, so text may show a cut character as U+FFFD. read_halt_seq can come without new text, so wait for it with a short wait_ms."
     },
     {
       "errors": [

@@ -137,6 +137,9 @@ pub struct RttReadParams {
     pub wait_ms: RttWaitMs,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_ms: Option<NonZeroU32>,
+    /// Bytes as they came, in `data`, with no UTF-8 tail held back
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raw: bool,
 }
 
 /// Where a read starts (byte offset or ring end)
@@ -266,6 +269,14 @@ pub struct RttText {
     /// `event_seq` of the halt whose text was all read (absent until then)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_halt_seq: Option<u64>,
+    /// Bytes of this read as they came, only when `raw` was asked
+    /// (start after the lost bytes, end at `next`)
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::session::optional_base64"
+    )]
+    pub data: Option<Vec<u8>>,
 }
 
 /// `rtt.write` params (channel 0 when absent)
