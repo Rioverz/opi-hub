@@ -103,6 +103,8 @@ struct ReadAsk {
     max_bytes: RttReadLimit,
     wait_ms: RttWaitMs,
     idle_ms: Option<NonZeroU32>,
+    // Window bytes as they came (rtt.read only)
+    raw: bool,
 }
 
 impl ReadAsk {
@@ -128,6 +130,7 @@ pub(super) fn read(
         max_bytes: params.max_bytes,
         wait_ms: params.wait_ms,
         idle_ms: params.idle_ms,
+        raw: params.raw,
     };
     if ask.idle_over_wait() {
         return invalid_params(id, IDLE_OVER_WAIT).into();
@@ -159,6 +162,7 @@ pub(super) fn semihosting_read(
         max_bytes: params.max_bytes,
         wait_ms: params.wait_ms,
         idle_ms: params.idle_ms,
+        raw: false,
     };
     if ask.idle_over_wait() {
         return invalid_params(id, IDLE_OVER_WAIT).into();
@@ -201,6 +205,7 @@ fn wait_on(
         idle: ask
             .idle_ms
             .map(|idle| Duration::from_millis(idle.get().into())),
+        raw: ask.raw,
     }))
 }
 
@@ -216,6 +221,7 @@ pub(super) struct RttWait {
     max: usize,
     wait: Duration,
     idle: Option<Duration>,
+    raw: bool,
 }
 
 impl RttWait {
@@ -238,9 +244,13 @@ impl RttWait {
             }
             // Asked before the text, so the text holds all it promises
             let read_halt = self.read_halt();
-            let (window, full) = self
-                .feed
-                .with_ring(|ring| text_window(ring, self.from, self.max));
+            let (window, full) = self.feed.with_ring(|ring| {
+                if self.raw {
+                    raw_window(ring, self.from, self.max)
+                } else {
+                    text_window(ring, self.from, self.max)
+                }
+            });
             if window.bytes.len() > seen {
                 seen = window.bytes.len();
                 grew = Instant::now();
@@ -334,6 +344,7 @@ impl RttWait {
                     stopped: stopped.into(),
                     attached,
                     read_halt_seq: read_halt,
+                    data: self.raw.then(|| window.bytes.clone()),
                 };
                 RpcResponse::success(self.id.clone(), encoded(&text))
             }
@@ -362,11 +373,18 @@ impl RttWait {
     }
 }
 
+// Window as it came (nothing held back)
+//   return: window and whether it reached max bytes
+fn raw_window(ring: &crate::sessions::RttRing, from: u64, max: usize) -> (RttWindow, bool) {
+    let window = ring.window(from, max);
+    let full = window.bytes.len() >= max;
+    (window, full)
+}
+
 // Window as text (unfinished UTF-8 tail held back while it may complete)
 //   return: window and whether it reached max bytes
 fn text_window(ring: &crate::sessions::RttRing, from: u64, max: usize) -> (RttWindow, bool) {
-    let mut window = ring.window(from, max);
-    let full = window.bytes.len() >= max;
+    let (mut window, full) = raw_window(ring, from, max);
     let held = incomplete_tail(&window.bytes);
     // Full window of one split character goes out replaced (no stall)
     if !window.run_ends && (held < window.bytes.len() || !full) {
