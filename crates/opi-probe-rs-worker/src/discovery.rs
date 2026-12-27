@@ -2,10 +2,16 @@
 use nusb::MaybeFuture;
 use opi_protocol::TargetStateKnowledge::Known;
 use opi_protocol::{HostOs, PROBE_SELECTOR_FLAG, ProbeProtocol, WorkerErrorCode, WorkerReply};
+use probe_rs::probe::blackmagic::BlackMagicProbeFactory;
+use probe_rs::probe::ch347::Ch347Factory;
 use probe_rs::probe::cmsisdap::CmsisDapFactory;
+use probe_rs::probe::ftdi::FtdiProbeFactory;
 use probe_rs::probe::jlink::JLinkFactory;
 use probe_rs::probe::list::{Accessibility, Lister};
 use probe_rs::probe::stlink::StLinkFactory;
+use probe_rs::probe::ti_icdi::IcdiFactory;
+use probe_rs::probe::wlink::WchLinkFactory;
+use probe_rs::probe::xds110::Xds110Factory;
 use probe_rs::probe::{DebugProbeInfo, ProbeTransport, UsbProbeInfo};
 
 use crate::failure::error_text;
@@ -69,6 +75,18 @@ pub(crate) fn probe_protocol(probe: &DebugProbeInfo) -> Option<ProbeProtocol> {
         Some(ProbeProtocol::Stlink)
     } else if probe.is_probe_type::<JLinkFactory>() {
         Some(ProbeProtocol::Jlink)
+    } else if probe.is_probe_type::<BlackMagicProbeFactory>() {
+        Some(ProbeProtocol::Blackmagic)
+    } else if probe.is_probe_type::<Xds110Factory>() {
+        Some(ProbeProtocol::Xds110)
+    } else if probe.is_probe_type::<FtdiProbeFactory>() {
+        Some(ProbeProtocol::Ftdi)
+    } else if probe.is_probe_type::<WchLinkFactory>() {
+        Some(ProbeProtocol::Wlink)
+    } else if probe.is_probe_type::<Ch347Factory>() {
+        Some(ProbeProtocol::Ch347)
+    } else if probe.is_probe_type::<IcdiFactory>() {
+        Some(ProbeProtocol::TiIcdi)
     } else {
         None
     }

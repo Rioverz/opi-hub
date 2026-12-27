@@ -149,25 +149,39 @@ const fn stlink_wait_backoff_ms() -> u64 {
     (STLINK_WAIT_BACKOFF_US * ((1 << STLINK_WAIT_ATTEMPTS) - 1)).div_ceil(1000)
 }
 
-// Longest probe-rs USB transfer of a driver in ms (None: largest)
-const fn transfer_ms(driver: Option<ProbeProtocol>) -> u64 {
+// Longest probe-rs USB transfer of a driver in ms (None: no value)
+const fn known_transfer_ms(driver: ProbeProtocol) -> Option<u64> {
     match driver {
-        Some(ProbeProtocol::CmsisDap) => CMSIS_DAP_USB_TIMEOUT_MS,
-        Some(ProbeProtocol::Stlink) => STLINK_USB_TIMEOUT_MS + stlink_wait_backoff_ms(),
-        Some(ProbeProtocol::Jlink) => JLINK_USB_TIMEOUT_MS,
-        None => {
-            let mut largest = 0;
-            let mut index = 0;
-            while index < ProbeProtocol::ALL.len() {
-                let transfer = transfer_ms(Some(ProbeProtocol::ALL[index]));
-                if transfer > largest {
-                    largest = transfer;
-                }
-                index += 1;
-            }
-            largest
-        }
+        ProbeProtocol::CmsisDap => Some(CMSIS_DAP_USB_TIMEOUT_MS),
+        ProbeProtocol::Stlink => Some(STLINK_USB_TIMEOUT_MS + stlink_wait_backoff_ms()),
+        ProbeProtocol::Jlink => Some(JLINK_USB_TIMEOUT_MS),
+        ProbeProtocol::Blackmagic
+        | ProbeProtocol::Xds110
+        | ProbeProtocol::Ftdi
+        | ProbeProtocol::Wlink
+        | ProbeProtocol::Ch347
+        | ProbeProtocol::TiIcdi => None,
     }
+}
+
+// Known transfer of a driver, else the largest known one
+const fn transfer_ms(driver: Option<ProbeProtocol>) -> u64 {
+    if let Some(driver) = driver
+        && let Some(known) = known_transfer_ms(driver)
+    {
+        return known;
+    }
+    let mut largest = 0;
+    let mut index = 0;
+    while index < ProbeProtocol::ALL.len() {
+        if let Some(known) = known_transfer_ms(ProbeProtocol::ALL[index])
+            && known > largest
+        {
+            largest = known;
+        }
+        index += 1;
+    }
+    largest
 }
 
 // Core class of a driver (halt wait, its transfer, then the margin)
@@ -192,7 +206,7 @@ impl CommandDeadlines {
 
     /// Deadlines of a session whose probe runs on `driver`
     ///
-    /// None is a driver OPI does not name (it gets the largest core)
+    /// A driver OPI has no transfer time for, or none, gets the largest core
     pub const fn for_driver(driver: Option<ProbeProtocol>) -> Self {
         Self {
             core: core_for(driver),

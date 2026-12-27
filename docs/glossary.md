@@ -31,7 +31,8 @@ connection, not to a client program. Closing the connection ends its subscriptio
 ## Hardware
 
 **probe**: the USB debug adapter between the computer and the chip, such as an ST-LINK or a CMSIS-DAP probe.
-Its `kind` is `cmsis_dap`, `stlink`, `jlink` or `other`. A probe serves at most one session at a time on a hub.
+Its `kind` is `cmsis_dap`, `stlink`, `jlink`, `blackmagic`, `xds110`, `ftdi`, `wlink`, `ch347`, `ti_icdi` or `other`.
+A probe serves at most one session at a time on a hub.
 
 **selector**: the opaque string that names one probe, in the form `usb:<vid>:<pid>:<serial or ->:<interface or ->`.
 Clients do not build or split it. It can match more than one probe when the probe reports no serial.

@@ -348,6 +348,34 @@ fn the_capability_names_the_probe_protocol_probe_rs_reports() {
         Some("jlink")
     );
     assert_eq!(
+        capability(probe(&probe_rs::probe::blackmagic::BlackMagicProbeFactory)),
+        Some("blackmagic")
+    );
+    assert_eq!(
+        capability(probe(&probe_rs::probe::xds110::Xds110Factory)),
+        Some("xds110")
+    );
+    assert_eq!(
+        capability(probe(&probe_rs::probe::ftdi::FtdiProbeFactory)),
+        Some("ftdi")
+    );
+    assert_eq!(
+        capability(probe(&probe_rs::probe::wlink::WchLinkFactory)),
+        Some("wlink")
+    );
+    assert_eq!(
+        capability(probe(&probe_rs::probe::ch347::Ch347Factory)),
+        Some("ch347")
+    );
+    assert_eq!(
+        capability(probe(&probe_rs::probe::ti_icdi::IcdiFactory)),
+        Some("ti-icdi")
+    );
+    assert_eq!(
+        capability(probe(&probe_rs::probe::glasgow::GlasgowFactory)),
+        None
+    );
+    assert_eq!(
         crate::discovery::probe_protocol(&probe(&probe_rs::probe::jlink::JLinkFactory)),
         Some(ProbeProtocol::Jlink)
     );

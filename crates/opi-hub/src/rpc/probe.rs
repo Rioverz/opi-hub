@@ -234,11 +234,23 @@ fn probe_rs_voltage(state: &RpcState, probe: &ProbeRecord, since: Instant) -> Op
     )
 }
 
-// Probe kinds probe-rs reads target voltage of (every kind decided)
+// Probe kinds whose target voltage is worth an open (every kind decided)
+// An open can end the debug session of another program
 fn reads_target_voltage(probe: &ProbeRecord) -> bool {
     match probe.protocol() {
+        // probe-rs jlink/mod.rs:1299 and stlink/mod.rs:333
         Some(ProbeProtocol::Jlink | ProbeProtocol::Stlink) => true,
-        Some(ProbeProtocol::CmsisDap) | None => false,
+        // Blackmagic reads one too, but its open changes the reset line
+        Some(
+            ProbeProtocol::Blackmagic
+            | ProbeProtocol::CmsisDap
+            | ProbeProtocol::Xds110
+            | ProbeProtocol::Ftdi
+            | ProbeProtocol::Wlink
+            | ProbeProtocol::Ch347
+            | ProbeProtocol::TiIcdi,
+        )
+        | None => false,
     }
 }
 

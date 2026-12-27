@@ -3660,6 +3660,12 @@ fn probe_identity_matches_the_frozen_schema() {
         ProbeKind::CmsisDap,
         ProbeKind::Stlink,
         ProbeKind::Jlink,
+        ProbeKind::Blackmagic,
+        ProbeKind::Xds110,
+        ProbeKind::Ftdi,
+        ProbeKind::Wlink,
+        ProbeKind::Ch347,
+        ProbeKind::TiIcdi,
         ProbeKind::Other,
     ];
     let schema_kinds = schema_strings(&contract["components"]["schemas"]["ProbeKind"]["enum"]);
@@ -3853,11 +3859,19 @@ fn the_three_probe_methods_list_invalid_params_and_transport_loss() {
 // One capability word per protocol, read back
 #[test]
 fn probe_kinds_and_protocol_words_round_trip() {
-    for (kind, word) in [
+    let kinds = [
+        (ProbeKind::CmsisDap, "cmsis_dap"),
         (ProbeKind::Stlink, "stlink"),
         (ProbeKind::Jlink, "jlink"),
+        (ProbeKind::Blackmagic, "blackmagic"),
+        (ProbeKind::Xds110, "xds110"),
+        (ProbeKind::Ftdi, "ftdi"),
+        (ProbeKind::Wlink, "wlink"),
+        (ProbeKind::Ch347, "ch347"),
+        (ProbeKind::TiIcdi, "ti_icdi"),
         (ProbeKind::Other, "other"),
-    ] {
+    ];
+    for (kind, word) in kinds.clone() {
         assert_eq!(serde_json::to_value(&kind).unwrap(), word);
         assert_eq!(
             serde_json::from_value::<ProbeKind>(serde_json::json!(word)).unwrap(),
@@ -3874,8 +3888,14 @@ fn probe_kinds_and_protocol_words_round_trip() {
         ProbeProtocol::CmsisDap => "cmsis-dap",
         ProbeProtocol::Stlink => "stlink",
         ProbeProtocol::Jlink => "jlink",
+        ProbeProtocol::Blackmagic => "blackmagic",
+        ProbeProtocol::Xds110 => "xds110",
+        ProbeProtocol::Ftdi => "ftdi",
+        ProbeProtocol::Wlink => "wlink",
+        ProbeProtocol::Ch347 => "ch347",
+        ProbeProtocol::TiIcdi => "ti-icdi",
     };
-    assert_eq!(ProbeProtocol::ALL.len(), 3);
+    assert_eq!(ProbeProtocol::ALL.len(), 9);
     for protocol in ProbeProtocol::ALL {
         assert_eq!(protocol.capability(), word_of(protocol));
         assert_eq!(
@@ -3888,6 +3908,12 @@ fn probe_kinds_and_protocol_words_round_trip() {
     }
 
     let contract = frozen_openrpc();
+    let mut words = kinds.map(|(_, word)| word);
+    words.sort_unstable();
+    assert_eq!(
+        schema_strings(&contract["components"]["schemas"]["ProbeKind"]["enum"]),
+        words
+    );
     let kind = &contract["components"]["schemas"]["ProbeKind"];
     let description = kind["description"].as_str().unwrap();
     assert!(
@@ -6259,6 +6285,12 @@ fn each_driver_core_is_the_halt_wait_plus_its_transfer_plus_the_margin() {
         (Some(ProbeProtocol::CmsisDap), 2250),
         (Some(ProbeProtocol::Stlink), 3070),
         (Some(ProbeProtocol::Jlink), 1750),
+        (Some(ProbeProtocol::Blackmagic), 3070),
+        (Some(ProbeProtocol::Xds110), 3070),
+        (Some(ProbeProtocol::Ftdi), 3070),
+        (Some(ProbeProtocol::Wlink), 3070),
+        (Some(ProbeProtocol::Ch347), 3070),
+        (Some(ProbeProtocol::TiIcdi), 3070),
         (None, 3070),
     ];
     for (driver, core_ms) in drivers {
