@@ -21,7 +21,7 @@ pub use client::{
     trust_key_file,
 };
 pub use endpoint::{HUB_URL_VARIABLE, KEY_FILE_VARIABLE, hub_url_from};
-pub use error::{AccessError, ClientError, UnsafeReason, accept_failed_checks, error_reading};
+pub use error::{AccessError, ClientError, accept_failed_checks, error_reading};
 pub use events::{Event, Events};
 pub use fault_status::{FaultCause, FaultStatus};
 pub use session::{ProgramOptions, Session};

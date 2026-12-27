@@ -1,11 +1,11 @@
 //! Call and connect failures
 
 use std::error::Error;
-use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use opi_crash::private::{FolderRefusal, Refusal};
 use opi_identity::Fingerprint;
 use opi_protocol::{
     ErrorAction, ErrorCode, HubStopCause, Lenient, Method, MutationRefusal, RpcErrorData,
@@ -73,11 +73,8 @@ pub enum AccessError {
         source: Arc<io::Error>,
     },
     /// Key file, discovery file or folder on their path not safe
-    #[error(
-        "{} is {reason}, so the client will not use it. Fix its rights, or remove it and start opi-hub again.",
-        path.display()
-    )]
-    Unsafe { path: PathBuf, reason: UnsafeReason },
+    #[error("{0}")]
+    Unsafe(Refusal),
     /// Token refused on both tries
     #[error(
         "opi-hub at {url} did not accept the key from {}. The key may belong to a different hub, or the \
@@ -106,11 +103,12 @@ pub enum AccessError {
     },
     /// Key file named by path, or a folder on its path, not safe
     #[error(
-        "{} is {reason}, so the client will not use it. Copy access.key from the trusted opi-hub host to a private \
+        "{} {}, so the client will not use it. Copy access.key from the trusted opi-hub host to a private \
          file owned by this account, and set OPI_HUB_KEY_FILE to that file.",
-        path.display()
+        .0.path.display(),
+        .0.fact()
     )]
-    NamedUnsafe { path: PathBuf, reason: UnsafeReason },
+    NamedUnsafe(Refusal),
     /// Key file named by path of another account, never read
     #[error(
         "{} belongs to OS account {owner}, so the client cannot trust the opi-hub identity in it and sent nothing. \
@@ -151,14 +149,25 @@ pub enum AccessError {
         presented: Fingerprint,
     },
     /// Saved pins file or its folder cannot be read or written
-    #[error("cannot use the saved opi-hub pins at {}: {source}; the client sent nothing.", path.display())]
+    #[error(
+        "{}",
+        framed(
+            "cannot use the saved opi-hub pins",
+            path,
+            source,
+            "the client sent nothing"
+        )
+    )]
     PinStore {
         path: PathBuf,
         #[source]
         source: Arc<io::Error>,
     },
     /// Certificate given to the trust call cannot give a key
-    #[error("cannot use the certificate at {}: {source}; the client saved nothing.", path.display())]
+    #[error(
+        "{}",
+        framed("cannot use the certificate", path, source, "the client saved nothing")
+    )]
     CertUnusable {
         path: PathBuf,
         #[source]
@@ -166,23 +175,11 @@ pub enum AccessError {
     },
 }
 
-/// Why a file or folder is not safe to trust
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnsafeReason {
-    WritableByOther,
-    ReadableByOther,
-    Link,
-    NotPlainFile,
-}
-
-impl fmt::Display for UnsafeReason {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::WritableByOther => "writable by another account",
-            Self::ReadableByOther => "readable by another account",
-            Self::Link => "a link another account could have made",
-            Self::NotPlainFile => "not a plain file",
-        })
+// Frame of a pins or certificate failure (a refusal names its path)
+fn framed(what: &str, path: &Path, source: &io::Error, outcome: &str) -> String {
+    match source.get_ref().and_then(|inner| inner.downcast_ref()) {
+        Some(FolderRefusal::Refused(refusal)) => format!("{what}, {outcome}: {refusal}"),
+        _ => format!("{what} at {}: {source}; {outcome}.", path.display()),
     }
 }
 

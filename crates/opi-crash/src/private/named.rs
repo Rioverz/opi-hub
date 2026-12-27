@@ -7,8 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{
-    CheckMode, EntryOpen, EntryReason, Facts, FolderRefusal, OWNER_RULES, PrivateFolder, WalkEnd,
-    file_verdict, kind_reason, not_checked, os, owner_name, trusted, volume_verdict,
+    CheckMode, EntryOpen, EntryReason, Facts, FolderRefusal, OWNER_RULES, Place, PrivateFolder,
+    WalkEnd, file_verdict, kind_reason, not_checked, os, refused, trusted, volume_verdict,
 };
 
 /// What the named-file rule found at a credential path
@@ -16,19 +16,19 @@ use super::{
 pub enum NamedFile {
     /// This account owns it, opened read-only and rechecked
     Own(File),
-    /// Another account owns it, never opened (that account name)
-    OtherOwner(String),
+    /// Another account owns it, never opened (its number)
+    OtherOwner(u32),
 }
 
 /// Folders and links of a third account a named-file walk passed
 #[derive(Debug, Default)]
-pub(super) struct Passed(Vec<(PathBuf, u32)>);
+pub(super) struct Passed(Vec<(Place, PathBuf, u32)>);
 
 impl Passed {
     /// Note `owner` at `path` unless the rules trust it
-    pub(super) fn record(&mut self, owner: u32, user: u32, path: &Path) {
+    pub(super) fn record(&mut self, place: Place, owner: u32, user: u32, path: &Path) {
         if !trusted(owner, user, &[]) {
-            self.0.push((path.to_path_buf(), owner));
+            self.0.push((place, path.to_path_buf(), owner));
         }
     }
 }
@@ -47,8 +47,8 @@ pub enum OtherFile {
 pub enum NamedEntry {
     /// This account owns it, opened read-only and rechecked
     Own(File),
-    /// Another account owns it (that account name), opened when asked
-    Other { owner: String, file: Option<File> },
+    /// Another account owns it (its number), opened when asked
+    Other { id: u32, file: Option<File> },
 }
 
 /// A named check with the path spelled and the path walked
@@ -68,7 +68,7 @@ pub struct NamedPath {
 pub fn check_named_file(path: &Path) -> Result<NamedFile, FolderRefusal> {
     Ok(match check_named_path(path, OtherFile::Closed)?.entry {
         NamedEntry::Own(file) => NamedFile::Own(file),
-        NamedEntry::Other { owner, .. } => NamedFile::OtherOwner(owner),
+        NamedEntry::Other { id, .. } => NamedFile::OtherOwner(id),
     })
 }
 
@@ -86,19 +86,21 @@ pub fn check_named_path(path: &Path, other: OtherFile) -> Result<NamedPath, Fold
             resolved,
             name,
         } => (folder, walked, resolved, name),
-        WalkEnd::Folder(_, walked) => return Err(refused(walked, EntryReason::Other)),
+        WalkEnd::Folder(_, walked) => {
+            return Err(refused(Place::Entry, None, walked, EntryReason::Other));
+        }
     };
     if let Some(reason) = volume_verdict(os::keeps_access_lists(&folder)?) {
         let held = shown
             .parent()
             .map_or_else(|| shown.clone(), Path::to_path_buf);
-        return Err(refused(held, reason));
+        return Err(refused(Place::Above, None, held, reason));
     }
     let Some(stat) = os::stat_at(&folder, &name)? else {
         return Err(io::Error::from(io::ErrorKind::NotFound).into());
     };
     if let Some(reason) = file_verdict(&stat) {
-        return Err(refused(shown, reason));
+        return Err(refused(Place::Entry, None, shown, reason));
     }
     passed_verdict(&passed.0, stat.owner, user)?;
     let own = OWNER_RULES.owner_ok(stat.owner, user);
@@ -107,7 +109,7 @@ pub fn check_named_path(path: &Path, other: OtherFile) -> Result<NamedPath, Fold
             walked: shown,
             resolved,
             entry: NamedEntry::Other {
-                owner: owner_name(stat.owner),
+                id: stat.owner,
                 file: None,
             },
         });
@@ -115,13 +117,13 @@ pub fn check_named_path(path: &Path, other: OtherFile) -> Result<NamedPath, Fold
     let file = os::open_entry(&folder, &name, EntryOpen::Read)?;
     let opened = os::facts(&file)?.ok_or_else(not_checked)?;
     if let Some(reason) = reopened_verdict(&stat, &opened) {
-        return Err(refused(shown, reason));
+        return Err(refused(Place::Entry, None, shown, reason));
     }
     let entry = if own {
         NamedEntry::Own(file)
     } else {
         NamedEntry::Other {
-            owner: owner_name(stat.owner),
+            id: stat.owner,
             file: Some(file),
         }
     };
@@ -132,17 +134,25 @@ pub fn check_named_path(path: &Path, other: OtherFile) -> Result<NamedPath, Fold
     })
 }
 
+/// Refusal of a named file that account `owner` owns
+pub fn other_owner_refusal(path: &Path, owner: u32) -> FolderRefusal {
+    refused(Place::Entry, None, path, EntryReason::Owner(owner))
+}
+
 /// Each recorded owner must own the file too, else its path is refused
 pub(crate) fn passed_verdict(
-    passed: &[(PathBuf, u32)],
+    passed: &[(Place, PathBuf, u32)],
     file_owner: u32,
     user: u32,
 ) -> Result<(), FolderRefusal> {
     match passed
         .iter()
-        .find(|(_, owner)| !trusted(*owner, user, &[file_owner]))
+        .find(|(_, _, owner)| !trusted(*owner, user, &[file_owner]))
     {
-        Some((path, owner)) => Err(refused(path.clone(), EntryReason::Owner(*owner))),
+        Some((place, path, owner)) => {
+            let reason = EntryReason::Owner(*owner);
+            Err(refused(*place, None, path, reason))
+        }
         None => Ok(()),
     }
 }
@@ -159,13 +169,5 @@ pub(crate) fn reopened_verdict(stat: &Facts, opened: &Facts) -> Option<EntryReas
         Some(EntryReason::Rights(opened.mode))
     } else {
         None
-    }
-}
-
-fn refused(path: PathBuf, reason: EntryReason) -> FolderRefusal {
-    FolderRefusal::Entry {
-        kind: None,
-        path,
-        reason,
     }
 }
