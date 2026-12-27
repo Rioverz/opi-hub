@@ -31,10 +31,10 @@ use sha2::{Digest, Sha256};
 
 use super::{
     MESSAGE_CUT_MARK, MESSAGE_MAX_CHARS, NO_MAIN_FLASH, OPEN_TIME, OutsideMain, ProbeRsAdapter,
-    WORKSPACE_MANIFEST, attached_reply, classify, detach, erase_range_of, erase_ranges, error_text,
-    fork_revision, listed_state, listing_has_no_bus, main_ranges, open_failure, outside_main,
-    pinned_revision, pinned_version, probe_rs_version, probe_selector, probed, program_options,
-    select_one, stable_selector, usb_listing, watch_access, watchpoint_units,
+    WORKSPACE_MANIFEST, attached_reply, classify, clear_left_watchpoints, detach, erase_range_of,
+    erase_ranges, error_text, fork_revision, listed_state, listing_has_no_bus, main_ranges,
+    open_failure, outside_main, pinned_revision, pinned_version, probe_rs_version, probe_selector,
+    probed, program_options, select_one, stable_selector, usb_listing, watch_access,
 };
 use crate::discovery::usb_probe;
 use crate::failure::{on_other_driver, open_refused};
@@ -478,12 +478,13 @@ fn the_attached_reply_carries_the_serial_counts_and_flash_step() {
         TargetTransport::Swd,
         Some("SERIAL".into()),
         Some(4),
-        2,
+        Some(2),
         Some(32_000),
         None,
         Vec::new(),
         None,
         Vec::new(),
+        None,
         None,
     );
     let WorkerReply::Attached {
@@ -505,17 +506,19 @@ fn the_attached_reply_carries_the_serial_counts_and_flash_step() {
         TargetTransport::Swd,
         None,
         None,
-        0,
         None,
+        None,
+        None,
+        Vec::new(),
         None,
         Vec::new(),
         None,
-        Vec::new(),
         None,
     );
     let WorkerReply::Attached {
         probe_serial,
         hardware_breakpoint_count,
+        watchpoint_count,
         flash_step_ms,
         ..
     } = absent
@@ -524,6 +527,7 @@ fn the_attached_reply_carries_the_serial_counts_and_flash_step() {
     };
     assert_eq!(probe_serial, None);
     assert_eq!(hardware_breakpoint_count, None);
+    assert_eq!(watchpoint_count, None);
     assert_eq!(flash_step_ms, None);
 }
 
@@ -550,12 +554,13 @@ fn the_attached_reply_says_cortex_m_only_for_an_m_profile_core() {
             TargetTransport::Swd,
             None,
             None,
-            0,
+            Some(0),
             None,
             None,
             Vec::new(),
             core_type,
             Vec::new(),
+            None,
             None,
         );
         let WorkerReply::Attached { cortex_m, .. } = reply else {
@@ -2494,10 +2499,102 @@ fn each_watch_condition_maps_to_its_comparator_function() {
     );
 }
 
+// Clear at attach is skipped only on a read 0
+// Failed clear never refuses the attach, it is logged with its reason
 #[test]
-fn a_failed_watchpoint_unit_read_serves_no_watchpoints() {
-    assert_eq!(watchpoint_units(Ok(4)), 4);
-    assert_eq!(watchpoint_units(Err(probe_rs::Error::Timeout)), 0);
+fn watchpoints_left_before_an_attach_are_cleared_unless_the_count_read_0() {
+    let lines = [
+        "opi-probe-rs-worker: attach: probe-rs could not read the watchpoint count or clear the watchpoints, so watchpoints set before this attach may still be set.",
+        "opi-probe-rs-worker: attach: clearing hardware watchpoints failed: no answer",
+    ];
+    for (units, fails, clears, expected) in [
+        (Some(0), true, 0, None),
+        (Some(4), false, 1, None),
+        (Some(4), true, 1, Some(lines)),
+        (None, false, 1, None),
+        (None, true, 1, Some(lines)),
+    ] {
+        let mut calls = 0;
+        let logged = clear_left_watchpoints(units, || {
+            calls += 1;
+            if fails {
+                return Err(std::io::Error::other("no answer"));
+            }
+            Ok(())
+        });
+        let expected = expected.map(|lines| lines.map(str::to_owned));
+        assert_eq!((logged, calls), (expected, clears), "{units:?} {fails}");
+    }
+}
+
+// Attach reply says watchpoints may stay only after a failed clear
+#[test]
+fn the_attached_reply_says_watchpoints_may_stay_after_a_failed_clear() {
+    for (units, fails, stay) in [
+        (Some(4), true, true),
+        (None, true, true),
+        (Some(4), false, false),
+        (Some(0), true, false),
+    ] {
+        let clear_failed = clear_left_watchpoints(units, || {
+            if fails {
+                return Err(std::io::Error::other("no answer"));
+            }
+            Ok(())
+        });
+        let reply = attached_reply(
+            "STM32F072RB",
+            TargetTransport::Swd,
+            None,
+            None,
+            units,
+            None,
+            None,
+            Vec::new(),
+            None,
+            Vec::new(),
+            None,
+            clear_failed.as_ref(),
+        );
+        let WorkerReply::Attached {
+            watchpoints_may_stay,
+            ..
+        } = reply
+        else {
+            panic!("expected Attached, got {reply:?}");
+        };
+        assert_eq!(watchpoints_may_stay, stay, "{units:?} {fails}");
+    }
+}
+
+// Release skips the watchpoint clear only when attach read 0 units
+// A tried clear is one more probe-rs call
+#[test]
+fn a_release_clears_watchpoints_unless_attach_read_0_units() {
+    let release = |watchpoint_units| {
+        let mut adapter = ProbeRsAdapter {
+            session: Some(fake_session("STM32F072RB")),
+            watchpoint_units,
+            ..Default::default()
+        };
+        adapter.take_probe_scopes();
+        adapter.execute(WorkerCommand::Detach);
+        assert_eq!(adapter.watchpoint_units, Some(0));
+        adapter.take_probe_scopes().unwrap()
+    };
+    let [none, some, unread] = [Some(0), Some(2), None].map(release);
+    assert_eq!((some, unread), (none + 1, none + 1));
+}
+
+// Worker flag of a count: true only for a read count above 0
+#[test]
+fn a_count_gives_its_capability_only_when_read_above_0() {
+    let adapter = ProbeRsAdapter::default();
+    for (count, flag) in [(None, false), (Some(0), false), (Some(1), true)] {
+        let told = adapter.capabilities(count, count);
+        assert_eq!(told.hardware_breakpoints, flag, "{count:?}");
+        assert_eq!(told.watchpoints, flag, "{count:?}");
+    }
 }
 
 // probe-rs fork refuses before writing comparator (state known)
@@ -4575,12 +4672,13 @@ fn the_attach_lists_the_cores_non_alias_ram_in_address_order() {
         TargetTransport::Swd,
         None,
         None,
-        0,
+        Some(0),
         None,
         None,
         Vec::new(),
         None,
         regions.clone(),
+        None,
         None,
     );
     let line = serde_json::to_string(&reply).unwrap();
@@ -4872,13 +4970,14 @@ fn the_attached_reply_carries_the_speed_probe_rs_reported() {
             TargetTransport::Swd,
             None,
             None,
-            0,
+            Some(0),
             None,
             None,
             Vec::new(),
             None,
             Vec::new(),
             speed,
+            None,
         )
     };
     for speed in [Some(3900), None] {

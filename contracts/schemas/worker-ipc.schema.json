@@ -772,7 +772,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 22
+          "const": 23
         }
       },
       "required": [
@@ -913,6 +913,9 @@
             "watchpoint_count": {
               "minimum": 0,
               "type": "integer"
+            },
+            "watchpoints_may_stay": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -1873,7 +1876,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 22
+          "const": 23
         }
       },
       "required": [

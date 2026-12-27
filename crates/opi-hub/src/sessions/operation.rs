@@ -288,12 +288,12 @@ impl<W: SessionWorker> SessionHub<W> {
             )),
             WorkerCommand::WatchpointSet { address, .. }
             | WorkerCommand::WatchpointClear { address } => {
+                // Unknown count passes (probe-rs answers)
                 let units = runtime
                     .facts
                     .as_ref()
-                    .and_then(|facts| facts.watchpoint_count)
-                    .unwrap_or(0);
-                if units == 0 {
+                    .map_or(Some(0), |facts| facts.watchpoint_count);
+                if units == Some(0) {
                     return Err(SessionError::CapabilityRefused(
                         CapabilityRefusal::Watchpoints,
                     ));
@@ -307,21 +307,27 @@ impl<W: SessionWorker> SessionHub<W> {
                     }
                     return Ok(Some(OwnedChange::WatchpointClear(*address)));
                 };
-                if !owned && runtime.watchpoints.len() >= units as usize {
+                if let Some(limit) = units
+                    && !owned
+                    && runtime.watchpoints.len() >= limit as usize
+                {
                     return Err(SessionError::WatchpointRefused(
-                        WatchpointRefusal::WatchpointUnitsExhausted { limit: units },
+                        WatchpointRefusal::WatchpointUnitsExhausted { limit },
                     ));
                 }
                 Ok(Some(OwnedChange::WatchpointSet(*address, *access)))
             }
             WorkerCommand::BreakpointSet { address, .. } => {
-                let limit = runtime
+                // Unknown count passes (probe-rs answers)
+                let units = runtime
                     .facts
                     .as_ref()
-                    .and_then(|facts| facts.hardware_breakpoint_count)
-                    .unwrap_or(0);
+                    .map_or(Some(0), |facts| facts.hardware_breakpoint_count);
                 let owned = runtime.breakpoints.len();
-                if !runtime.breakpoints.contains(address) && owned >= limit as usize {
+                if let Some(limit) = units
+                    && !runtime.breakpoints.contains(address)
+                    && owned >= limit as usize
+                {
                     return Err(SessionError::BreakpointRefused(
                         BreakpointRefusal::BreakpointUnitsExhausted { limit },
                     ));
@@ -451,10 +457,7 @@ impl<W: SessionWorker> SessionHub<W> {
         let runtime = self.runtime_mut(session)?;
         // Drain since last tick (cleared once this tick ends)
         let drained = runtime.rtt.drain_finished;
-        let halted = !matches!(
-            runtime.execution,
-            CoreExecution::Running | CoreExecution::LockedUp
-        );
+        let halted = matches!(runtime.execution, CoreExecution::Halted { .. });
         let now = std::time::Instant::now();
         let halted_due = match (halted, halted_poll, runtime.halted_polled_at) {
             (false, ..) => {
@@ -768,7 +771,7 @@ impl<W: SessionWorker> SessionHub<W> {
             CoreExecution::Halted { .. } => CoreExecution::Halted {
                 stop_reason: StopReason::Reset,
             },
-            CoreExecution::Running | CoreExecution::LockedUp => reported,
+            CoreExecution::Running | CoreExecution::LockedUp | CoreExecution::Unknown => reported,
         };
         // Firmware may have run since this reset (hub cannot know)
         runtime.not_run_since_reset = false;

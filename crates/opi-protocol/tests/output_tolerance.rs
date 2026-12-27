@@ -67,7 +67,9 @@ const OUTPUTS: &[(&str, Check, &[&str])] = &[
         "res_session_attach", "res_session_attach_identity_unverified",
         "res_session_attach_core_mismatch",
     ]),
-    ("session.capabilities", result::<SessionCapabilities>, &["res_session_capabilities"]),
+    ("session.capabilities", result::<SessionCapabilities>, &[
+        "res_session_capabilities", "res_session_capabilities_counts_unread",
+    ]),
     ("session.detach", result::<SessionDetach>, &[
         "res_session_detach", "res_session_detach_reattach_failed",
     ]),
@@ -75,6 +77,7 @@ const OUTPUTS: &[(&str, Check, &[&str])] = &[
     ("session.status", result::<GetSessionStatus>, &[
         "res_session_status", "res_session_status_detached", "res_session_status_gdb_door_withheld",
         "res_session_status_gdb_door_withheld_unnamed", "res_session_status_gdb_port_fallback",
+        "res_session_status_unknown",
     ]),
     ("session.subscribe", result::<SessionSubscribe>, &["res_session_subscribe_snapshot"]),
     ("target.list", result::<TargetList>, &["res_target_list"]),
@@ -397,5 +400,28 @@ fn a_new_stop_word_transport_or_channel_mode_is_kept() {
     assert_eq!(
         serde_json::to_value(&channels).unwrap()["channels"][0]["mode"],
         NEW_WORD
+    );
+}
+
+// Unread count and core state keep null and word, a newer word stays
+#[test]
+fn an_unread_count_and_core_state_read_back_as_sent() {
+    let all = fixtures("res_");
+    let sent = &all["res_session_capabilities_counts_unread"]["result"];
+    let read: <SessionCapabilities as Call>::Result = serde_json::from_value(sent.clone()).unwrap();
+    assert_eq!(
+        (read.hardware_breakpoint_count, read.watchpoint_count),
+        (None, None)
+    );
+    assert_eq!(serde_json::to_value(&read).unwrap(), *sent);
+    let mut sent = all["res_session_status_unknown"]["result"].clone();
+    let read: <GetSessionStatus as Call>::Result = serde_json::from_value(sent.clone()).unwrap();
+    assert_eq!(read.run_state, opi_protocol::RunState::NotRead);
+    assert_eq!(serde_json::to_value(&read).unwrap()["run_state"], "unknown");
+    sent["run_state"] = json!("synthetic");
+    let read: <GetSessionStatus as Call>::Result = serde_json::from_value(sent).unwrap();
+    assert_eq!(
+        read.run_state,
+        opi_protocol::RunState::Unknown("synthetic".into())
     );
 }

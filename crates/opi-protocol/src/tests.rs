@@ -1060,7 +1060,14 @@ fn the_contract_carries_none_of_the_values_no_code_produces() {
     let schemas = &openrpc["components"]["schemas"];
     assert_eq!(
         schemas["RunState"]["enum"],
-        serde_json::json!(["detached", "running", "halted", "recovering", "locked_up"])
+        serde_json::json!([
+            "detached",
+            "running",
+            "halted",
+            "recovering",
+            "locked_up",
+            "unknown"
+        ])
     );
     assert_eq!(
         schemas["FlashResult"]["properties"]["outcome"]["enum"],
@@ -4378,6 +4385,7 @@ fn session_enums_hold_the_contracts_words() {
         RunState::Halted,
         RunState::Recovering,
         RunState::LockedUp,
+        RunState::NotRead,
     ];
     assert_eq!(
         wire_names(&run_states),
@@ -6064,6 +6072,27 @@ fn an_attach_without_a_transport_is_automatic_and_an_attached_reply_needs_one() 
     assert!(serde_json::from_value::<ReplyEnvelope>(reply.clone()).is_ok());
     reply["body"].as_object_mut().unwrap().remove("transport");
     assert!(serde_json::from_value::<ReplyEnvelope>(reply).is_err());
+}
+
+// Failed watchpoint clear on attached: fixture round-trips, absent is false
+#[test]
+fn attached_watchpoints_may_stay_round_trips_and_absent_reads_false() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../contracts/fixtures/worker_reply_attached_watchpoints_may_stay.json"
+    ))
+    .unwrap();
+    let mut body = fixture["body"].clone();
+    for stays in [true, false] {
+        if !stays {
+            body.as_object_mut().unwrap().remove("watchpoints_may_stay");
+        }
+        let reply: WorkerReply = serde_json::from_value(body.clone()).unwrap();
+        assert!(
+            matches!(reply, WorkerReply::Attached { watchpoints_may_stay, .. } if watchpoints_may_stay == stays),
+            "{reply:?}"
+        );
+        assert_eq!(serde_json::to_value(&reply).unwrap(), body);
+    }
 }
 
 // Client flash bound: session step idle, short class, recovery, margin

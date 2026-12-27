@@ -47,7 +47,7 @@ pub(crate) fn detach(steps: &mut impl DetachSteps, watchpoints: bool) -> WorkerR
             "opi-probe-rs-worker: detach: clearing hardware breakpoints failed: {failure}"
         ));
     }
-    // Clear only if attach saw units (failed unit reread fails detach)
+    // Clear unless attach read 0 units (failed unit reread fails detach)
     let watchpoints = if watchpoints {
         steps.clear_watchpoints()
     } else {

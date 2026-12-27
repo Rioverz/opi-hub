@@ -40,7 +40,7 @@
       },
       "Capabilities": {
         "additionalProperties": false,
-        "description": "Stable opi-hub capability model. Never leaks probe-rs types. A capability is true only when the resolved target AND probe actually support it.",
+        "description": "Stable opi-hub capability model. Never leaks probe-rs types. A capability is true only when the resolved target AND probe actually support it. `hardware_breakpoint_count` and `watchpoint_count` are null when probe-rs could not read the count; the matching flag is then false. The counts are read at attach and kept for the session.",
         "properties": {
           "attach_under_reset": {
             "type": "boolean"
@@ -54,7 +54,10 @@
           },
           "hardware_breakpoint_count": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "hardware_breakpoints": {
             "type": "boolean"
@@ -77,7 +80,10 @@
           },
           "watchpoint_count": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "watchpoints": {
             "type": "boolean"
@@ -1135,12 +1141,14 @@
         "type": "object"
       },
       "RunState": {
+        "description": "`unknown`: opi-hub has no core state from probe-rs yet, after an attach or recovery whose status read was refused; the next status read, halt or stop replaces it.",
         "enum": [
           "detached",
           "running",
           "halted",
           "recovering",
-          "locked_up"
+          "locked_up",
+          "unknown"
         ],
         "type": "string"
       },
@@ -12694,5 +12702,5 @@
       "message": "Internal JSON-RPC error."
     }
   ],
-  "x-worker-ipc-version": 22
+  "x-worker-ipc-version": 23
 }

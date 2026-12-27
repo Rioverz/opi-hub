@@ -162,7 +162,7 @@ const READ_FAULTS: [(&str, i32, &str); 5] = [
     ),
 ];
 // Run states of a session opi-hub rebuilt after loss
-const REBUILT_STATES: [&str; 3] = ["halted", "running", "locked_up"];
+const REBUILT_STATES: [&str; 4] = ["halted", "running", "locked_up", "unknown"];
 
 // Read fault code and data.code for scenario (none if reads not faulted)
 fn read_fault(scenario: &str) -> Option<(i32, &'static str)> {

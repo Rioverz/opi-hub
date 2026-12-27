@@ -639,7 +639,9 @@ impl Client {
                 .find(|snapshot| snapshot.session_id == self.session)
                 .and_then(|snapshot| match snapshot.execution {
                     CoreExecution::Halted { stop_reason } => Some(stop_reason),
-                    CoreExecution::Running | CoreExecution::LockedUp => None,
+                    CoreExecution::Running | CoreExecution::LockedUp | CoreExecution::Unknown => {
+                        None
+                    }
                 })
         })
     }

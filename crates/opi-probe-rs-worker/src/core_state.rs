@@ -7,7 +7,7 @@ use opi_protocol::{
 use probe_rs::config::{MemoryRegion, Target};
 use probe_rs::{CoreStatus, CoreType, HaltReason, MemoryInterface, Session};
 
-use crate::failure::{CoreCall, classify_call, error, error_text};
+use crate::failure::{CoreCall, chain_message, classify_call, error, error_text};
 use crate::probe_time::probed;
 
 // Find register by architectural name (ASCII case-insensitive, exact)
@@ -150,13 +150,14 @@ pub(crate) fn attached_reply(
     transport: TargetTransport,
     probe_serial: Option<String>,
     hardware_breakpoint_count: Option<u32>,
-    watchpoint_count: u32,
+    watchpoint_count: Option<u32>,
     flash_step_ms: Option<u32>,
     chip_erase_step_ms: Option<u32>,
     erase_all_regions: Vec<EraseRegion>,
     core_type: Option<CoreType>,
     ram_regions: Vec<RamRegion>,
     speed_khz: Option<u32>,
+    clear_failed: Option<&[String; 2]>,
 ) -> WorkerReply {
     WorkerReply::Attached {
         target: target.into(),
@@ -165,7 +166,7 @@ pub(crate) fn attached_reply(
         probe_serial,
         capabilities: None,
         hardware_breakpoint_count,
-        watchpoint_count: Some(watchpoint_count),
+        watchpoint_count,
         max_memory_block_bytes: u32::try_from(MAX_MEMORY_BLOCK_BYTES).ok(),
         flash_step_ms,
         chip_erase_step_ms,
@@ -173,6 +174,7 @@ pub(crate) fn attached_reply(
         ram_regions,
         speed_khz,
         core_mismatch: None,
+        watchpoints_may_stay: clear_failed.is_some(),
     }
 }
 // Core types an Arm CPUID part number can be, None for an unknown part
@@ -226,9 +228,28 @@ pub(crate) fn ram_regions(target: &Target) -> Vec<RamRegion> {
     regions
 }
 
-// Watchpoint units (unreadable count gives 0, attach not failed)
-pub(crate) fn watchpoint_units(read: Result<u32, probe_rs::Error>) -> u32 {
-    read.unwrap_or(0)
+// Old watchpoints may stay (clear failed)
+const WATCHPOINTS_MAY_STAY: &str = "opi-probe-rs-worker: attach: probe-rs could not read the watchpoint count or clear the watchpoints, so watchpoints set before this attach may still be set.";
+
+/// Clear watchpoints an earlier worker left, at attach
+///
+///   units: None when the count could not be read (clear still tried)
+///   return: two log lines when the clear failed, the attach goes on
+pub(crate) fn clear_left_watchpoints<E: std::error::Error + 'static>(
+    units: Option<u32>,
+    clear: impl FnOnce() -> Result<(), E>,
+) -> Option<[String; 2]> {
+    if units == Some(0) {
+        return None;
+    }
+    let failure = clear().err()?;
+    Some([
+        WATCHPOINTS_MAY_STAY.to_owned(),
+        format!(
+            "opi-probe-rs-worker: attach: clearing hardware watchpoints failed: {}",
+            chain_message(&failure)
+        ),
+    ])
 }
 
 pub(crate) fn watch_access(access: WatchAccess) -> probe_rs::WatchpointAccess {

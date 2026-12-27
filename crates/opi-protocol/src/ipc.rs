@@ -631,6 +631,9 @@ pub enum WorkerReply {
         /// Core of named target and part of chip, only when they differ
         #[serde(default, skip_serializing_if = "Option::is_none")]
         core_mismatch: Option<String>,
+        /// Clear of watchpoints an earlier worker left failed
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        watchpoints_may_stay: bool,
     },
     /// Core state before release and as left
     ///

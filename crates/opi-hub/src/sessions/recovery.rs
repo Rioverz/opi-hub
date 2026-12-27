@@ -218,7 +218,7 @@ fn verify_reattach(
             opened: probe_serial,
         });
     }
-    // Require attach facts again exactly
+    // Require attach facts again exactly (but a count one side did not read)
     // Transport diff has own reason, other diff is capability mismatch
     if let (Some(expected), Some(reported)) = (facts, reported) {
         if reported.transport != expected.transport {
@@ -232,8 +232,7 @@ fn verify_reattach(
             speed_khz: expected.speed_khz,
             ..reported.clone()
         };
-        let equal = compared == *expected;
-        if !equal {
+        if compared.with_unread_counts_of(expected) != *expected {
             return Err(ReattachFailure::CapabilityMismatch {
                 expected: Box::new(expected.clone()),
                 reported: Box::new(reported),
@@ -571,6 +570,13 @@ impl<W: SessionWorker> SessionHub<W> {
         withheld: Option<GdbDoorWithheld>,
     ) -> Result<(Option<ReattachFailure>, Option<u64>), SessionError> {
         let replacement_generation = replacement.generation();
+        let watchpoints_may_stay = matches!(
+            reattach,
+            Some(Ok(WorkerReply::Attached {
+                watchpoints_may_stay: true,
+                ..
+            }))
+        );
         let verified = {
             let runtime = self.runtime_mut(session)?;
             runtime.generation = runtime
@@ -628,8 +634,6 @@ impl<W: SessionWorker> SessionHub<W> {
         // Set core state from the hot re-attach or status
         // Lost flash leaves halt reason unknown (probe-rs may reset first)
         if state == SessionState::Connected {
-            let attached =
-                CoreExecution::after_attach(without_reset(runtime.attach.clone()).as_ref());
             let reported = reported.map(|reported| {
                 if after_flash {
                     reported.halted_for(StopReason::Unknown)
@@ -638,11 +642,11 @@ impl<W: SessionWorker> SessionHub<W> {
                 }
             });
             runtime.execution =
-                reported.map_or(attached, |reported| attached.after_status(reported));
+                CoreExecution::attached(without_reset(runtime.attach.clone()).as_ref(), reported);
             // Lost command may have run the core (hub cannot know)
             runtime.not_run_since_reset = false;
         }
-        // Reset poll and RTT run, clear comparators the new attach dropped
+        // Reset poll and RTT run
         runtime.poll_due = false;
         runtime.rtt.end_run();
         // An attach under reset starts a new run (its exit is not kept)
@@ -656,7 +660,11 @@ impl<W: SessionWorker> SessionHub<W> {
         if under_reset && let Some(console) = runtime.semihosting.as_mut() {
             console.exit = None;
         }
-        runtime.watchpoints.clear();
+        // Forget comparators the new attach dropped
+        // Kept after a failed clear, so a client can still clear its own
+        if !watchpoints_may_stay {
+            runtime.watchpoints.clear();
+        }
         runtime.breakpoints.clear();
         // Door recorded last, so the one state change carries it
         let recorded = door
