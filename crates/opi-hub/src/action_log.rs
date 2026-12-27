@@ -3,7 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt::{self, Debug};
 use std::fs::File;
-use std::io::{self, Write as _};
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -757,6 +757,7 @@ impl Shared {
 // Writer thread, one batch at a time until ended and empty
 fn run(shared: &Shared, folder: &PrivateFolder, settings: &Settings) {
     let mut failing = None;
+    let mut torn = None;
     loop {
         let (batch, dropped) = {
             let mut state = shared.lock();
@@ -786,6 +787,7 @@ fn run(shared: &Shared, folder: &PrivateFolder, settings: &Settings) {
             settings.kept_files,
             batch,
             &mut failing,
+            &mut torn,
         );
         if let Some(dropped) = dropped {
             fold_dropped(shared, &mut failing, dropped);
@@ -803,6 +805,7 @@ fn write_batch(
     kept: u32,
     batch: VecDeque<(u64, ActionLine)>,
     failing: &mut Option<Failing>,
+    torn: &mut Option<u64>,
 ) {
     let total = batch.len();
     let mut file = None;
@@ -815,7 +818,10 @@ fn write_batch(
             );
         }
         text.push_str(&line.rendered(at_ms));
-        if let Err(error) = write_line(folder, &mut file, &text, cap_bytes, kept) {
+        if let Err(error) = write_line(folder, &mut file, &text, cap_bytes, kept, torn) {
+            drop(file);
+            // Tried again before the next write when it fails here
+            let _ = cut_torn(folder, torn);
             let left = (total - written) as u64;
             let run = failing.get_or_insert_with(|| {
                 shared.warn(&format!(
@@ -845,6 +851,25 @@ fn fold_dropped(shared: &Shared, failing: &mut Option<Failing>, dropped: Failing
     }
 }
 
+// Cut the live file back to its length before a write that failed
+fn cut_torn(folder: &PrivateFolder, torn: &mut Option<u64>) -> io::Result<()> {
+    if let Some(whole) = *torn {
+        // The append open may not cut on Windows
+        let file = folder.open_entry(ACTION_LOG_FILE, EntryOpen::Write)?;
+        if file.metadata()?.len() > whole {
+            file.set_len(whole)?;
+        }
+        *torn = None;
+    }
+    Ok(())
+}
+
+// Append text, a failed write keeps the length from before it
+fn append(file: &mut impl Write, whole: u64, text: &str, torn: &mut Option<u64>) -> io::Result<()> {
+    file.write_all(text.as_bytes())
+        .inspect_err(|_| *torn = Some(whole))
+}
+
 // Append text, first shifting previous files up and a full file to .1
 fn write_line(
     folder: &PrivateFolder,
@@ -852,7 +877,9 @@ fn write_line(
     text: &str,
     cap_bytes: u64,
     kept: u32,
+    torn: &mut Option<u64>,
 ) -> io::Result<()> {
+    cut_torn(folder, torn)?;
     let open = match file {
         Some(open) => open,
         None => file.insert(folder.open_entry(ACTION_LOG_FILE, EntryOpen::Append)?),
@@ -864,10 +891,11 @@ fn write_line(
         shift_previous(folder, kept)?;
         let open = file.insert(folder.open_entry(ACTION_LOG_FILE, EntryOpen::Append)?);
         let rotated = ActionLine::new(Event::Rotated, Outcome::Done).reason(Reason::Previous);
-        open.write_all(rotated.rendered(unix_time_ms()).as_bytes())?;
-        return open.write_all(text.as_bytes());
+        let rotated = rotated.rendered(unix_time_ms());
+        append(open, 0, &rotated, torn)?;
+        return append(open, rotated.len() as u64, text, torn);
     }
-    open.write_all(text.as_bytes())
+    append(open, size, text, torn)
 }
 
 // Previous file name n (1 newest)

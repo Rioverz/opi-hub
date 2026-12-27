@@ -19966,7 +19966,8 @@ async fn a_second_interrupt_during_the_stop_is_logged_and_changes_nothing() {
     ))
     .await;
     hub.interrupt();
-    hub.logged("stop: Ctrl-C again; the stop goes on").await;
+    hub.logged("stop: another stop signal; the stop goes on")
+        .await;
     assert!(!hub.signals_closed());
     gate_file(&gate, &pid, "done");
     let flashed = reply(&mut owner).await;

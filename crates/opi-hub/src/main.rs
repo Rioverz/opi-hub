@@ -256,7 +256,7 @@ fn listen<S: StopSignal>(
     });
 }
 
-// SIGINT and SIGTERM or Ctrl-C and Ctrl-Break and console close
+// SIGINT, SIGTERM and SIGHUP or Ctrl-C and Ctrl-Break and console close
 // Kept registered so Windows never ends the process
 fn interrupts() -> tokio::sync::mpsc::Receiver<()> {
     let (sender, signals) = tokio::sync::mpsc::channel(1);
@@ -264,7 +264,11 @@ fn interrupts() -> tokio::sync::mpsc::Receiver<()> {
     {
         use tokio::signal::unix::{SignalKind, signal};
         listen("SIGINT", signal(SignalKind::interrupt()), sender.clone());
-        listen("SIGTERM", signal(SignalKind::terminate()), sender);
+        listen("SIGTERM", signal(SignalKind::terminate()), sender.clone());
+        // Listening would end the ignore a hub started with nohup asked for
+        if !ignored(SignalKind::hangup()) {
+            listen("SIGHUP", signal(SignalKind::hangup()), sender);
+        }
     }
     #[cfg(windows)]
     {
@@ -274,6 +278,21 @@ fn interrupts() -> tokio::sync::mpsc::Receiver<()> {
         listen("console close", ctrl_close(), sender);
     }
     signals
+}
+
+// Whether this process ignores a signal (true when /proc does not tell)
+#[cfg(unix)]
+fn ignored(signal: tokio::signal::unix::SignalKind) -> bool {
+    let bit = 1_u64 << (signal.as_raw_value() - 1);
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            let mask = status
+                .lines()
+                .find_map(|line| line.strip_prefix("SigIgn:"))?;
+            u64::from_str_radix(mask.trim(), 16).ok()
+        })
+        .is_none_or(|mask| mask & bit != 0)
 }
 
 // Failed start line (error text, as load_catalog prints)

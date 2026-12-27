@@ -115,6 +115,72 @@ fn a_sigterm_stop_writes_a_signal_hub_stop_line_in_the_state_folder() {
     assert_eq!(stops[0]["authority"], "signal", "{actions}");
 }
 
+// Built opi-hub that got a SIGHUP, started by env with this SIGHUP rule
+// Its pid comes from hub.status
+#[cfg(target_os = "linux")]
+async fn hung_up_hub(rule: &str) -> (opi_spawn::RunningHub, std::path::PathBuf, TestHome) {
+    use std::ffi::OsStr;
+
+    use common::{ENDPOINT_ARGS, HUB, HubTargets};
+
+    let test = TestHome::create();
+    let data_dir = test.path("hang-up");
+    let targets = HubTargets::under(&data_dir);
+    let environment = [
+        ("OPI_HUB_DATA_DIR", data_dir.as_os_str()),
+        targets.environment(),
+    ];
+    let mut args = vec![OsStr::new(rule), OsStr::new(HUB)];
+    args.extend(ENDPOINT_ARGS.map(OsStr::new));
+    let hub = opi_spawn::start_hub("env".into(), &args, &environment).unwrap();
+    let mut socket = dial_hub(&data_dir, &recorded_endpoint(&data_dir)).await;
+    let status = reply_to(&mut socket, 1, "hub.status", None).await;
+    drop(socket);
+    let pid = status["result"]["pid"].as_u64().unwrap();
+    opi_spawn::signal_pid(u32::try_from(pid).unwrap(), "HUP").unwrap();
+    (hub, data_dir, test)
+}
+
+// Stop signals the hub log names, in order
+#[cfg(target_os = "linux")]
+fn signals_logged(data_dir: &Path) -> Vec<String> {
+    hub_log(data_dir)
+        .lines()
+        .filter_map(|line| Some(line.split_once(" opi-hub: stop signal: ")?.1.to_owned()))
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_sighup_stops_the_hub_in_order_and_logs_the_signal() {
+    let (mut hub, data_dir, _test) = hung_up_hub("--default-signal=HUP").await;
+    let code = hub.wait_by(HubBounds::FROZEN.stop_bound() + DIAL_WAIT);
+    assert_eq!(code.unwrap(), Some(0));
+    for name in ["endpoint.json", "hub.lock", "operator.token"] {
+        assert!(!data_dir.join(name).exists(), "{name} left after the stop");
+    }
+    assert_eq!(signals_logged(&data_dir), ["SIGHUP"]);
+    let log = hub_log(&data_dir);
+    assert!(log.trim_end().ends_with(" opi-hub: stopped"), "{log}");
+    let actions = std::fs::read_to_string(data_dir.join("actions.jsonl")).unwrap();
+    let stops = actions.matches(r#""event":"hub_stop""#).count();
+    assert_eq!(stops, 1, "{actions}");
+}
+
+// Started as nohup does: SIGHUP changes nothing, SIGTERM still stops it
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_ignored_sighup_at_start_stays_ignored() {
+    let (hub, data_dir, _test) = hung_up_hub("--ignore-signal=HUP").await;
+    let endpoint = recorded_endpoint(&data_dir);
+    let mut socket = dial_hub(&data_dir, &endpoint).await;
+    let status = reply_to(&mut socket, 1, "hub.status", None).await;
+    assert_eq!(status["result"]["endpoint"], endpoint.as_str(), "{status}");
+    drop(socket);
+    common::stop_hub(hub);
+    assert_eq!(signals_logged(&data_dir), ["SIGTERM"]);
+}
+
 // Record, start log and hub.status give one wss URL, plain gets no reply
 #[tokio::test]
 async fn the_built_hub_prints_wss_and_refuses_a_plain_dial() {

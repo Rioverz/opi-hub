@@ -459,7 +459,7 @@ impl HubServerTask {
             tokio::select! {
                 () = &mut stop => return,
                 Some(()) = signals.recv() => {
-                    crate::lifecycle::hub_log("stop: Ctrl-C again; the stop goes on");
+                    crate::lifecycle::hub_log("stop: another stop signal; the stop goes on");
                 }
             }
         }

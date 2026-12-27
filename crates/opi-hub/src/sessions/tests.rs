@@ -8226,8 +8226,8 @@ fn tick(hub: &mut TestHub<ScriptedDiscoverySource, ScriptedWorkerFactory>, sessi
     test_driver::poll_tick(&mut *hub, session).unwrap();
 }
 
-// Tick: Status, then one rtt_poll per subscribed channel lowest first,
-// within the tick budget, none without a subscriber
+// Tick: Status, then one rtt_poll per subscribed channel within the
+// tick budget, a channel later each tick, none without a subscriber
 #[test]
 fn a_tick_drains_each_subscribed_channel_after_status_within_its_budget() {
     let mut hub = test_hub(vec![probe("a", Some("A"))]);
@@ -8258,15 +8258,21 @@ fn a_tick_drains_each_subscribed_channel_after_status_within_its_budget() {
         read_rtt(&mut hub, session, &owner, 1, 0),
         (b"world".to_vec(), 0, 1)
     );
-    // Channel 0 takes the whole budget, channel 1 waits a tick
+    // Channel 1 comes first now, channel 0 takes the rest of the budget
     let long = vec![b'x'; RTT_DRAIN_BYTES_PER_TICK + 100];
     target_writes(&hub, 0, &long);
     target_writes(&hub, 1, b"!");
     let from = sent_count(&hub);
     tick(&mut hub, session);
     let sent = sent_since(&hub, from);
-    assert_eq!(sent.len(), 2, "{sent:?}");
-    assert_eq!(polled(&sent[1]), (0, RTT_DRAIN_BYTES_PER_TICK));
+    let polls: Vec<_> = sent[1..].iter().map(polled).collect();
+    assert_eq!(
+        polls,
+        [
+            (1, RTT_DRAIN_BYTES_PER_TICK),
+            (0, RTT_DRAIN_BYTES_PER_TICK - 1)
+        ]
+    );
     let from = sent_count(&hub);
     tick(&mut hub, session);
     let sent = sent_since(&hub, from);
@@ -8275,7 +8281,7 @@ fn a_tick_drains_each_subscribed_channel_after_status_within_its_budget() {
         polls,
         [
             (0, RTT_DRAIN_BYTES_PER_TICK),
-            (1, RTT_DRAIN_BYTES_PER_TICK - 100)
+            (1, RTT_DRAIN_BYTES_PER_TICK - 101)
         ]
     );
     let (bytes, _, _) = read_rtt(&mut hub, session, &owner, 0, 5);
@@ -8291,6 +8297,39 @@ fn a_tick_drains_each_subscribed_channel_after_status_within_its_budget() {
     let from = sent_count(&hub);
     tick(&mut hub, session);
     assert_eq!(sent_since(&hub, from), [WorkerCommand::Status]);
+}
+
+// Channel 0 fills every drain: channel 1 is read by the second one
+// Tick and back-to-back drains take turns, each within the budget
+#[test]
+fn a_full_channel_zero_does_not_starve_channel_one() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = rtt_session(&mut hub, &owner);
+    subscribe_ram(&mut hub, session, &owner, 0);
+    subscribe_ram(&mut hub, session, &owner, 1);
+    let (mut zero, mut one) = (0, 0);
+    for drain in 1..=6 {
+        target_writes(&hub, 0, &[b'x'; RTT_DRAIN_BYTES_PER_TICK]);
+        if drain % 2 == 1 {
+            target_writes(&hub, 1, b"one");
+            tick(&mut hub, session);
+        } else {
+            assert_eq!(next_drain(&mut hub, session), NextDrain::Ran);
+        }
+        let from_zero = read_rtt(&mut hub, session, &owner, 0, zero).0;
+        let from_one = read_rtt(&mut hub, session, &owner, 1, one).0;
+        assert_eq!(
+            from_zero.len() + from_one.len(),
+            RTT_DRAIN_BYTES_PER_TICK,
+            "drain {drain}"
+        );
+        if drain % 2 == 0 {
+            assert_eq!(from_one, b"one", "drain {drain}");
+        }
+        zero += from_zero.len() as u64;
+        one += from_one.len() as u64;
+    }
 }
 
 // Disconnect of the last subscriber ends the drain
@@ -8517,7 +8556,8 @@ fn a_poll_refusal_drops_the_handle_only_when_it_says_the_block_is_gone() {
             );
         } else {
             let polls: Vec<_> = sent[1..].iter().map(|poll| polled(poll).0).collect();
-            assert_eq!(polls, [0, 1], "{code:?}");
+            // Channel 0 came first last tick
+            assert_eq!(polls, [1, 0], "{code:?}");
         }
     }
 }
@@ -12968,16 +13008,16 @@ fn a_rebuild_between_exact_tries_ends_the_subscribe() {
     assert!(!hub.lock().unwrap().rtt_subscribed(session));
 }
 
-// A program naming a new block between tries: next try goes there,
-// the RAM scan still comes at the wait end of the first try
+// A program naming a new block between tries: next try goes there and
+// starts the wait anew, the RAM scan comes at its end
 #[test]
-fn a_program_between_exact_tries_moves_the_next_try_and_keeps_the_wait_end() {
+fn a_program_between_exact_tries_moves_the_next_try_and_starts_the_wait_anew() {
     let owner = ConnectionCredential::issue();
     let (hub, script, session) = shared_flashed_session(&owner, u32::MAX);
     let from = script.commands().len();
-    let started = Instant::now();
     let finished = subscribe_on_thread(&hub, session, &owner);
     until_attaches(&script, 2);
+    let programmed = Instant::now();
     program_with_block(
         &*hub,
         &script,
@@ -12988,7 +13028,7 @@ fn a_program_between_exact_tries_moves_the_next_try_and_keeps_the_wait_end() {
     )
     .unwrap();
     finished.recv_timeout(run_bound()).unwrap().unwrap();
-    let ended = started.elapsed();
+    let ended = programmed.elapsed();
     let scans = attach_scans(&script.commands()[from..]);
     assert_eq!(scans[..2], [exact(ELF_BLOCK), exact(ELF_BLOCK)]);
     assert_eq!(scans.last(), Some(&first_step()));
@@ -12998,9 +13038,10 @@ fn a_program_between_exact_tries_moves_the_next_try_and_keeps_the_wait_end() {
         moved.iter().all(|scan| *scan == exact(NEW_BLOCK)),
         "{scans:?}"
     );
-    // Edge from the first try: well before a wait restarted at the program
+    // A whole wait from the next try, which comes one interval later at most
+    let wait = HubBounds::rtt_exact_wait();
     assert!(
-        ended < HubBounds::rtt_exact_wait() + RTT_REATTACH_INTERVAL / 2,
+        (wait..wait + RTT_REATTACH_INTERVAL * 3 / 2).contains(&ended),
         "{ended:?}"
     );
 }
