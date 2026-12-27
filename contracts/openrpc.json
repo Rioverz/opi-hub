@@ -944,6 +944,12 @@
           "cmsis_dap",
           "stlink",
           "jlink",
+          "blackmagic",
+          "xds110",
+          "ftdi",
+          "wlink",
+          "ch347",
+          "ti_icdi",
           "other"
         ],
         "type": "string"

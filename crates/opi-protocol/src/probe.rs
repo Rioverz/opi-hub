@@ -105,6 +105,12 @@ pub enum ProbeKind {
     CmsisDap,
     Stlink,
     Jlink,
+    Blackmagic,
+    Xds110,
+    Ftdi,
+    Wlink,
+    Ch347,
+    TiIcdi,
     /// Kind this contract version does not name
     ///
     /// A later version may name it, so a probe may move to a named kind
@@ -121,14 +127,26 @@ pub enum ProbeProtocol {
     CmsisDap,
     Stlink,
     Jlink,
+    Blackmagic,
+    Xds110,
+    Ftdi,
+    Wlink,
+    Ch347,
+    TiIcdi,
 }
 
 impl ProbeProtocol {
     /// Every protocol, read by `from_capability`
-    pub const ALL: [ProbeProtocol; 3] = [
+    pub const ALL: [ProbeProtocol; 9] = [
         ProbeProtocol::CmsisDap,
         ProbeProtocol::Stlink,
         ProbeProtocol::Jlink,
+        ProbeProtocol::Blackmagic,
+        ProbeProtocol::Xds110,
+        ProbeProtocol::Ftdi,
+        ProbeProtocol::Wlink,
+        ProbeProtocol::Ch347,
+        ProbeProtocol::TiIcdi,
     ];
 
     /// Capability word of this protocol
@@ -137,6 +155,12 @@ impl ProbeProtocol {
             ProbeProtocol::CmsisDap => "cmsis-dap",
             ProbeProtocol::Stlink => "stlink",
             ProbeProtocol::Jlink => "jlink",
+            ProbeProtocol::Blackmagic => "blackmagic",
+            ProbeProtocol::Xds110 => "xds110",
+            ProbeProtocol::Ftdi => "ftdi",
+            ProbeProtocol::Wlink => "wlink",
+            ProbeProtocol::Ch347 => "ch347",
+            ProbeProtocol::TiIcdi => "ti-icdi",
         }
     }
 

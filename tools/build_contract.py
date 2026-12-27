@@ -247,7 +247,8 @@ SCHEMAS_DEFS: dict[str, dict] = {
     "SessionId": SESSION_ID,
     # Identity and Discovery
     "ProbeKind": {
-        "type": "string", "enum": ["cmsis_dap", "stlink", "jlink", "other"],
+        "type": "string", "enum": ["cmsis_dap", "stlink", "jlink", "blackmagic", "xds110",
+                                   "ftdi", "wlink", "ch347", "ti_icdi", "other"],
         "description": "`other`: none of the kinds this contract version names; a "
                        "later version may name it, so a probe may move from `other` "
                        "to a named kind and a client must not treat `other` as a "

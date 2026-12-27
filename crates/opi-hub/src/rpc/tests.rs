@@ -5310,6 +5310,12 @@ fn probe_list_names_each_probe_by_its_kind() {
         ScriptedDiscoverySource::probes(vec![
             kind_record("dap", "K", &["cmsis-dap"]),
             kind_record("st", "K", &["stlink"]),
+            kind_record("blackmagic", "K", &["blackmagic"]),
+            kind_record("xds110", "K", &["xds110"]),
+            kind_record("ftdi", "K", &["ftdi"]),
+            kind_record("wlink", "K", &["wlink"]),
+            kind_record("ch347", "K", &["ch347"]),
+            kind_record("tiicdi", "K", &["ti-icdi"]),
             kind_record("none", "K", &[]),
         ]),
     );
@@ -5325,6 +5331,12 @@ fn probe_list_names_each_probe_by_its_kind() {
         vec![
             json!(["dap", "cmsis_dap"]),
             json!(["st", "stlink"]),
+            json!(["blackmagic", "blackmagic"]),
+            json!(["xds110", "xds110"]),
+            json!(["ftdi", "ftdi"]),
+            json!(["wlink", "wlink"]),
+            json!(["ch347", "ch347"]),
+            json!(["tiicdi", "ti_icdi"]),
             json!(["none", "other"]),
         ]
     );
@@ -5338,6 +5350,7 @@ fn a_session_status_names_the_kind_of_its_probe() {
         ("stlink", vec!["stlink"]),
         ("cmsis_dap", vec!["cmsis-dap"]),
         ("jlink", vec!["jlink"]),
+        ("ti_icdi", vec!["ti-icdi"]),
         ("other", vec![]),
     ] {
         let state = RpcState::with_discovery(
@@ -13190,7 +13203,13 @@ fn vtref_reads_an_unheld_jlink_or_stlink_through_the_source() {
 
 #[test]
 fn vtref_of_a_cmsis_dap_or_unknown_protocol_probe_starts_no_read() {
-    for words in [&["swd", "cmsis-dap"][..], &["swd"], &[]] {
+    for words in [
+        &["swd", "cmsis-dap"][..],
+        &["swd", "blackmagic"],
+        &["swd", "xds110"],
+        &["swd"],
+        &[],
+    ] {
         let source = voltage_source(words, Ok(Some(3300)));
         let state = discovering_state(shipped_catalog(), source.clone());
         assert!(vtref_mv(&state, "v").is_null(), "{words:?}");

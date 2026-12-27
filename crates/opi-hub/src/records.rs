@@ -37,6 +37,12 @@ impl ProbeRecord {
             Some(ProbeProtocol::CmsisDap) => ProbeKind::CmsisDap,
             Some(ProbeProtocol::Stlink) => ProbeKind::Stlink,
             Some(ProbeProtocol::Jlink) => ProbeKind::Jlink,
+            Some(ProbeProtocol::Blackmagic) => ProbeKind::Blackmagic,
+            Some(ProbeProtocol::Xds110) => ProbeKind::Xds110,
+            Some(ProbeProtocol::Ftdi) => ProbeKind::Ftdi,
+            Some(ProbeProtocol::Wlink) => ProbeKind::Wlink,
+            Some(ProbeProtocol::Ch347) => ProbeKind::Ch347,
+            Some(ProbeProtocol::TiIcdi) => ProbeKind::TiIcdi,
             None => ProbeKind::Other,
         }
     }
