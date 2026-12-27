@@ -131,3 +131,100 @@ fn a_full_erase_needs_authorization_and_names_the_regions_it_failed_on() {
     assert!(message.contains("0x08000000..0x08020000"), "{message}");
     assert!(!message.contains("whole chip erased"), "{message}");
 }
+
+/// Flash algorithm name prefix of the `STM32G47x` targets
+const G47X_ALGORITHM: &str = "stm32g47x-8x_";
+
+/// Main flash of a 256 KB `STM32G47x`: bank 1 only
+const G47X_256KB_BANK_1: std::ops::Range<u64> = 0x0800_0000..0x0804_0000;
+
+/// Every 256 KB `STM32G47x` variant of the registry
+const G47X_256KB_VARIANTS: [&str; 17] = [
+    "STM32G471CC",
+    "STM32G471MC",
+    "STM32G471QC",
+    "STM32G471RC",
+    "STM32G471VC",
+    "STM32G473CC",
+    "STM32G473MC",
+    "STM32G473PC",
+    "STM32G473QC",
+    "STM32G473RC",
+    "STM32G473VC",
+    "STM32G474CC",
+    "STM32G474MC",
+    "STM32G474PC",
+    "STM32G474QC",
+    "STM32G474RC",
+    "STM32G474VC",
+];
+
+/// `STM32G47x` variants with 256 KB main flash, each with its flash algorithms
+fn g47x_256kb_variants(
+    families: &[probe_rs::config::ChipFamily],
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    families
+        .iter()
+        .flat_map(|family| &family.variants)
+        .filter(|chip| {
+            let g47x = chip.name.starts_with("STM32G47");
+            let bank_1_is_256kb = chip.memory_map.iter().any(|region| {
+                matches!(region, probe_rs::config::MemoryRegion::Nvm(nvm)
+                    if !nvm.is_alias
+                        && nvm.name.as_deref() == Some("BANK_1")
+                        && nvm.range == G47X_256KB_BANK_1)
+            });
+            g47x && bank_1_is_256kb
+        })
+        .map(|chip| (chip.name.clone(), chip.flash_algorithms.clone()))
+        .collect()
+}
+
+/// Variants whose `STM32G47x` algorithm is not the size-aware `_512` one
+fn without_the_size_aware_algorithm(
+    variants: &std::collections::BTreeMap<String, Vec<String>>,
+) -> Vec<String> {
+    let size_aware = format!("{G47X_ALGORITHM}512");
+    let fixed_256 = format!("{G47X_ALGORITHM}256");
+    variants
+        .iter()
+        .filter(|(_, algorithms)| {
+            !algorithms.contains(&size_aware) || algorithms.contains(&fixed_256)
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+// Every 256 KB STM32G47x names the size-aware algorithm, not the `_256` one
+#[test]
+fn every_256kb_stm32g47x_uses_the_size_aware_flash_algorithm() {
+    let registry = Registry::from_builtin_families();
+    let variants = g47x_256kb_variants(registry.families());
+    let names: Vec<&str> = variants.keys().map(String::as_str).collect();
+    assert_eq!(names, G47X_256KB_VARIANTS);
+    assert_eq!(
+        without_the_size_aware_algorithm(&variants),
+        Vec::<String>::new(),
+        "{variants:?}"
+    );
+}
+
+// The check names a variant whose target data still uses the 256 KB-only algorithm
+#[test]
+fn a_256kb_stm32g47x_on_the_256kb_only_algorithm_is_named() {
+    let mut families = Registry::from_builtin_families().families().to_vec();
+    let size_aware = format!("{G47X_ALGORITHM}512");
+    let chip = families
+        .iter_mut()
+        .flat_map(|family| family.variants.iter_mut())
+        .find(|chip| chip.name == "STM32G474RC")
+        .unwrap();
+    for name in &mut chip.flash_algorithms {
+        if *name == size_aware {
+            *name = format!("{G47X_ALGORITHM}256");
+        }
+    }
+    let variants = g47x_256kb_variants(&families);
+    assert_eq!(variants.len(), G47X_256KB_VARIANTS.len());
+    assert_eq!(without_the_size_aware_algorithm(&variants), ["STM32G474RC"]);
+}
