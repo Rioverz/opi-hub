@@ -1130,7 +1130,6 @@ fn session_ids_are_opaque_strings_and_memory_reads_are_capped() {
         detached_reason: None,
         facts,
         probe_selector: "p".into(),
-        probe_in_use: true,
         probe_kind: opi_protocol::ProbeKind::CmsisDap,
         target: None,
         controller: None,
@@ -1367,7 +1366,21 @@ fn a_usb_cmsis_dap_probe_lists_as_cmsis_dap_with_only_the_workers_facts() {
     let state = RpcState::with_discovery(worker_config(), shipped_catalog(), Box::new(discovery));
     let probe = listed_probe(&state);
     assert_eq!(probe["kind"], "cmsis_dap", "{probe}");
-    assert!(probe["board_revision"].is_null(), "{probe}");
+    let mut members: Vec<&String> = probe.as_object().unwrap().keys().collect();
+    members.sort();
+    assert_eq!(
+        members,
+        [
+            "access",
+            "attaching",
+            "capabilities",
+            "firmware_version",
+            "kind",
+            "selector",
+            "serial",
+            "session_id"
+        ]
+    );
     assert_eq!(probe["firmware_version"], "scripted", "{probe}");
     assert_eq!(probe["capabilities"], json!(["cmsis-dap"]), "{probe}");
     assert_eq!(probe["serial"], "SCRIPTED", "{probe}");
@@ -1494,7 +1507,7 @@ fn an_old_acceptance_key_is_an_unknown_parameter() {
     }
 }
 
-// opi-hub reports API 0.1.0, accepts caret-compatible 0.1 clients
+// opi-hub accepts only caret-compatible clients
 #[test]
 fn negotiate_accepts_exactly_the_caret_compatible_versions() {
     let state = rpc_state(Arc::new(StaticTargetCatalog::default()));
@@ -1502,10 +1515,11 @@ fn negotiate_accepts_exactly_the_caret_compatible_versions() {
     let status = call(&state, &mut negotiated, "hub.status", None);
     assert_eq!(status["result"]["api_version"], RPC_API_VERSION);
     for (version, accepted) in [
-        ("0.3.0", true),
-        ("0.3.7", true),
+        ("0.4.0", true),
+        ("0.4.7", true),
         ("1.0.0", false),
-        ("0.4.0", false),
+        ("0.5.0", false),
+        ("0.3.0", false),
         ("0.2.0", false),
         ("0.1.0", false),
         ("0.0.9", false),
@@ -2825,9 +2839,13 @@ fn a_detached_session_stays_a_read_only_record() {
         "session.status",
         json!({"session_id": session}),
     );
-    assert_eq!(
-        before["result"]["probe"]["connection_state"], "in_use",
-        "{before}"
+    let listed = listed_holds(&state);
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .contains(&json!(["p", session, false])),
+        "{listed}"
     );
     state
         .lock()
@@ -2838,12 +2856,12 @@ fn a_detached_session_stays_a_read_only_record() {
         .script()
         .set_attach(crate::sessions::ScriptedAttach::OtherTarget);
     test_driver::handle_loss(&state, id, crate::HubLoss::WorkerCrashed).unwrap();
-    let listed = listed_states(&state);
+    let listed = listed_holds(&state);
     assert!(
         listed
             .as_array()
             .unwrap()
-            .contains(&json!(["p", "available"])),
+            .contains(&json!(["p", null, false])),
         "{listed}"
     );
     let status = rpc_as(
@@ -2864,102 +2882,23 @@ fn a_detached_session_stays_a_read_only_record() {
         status["flash_uncertain_since_ms"], FLASH_MARK_MS,
         "{status}"
     );
-    assert_eq!(status["probe"]["connection_state"], "available", "{status}");
     let listed = call(&state, &mut Negotiation::Accepted, "session.list", None);
-    let entry = listed["result"]["sessions"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{listed}"))
-        .iter()
-        .find(|entry| entry["session_id"] == session)
-        .unwrap_or_else(|| panic!("{listed}"));
-    assert_eq!(entry["probe"]["connection_state"], "available", "{listed}");
+    let sessions = listed["result"]["sessions"].as_array().unwrap();
+    assert!(
+        sessions.iter().any(|entry| entry["session_id"] == session),
+        "{listed}"
+    );
     state.lock().hub.acquire_control(id, &owner).unwrap();
     let halted = rpc_as(&state, &owner, "debug.halt", json!({"session_id": session}));
     assert_refused(&halted, -32012, "session_detached");
 }
 
-// The detach event is built while the session still holds its probe
+// Clean detach: the probe lists free once the detach is answered
 #[test]
-fn a_detached_session_that_still_holds_its_probe_says_in_use() {
-    let (state, workers) = scripted_state();
-    let owner = ConnectionCredential::issue();
-    let observer = ConnectionCredential::issue();
-    let (_, mut subscription) = state.lock().hub.subscribe(&observer);
-    let (_, id) = scripted_record(&state, &workers, &owner, "p");
-    let events = state.lock().hub.poll(&mut subscription).unwrap();
-    let detached = events
-        .iter()
-        .find(|event| {
-            event.session_id == id
-                && matches!(&event.kind, SessionEventKind::StateChanged { status }
-                    if status.state == crate::SessionState::Detached
-                        && status.detached_reason.is_some())
-        })
-        .unwrap_or_else(|| panic!("{events:?}"));
-    let SessionEventKind::StateChanged { status } = &detached.kind else {
-        panic!("{events:?}")
-    };
-    let wire = serde_json::to_value(super::session::wire_status(status)).unwrap();
-    assert_eq!(wire["probe"]["connection_state"], "in_use", "{wire}");
-}
-
-// A reservation on the probe of a record shows as in use
-#[test]
-fn a_record_whose_probe_is_reserved_says_in_use() {
-    let (state, workers) = scripted_state();
-    let owner = ConnectionCredential::issue();
-    let (session, _) = scripted_record(&state, &workers, &owner, "p");
-    let held = test_driver::reserve_probe(&state, "p").unwrap();
-    let status = rpc_as(
-        &state,
-        &owner,
-        "session.status",
-        json!({"session_id": session}),
-    );
-    assert_eq!(
-        status["result"]["probe"]["connection_state"], "in_use",
-        "{status}"
-    );
-    assert!(state.lock().hub.release_probe(held));
-    let status = rpc_as(
-        &state,
-        &owner,
-        "session.status",
-        json!({"session_id": session}),
-    );
-    assert_eq!(
-        status["result"]["probe"]["connection_state"], "available",
-        "{status}"
-    );
-}
-
-// A record ended by a new session on its probe last says in use
-#[test]
-fn a_record_ended_by_a_new_session_last_says_in_use() {
-    let (state, workers) = scripted_state();
-    let owner = ConnectionCredential::issue();
-    let observer = ConnectionCredential::issue();
-    let (_, id) = scripted_record(&state, &workers, &owner, "p");
-    let (_, mut subscription) = state.lock().hub.subscribe(&observer);
-    let other = ConnectionCredential::issue();
-    let attach = json!({"client_id": "other", "probe": "p"});
-    let attached = rpc_as(&state, &other, "session.attach", attach);
-    assert!(attached.get("result").is_some(), "{attached}");
-    assert_eq!(
-        last_wire_probe_state(&state, &mut subscription, id),
-        "in_use"
-    );
-}
-
-// Clean detach: last event and probe.list both say available
-#[test]
-fn a_cleanly_detached_session_last_says_its_probe_is_available() {
+fn a_cleanly_detached_session_leaves_its_probe_free() {
     let (state, _) = scripted_state();
     let owner = ConnectionCredential::issue();
-    let observer = ConnectionCredential::issue();
     let session = scripted_attach(&state, &owner);
-    let id: SessionId = session.as_str().unwrap().parse().unwrap();
-    let (_, mut subscription) = state.lock().hub.subscribe(&observer);
     let detached = rpc_as(
         &state,
         &owner,
@@ -2967,37 +2906,14 @@ fn a_cleanly_detached_session_last_says_its_probe_is_available() {
         json!({"session_id": session}),
     );
     assert!(detached.get("result").is_some(), "{detached}");
-    assert_eq!(
-        last_wire_probe_state(&state, &mut subscription, id),
-        "available"
-    );
-    let listed = listed_states(&state);
+    let listed = listed_holds(&state);
     assert!(
         listed
             .as_array()
             .unwrap()
-            .contains(&json!(["p", "available"])),
+            .contains(&json!(["p", null, false])),
         "{listed}"
     );
-}
-
-// Wire probe state of the last polled state change of a session
-fn last_wire_probe_state(
-    state: &RpcState,
-    subscription: &mut Subscription,
-    id: SessionId,
-) -> Value {
-    let events = state.lock().hub.poll(subscription).unwrap();
-    let status = events
-        .iter()
-        .rev()
-        .find_map(|event| match &event.kind {
-            SessionEventKind::StateChanged { status } if event.session_id == id => Some(status),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("{events:?}"));
-    let wire = serde_json::to_value(super::session::wire_status(status)).unwrap();
-    wire["probe"]["connection_state"].clone()
 }
 
 // Record ends on detach, new session or hub stop, no worker stopped
@@ -3136,19 +3052,22 @@ fn the_probe_stays_claimed_until_the_detached_worker_stops() {
     let attach = json!({"client_id": "other", "probe": "p"});
     let refused = rpc_as(&state, &other, "session.attach", attach.clone());
     assert_refused(&refused, -32012, "probe_in_session");
-    let listed = listed_states(&state);
-    assert!(
-        listed.as_array().unwrap().contains(&json!(["p", "in_use"])),
-        "{listed}"
-    );
-    script.hold_shutdown(None);
-    rebuild.join().unwrap().unwrap();
-    let listed = listed_states(&state);
+    let listed = listed_holds(&state);
     assert!(
         listed
             .as_array()
             .unwrap()
-            .contains(&json!(["p", "available"])),
+            .contains(&json!(["p", session, false])),
+        "{listed}"
+    );
+    script.hold_shutdown(None);
+    rebuild.join().unwrap().unwrap();
+    let listed = listed_holds(&state);
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .contains(&json!(["p", null, false])),
         "{listed}"
     );
     let attached = rpc_as(&state, &other, "session.attach", attach);
@@ -3288,6 +3207,20 @@ fn every_code_and_knowledge_keeps_todays_reply_and_detach_reason() {
                 // Always hub not_detected, worker word not sent
                 assert_eq!(reply_code, -32015, "{label}");
                 assert_eq!(data["code"], "not_detected", "{label}");
+                assert_eq!(detach_reason(&error), want_reason, "{label}");
+                continue;
+            }
+            if let WorkerErrorCode::ProbeBusy | WorkerErrorCode::ProbeOpenFailed = code {
+                // Always a setup word (a probe not opened touched no target)
+                let word = if code == WorkerErrorCode::ProbeBusy {
+                    "busy_device"
+                } else {
+                    "driver"
+                };
+                assert_eq!(reply_code, -32010, "{label}");
+                assert_eq!(data["code"], word, "{label}");
+                assert_eq!(data["target_state_uncertain"], false, "{label}");
+                assert_eq!(data["detail"], "m", "{label}");
                 assert_eq!(detach_reason(&error), want_reason, "{label}");
                 continue;
             }
@@ -4105,6 +4038,9 @@ fn doctor_and_probe_list_report_each_discovery_outcome_with_a_stable_kind() {
         let listed = call(&state, &mut Negotiation::Accepted, "probe.list", None);
         assert_eq!(listed["error"]["code"], -32010, "{listed}");
         assert_eq!(listed["error"]["data"]["code"], kind, "{listed}");
+        if kind == "driver" {
+            assert_eq!(listed["error"]["data"]["detail"], detail, "{listed}");
+        }
     }
     let none = discovering_state(
         shipped_catalog(),
@@ -4540,116 +4476,149 @@ fn listed(selector: &str, connection_state: crate::ConnectionState) -> ProbeReco
     }
 }
 
-// Unheld probe keeps discovered state
+// Rights as the listing found them (only Linux checks the device node)
 #[test]
-fn probe_list_reports_each_probe_state() {
+fn probe_list_reports_each_probe_s_access() {
     let state = discovering_state(
         shipped_catalog(),
         ScriptedDiscoverySource::probes(vec![
             listed("a", crate::ConnectionState::Available),
-            listed("b", crate::ConnectionState::Busy),
-            listed("c", crate::ConnectionState::PermissionDenied),
-            listed("d", crate::ConnectionState::Disconnected),
+            listed("b", crate::ConnectionState::PermissionDenied),
         ]),
     );
     let response = call(&state, &mut Negotiation::Accepted, "probe.list", None);
-    let states: Vec<Value> = response["result"]["probes"]
+    let access: Vec<&Value> = response["result"]["probes"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|probe| probe["connection_state"].clone())
+        .map(|probe| &probe["access"])
         .collect();
+    assert_eq!(access, [undenied_access(), "denied"], "{response}");
+    for host in [
+        opi_protocol::HostOs::Windows,
+        opi_protocol::HostOs::Unsupported,
+    ] {
+        let probes = vec![
+            listed("a", crate::ConnectionState::Available),
+            listed("b", crate::ConnectionState::PermissionDenied),
+        ];
+        let shown = json!(probe::identities(
+            probes,
+            &std::collections::BTreeMap::new(),
+            host
+        ));
+        let access = [&shown[0]["access"], &shown[1]["access"]];
+        assert_eq!(access, ["not_checked", "denied"], "{host:?}");
+    }
+}
+
+// Only Linux checks the rights when it lists a probe
+fn undenied_access() -> &'static str {
+    if opi_protocol::HostOs::current() == opi_protocol::HostOs::Linux {
+        "allowed"
+    } else {
+        "not_checked"
+    }
+}
+
+#[test]
+fn a_denied_probe_is_refused_before_anything_starts() {
+    let detector = FakeDetector::new();
+    let log = Arc::clone(&detector.log);
+    let mut state = discovering_state(
+        shipped_catalog(),
+        ScriptedDiscoverySource::probes(vec![listed(
+            "p",
+            crate::ConnectionState::PermissionDenied,
+        )]),
+    );
+    state.detector = Arc::new(detector);
+    let data =
+        json!({"code": "permission", "action": "fix_setup", "target_state_uncertain": false});
+    let response = resolve(&state, json!({"probe": "p"}));
     assert_eq!(
-        Value::from(states),
-        json!(["available", "busy", "permission_denied", "error"]),
-        "{response}"
+        response["error"],
+        json!({"code": -32015, "message": "Target auto-detection failed.", "data": data})
+    );
+    let response = attach_reply(&state, "p");
+    assert_eq!(response["error"]["code"], -32010, "{response}");
+    assert_eq!(response["error"]["data"], data);
+    assert!(log.lock().unwrap().opened.is_empty());
+    let inner = state.lock();
+    assert_eq!(inner.hub.reservations(), 0);
+    assert!(inner.hub.snapshots().is_empty());
+}
+
+// The open, not the listing, says why a probe cannot be used
+// Nothing stays held and the next attach gets the probe
+#[test]
+fn a_failed_probe_open_answers_busy_or_driver_and_leaves_the_probe_free() {
+    for (code, word) in [
+        (WorkerErrorCode::ProbeBusy, "busy_device"),
+        (WorkerErrorCode::ProbeOpenFailed, "driver"),
+    ] {
+        let (state, workers, _) = scripted_observed(FakeDetector::replying(Reply::Refuse(code)));
+        let resolved = resolve(&state, json!({"probe": "p"}));
+        assert_refused(&resolved, -32015, word);
+        workers.script().fail_next_attaches(1, code);
+        let named = json!({"client_id": "c", "probe": "p", "target": "STM32F072RB"});
+        let owner = ConnectionCredential::issue();
+        let refused = rpc_as(&state, &owner, "session.attach", named.clone());
+        assert_refused(&refused, -32010, word);
+        // The probe that is held, or the worker's reason
+        let details = match word {
+            "driver" => ["refused", "scripted failed attach"],
+            _ => ["p", "p"],
+        };
+        for (reply, detail) in [&resolved, &refused].into_iter().zip(details) {
+            assert_eq!(reply["error"]["data"]["detail"], detail, "{reply}");
+        }
+        if word == "driver" {
+            assert_eq!(
+                resolved["error"]["message"],
+                "probe backend or driver failure: refused"
+            );
+        }
+        let listed = listed_holds(&state);
+        assert!(
+            listed
+                .as_array()
+                .unwrap()
+                .contains(&json!(["p", null, false])),
+            "{listed}"
+        );
+        let attached = rpc_as(&state, &owner, "session.attach", named);
+        assert!(attached.get("result").is_some(), "{attached}");
+    }
+}
+
+#[test]
+fn doctor_names_only_usable_probes_and_otherwise_the_denied_one() {
+    let doctor = |probes: Vec<ProbeRecord>| {
+        doctor_of(&discovering_state(
+            shipped_catalog(),
+            ScriptedDiscoverySource::probes(probes),
+        ))
+    };
+    let denied = || listed("DENIED-1", crate::ConnectionState::PermissionDenied);
+    let finding = doctor(vec![denied(), probe_record("free", "SER-F")]);
+    assert_eq!(finding["kind"], "ok", "{finding}");
+    assert_eq!(finding["message"], available(&["free"]));
+    let finding = doctor(vec![denied()]);
+    assert_eq!(finding["kind"], "permission", "{finding}");
+    assert!(
+        !finding["message"].as_str().unwrap().contains("DENIED-1"),
+        "{finding}"
     );
 }
 
-#[test]
-fn a_blocked_probe_is_refused_before_anything_starts() {
-    for (connection_state, code) in [
-        (crate::ConnectionState::PermissionDenied, "permission"),
-        (crate::ConnectionState::Busy, "busy_device"),
-        (crate::ConnectionState::Disconnected, "driver"),
-    ] {
-        let detector = FakeDetector::new();
-        let log = Arc::clone(&detector.log);
-        let mut state = discovering_state(
-            shipped_catalog(),
-            ScriptedDiscoverySource::probes(vec![listed("p", connection_state)]),
-        );
-        state.detector = Arc::new(detector);
-        // busy_device names the probe in detail
-        let mut data =
-            json!({"code": code, "action": "fix_setup", "target_state_uncertain": false});
-        if code == "busy_device" {
-            data["detail"] = json!("p");
-        }
-        let response = resolve(&state, json!({"probe": "p"}));
-        assert_eq!(
-            response["error"],
-            json!({"code": -32015, "message": "Target auto-detection failed.", "data": data}),
-            "{code}"
-        );
-        let response = attach_reply(&state, "p");
-        assert_eq!(response["error"]["code"], -32010, "{code}: {response}");
-        assert_eq!(response["error"]["data"], data, "{code}");
-        assert!(log.lock().unwrap().opened.is_empty(), "{code}");
-        let inner = state.lock();
-        assert_eq!(inner.hub.reservations(), 0, "{code}");
-        assert!(inner.hub.snapshots().is_empty(), "{code}");
-    }
-}
-
-#[test]
-fn doctor_names_only_available_probes_and_otherwise_the_first_blocked_one() {
-    let doctor = |probes: Vec<ProbeRecord>| {
-        let state = discovering_state(shipped_catalog(), ScriptedDiscoverySource::probes(probes));
-        call(&state, &mut Negotiation::Accepted, "hub.doctor", None)["result"]["findings"][0]
-            .clone()
-    };
-    // Listing order busy, usable, denied
-    let finding = doctor(vec![
-        listed("busy", crate::ConnectionState::Busy),
-        listed("free", crate::ConnectionState::Available),
-        listed("denied", crate::ConnectionState::PermissionDenied),
-    ]);
-    assert_eq!(finding["kind"], "ok", "{finding}");
-    assert_eq!(finding["message"], "1 probe(s) available: free");
-    // None usable (first listed probe decides)
-    for (first, then, kind) in [
-        (
-            crate::ConnectionState::Busy,
-            crate::ConnectionState::PermissionDenied,
-            "busy_device",
-        ),
-        (
-            crate::ConnectionState::PermissionDenied,
-            crate::ConnectionState::Busy,
-            "permission",
-        ),
-        (
-            crate::ConnectionState::Disconnected,
-            crate::ConnectionState::Busy,
-            "driver",
-        ),
-    ] {
-        let finding = doctor(vec![listed("BLOCKED-1", first), listed("y", then)]);
-        assert_eq!(finding["kind"], kind, "{finding}");
-        if kind == "busy_device" {
-            // Held by another program or no access
-            let message = finding["message"].as_str().unwrap();
-            assert!(
-                message.contains("another program") && message.contains("no access"),
-                "{finding}"
-            );
-        }
-        assert!(
-            !finding["message"].as_str().unwrap().contains("BLOCKED-1"),
-            "{finding}"
-        );
-    }
+// Doctor message naming the free probes
+fn available(probes: &[&str]) -> String {
+    format!(
+        "{} probe(s) available: {}. A program that has claimed a probe's USB interface shows only when the hub opens that probe.",
+        probes.len(),
+        probes.join(", ")
+    )
 }
 
 // First doctor finding
@@ -4658,7 +4627,7 @@ fn doctor_of(state: &RpcState) -> Value {
 }
 
 // Doctor message for a listed first probe, then a failed discovery
-// Each must match doctor_text for its origin on this host
+// Each must match doctor_text on this host
 fn doctor_messages(
     listed_state: crate::ConnectionState,
     failure: &DiscoveryFailure,
@@ -4674,9 +4643,9 @@ fn doctor_messages(
     let listed_text = doctor_of(&listing)["message"].clone();
     let failed_text = doctor_of(&failed)["message"].clone();
     let host = opi_protocol::HostOs::current();
-    let expected = |origin| doctor_text::finding(failure, origin, host).1;
-    assert_eq!(listed_text, expected(doctor_text::Origin::Listed));
-    assert_eq!(failed_text, expected(doctor_text::Origin::Discovery));
+    let expected = doctor_text::finding(failure, host).1;
+    assert_eq!(listed_text, expected);
+    assert_eq!(failed_text, expected);
     (listed_text, failed_text)
 }
 
@@ -4690,24 +4659,6 @@ fn doctor_gives_a_denied_probe_the_hosts_permission_text() {
         assert!(
             listed_text.as_str().unwrap().contains("sudo tee"),
             "{listed_text}"
-        );
-    }
-}
-
-#[test]
-fn doctor_gives_zadig_only_to_a_listed_probe_in_error() {
-    let (listed_text, failed_text) = doctor_messages(
-        crate::ConnectionState::Disconnected,
-        &DiscoveryFailure::Backend("backend".into()),
-    );
-    if opi_protocol::HostOs::current() == opi_protocol::HostOs::Windows {
-        assert!(
-            listed_text.as_str().unwrap().contains("Zadig"),
-            "{listed_text}"
-        );
-        assert!(
-            !failed_text.as_str().unwrap().contains("Zadig"),
-            "{failed_text}"
         );
     }
 }
@@ -4741,9 +4692,9 @@ fn doctor_leaves_a_reserved_probe_out_until_it_is_released() {
         .unwrap();
     let finding = doctor_of(&state);
     assert_eq!(finding["kind"], "ok", "{finding}");
-    assert_eq!(finding["message"], "1 probe(s) available: q");
+    assert_eq!(finding["message"], available(&["q"]));
     assert!(state.lock().hub.release_probe(reservation));
-    assert_eq!(doctor_of(&state)["message"], "2 probe(s) available: p, q");
+    assert_eq!(doctor_of(&state)["message"], available(&["p", "q"]));
 }
 
 // Only probe held by session busy until detached
@@ -4779,10 +4730,7 @@ fn doctor_calls_the_only_probe_busy_while_a_session_holds_it() {
     assert!(detached.get("result").is_some(), "{detached}");
     let finding = doctor_of(&state);
     assert_eq!(finding["kind"], "ok", "{finding}");
-    assert_eq!(
-        finding["message"],
-        format!("1 probe(s) available: {SCRIPTED_PROBE}")
-    );
+    assert_eq!(finding["message"], available(&[SCRIPTED_PROBE]));
 }
 
 // Held first probe decides (whatever discovery saw)
@@ -4807,9 +4755,8 @@ fn doctor_lets_a_held_first_probe_decide_the_finding() {
 #[test]
 fn doctor_calls_a_held_probe_held_whatever_discovery_saw() {
     for discovered in [
-        crate::ConnectionState::Busy,
+        crate::ConnectionState::Available,
         crate::ConnectionState::PermissionDenied,
-        crate::ConnectionState::Disconnected,
     ] {
         let state = discovering_state(
             shipped_catalog(),
@@ -4857,7 +4804,7 @@ fn doctor_lets_the_first_probe_decide_when_the_second_is_held() {
         (
             crate::ConnectionState::Available,
             "ok",
-            Some("1 probe(s) available: a"),
+            Some(available(&["a"])),
         ),
     ] {
         let state = discovering_state(
@@ -4880,33 +4827,27 @@ fn doctor_lets_the_first_probe_decide_when_the_second_is_held() {
     }
 }
 
-// Doctor names exactly what probe.list calls available
+// Doctor names exactly the probes probe.list shows free (q is denied)
 #[test]
-fn doctor_names_the_probes_probe_list_calls_available() {
+fn doctor_names_the_probes_probe_list_shows_free() {
     let agree = |state: &RpcState| {
-        let available: Vec<String> = listed_states(state)
+        let listed = listed_holds(state);
+        let free: Vec<&str> = listed
             .as_array()
             .unwrap()
             .iter()
-            .filter(|row| row[1] == "available")
-            .map(|row| row[0].as_str().unwrap().to_owned())
+            .filter(|row| row[1].is_null() && row[2] == false && row[0] != "q")
+            .map(|row| row[0].as_str().unwrap())
             .collect();
         let finding = doctor_of(state);
         assert_eq!(finding["kind"], "ok", "{finding}");
-        assert_eq!(
-            finding["message"],
-            format!(
-                "{} probe(s) available: {}",
-                available.len(),
-                available.join(", ")
-            )
-        );
+        assert_eq!(finding["message"], available(&free));
     };
     let state = discovering_state(
         shipped_catalog(),
         ScriptedDiscoverySource::probes(vec![
             listed("p", crate::ConnectionState::Available),
-            listed("q", crate::ConnectionState::Busy),
+            listed("q", crate::ConnectionState::PermissionDenied),
             listed("r", crate::ConnectionState::Available),
         ]),
     );
@@ -4920,25 +4861,10 @@ fn doctor_names_the_probes_probe_list_calls_available() {
     agree(&state);
 }
 
-#[derive(Debug, Default)]
-struct RecordingDiscovery {
-    held: std::sync::Mutex<Vec<Vec<String>>>,
-}
-
-impl DiscoverySource for RecordingDiscovery {
-    fn discover(&self) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
-        discovered_probes().discover()
-    }
-
-    fn discover_skipping(&self, held: &[String]) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
-        self.held.lock().unwrap().push(held.to_vec());
-        self.discover()
-    }
-}
-
 // Only first discovery waits until released (later answer at once)
 #[derive(Debug)]
 struct FirstDiscoveryGated {
+    probes: ScriptedDiscoverySource,
     calls: std::sync::atomic::AtomicUsize,
     release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
 }
@@ -4948,14 +4874,25 @@ impl DiscoverySource for FirstDiscoveryGated {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             self.release.lock().unwrap().recv().unwrap();
         }
-        discovered_probes().discover()
+        self.probes.discover()
+    }
+
+    fn target_voltage(
+        &self,
+        probe: &ProbeRecord,
+        since: std::time::Instant,
+    ) -> Result<Option<u64>, crate::worker::VoltageFailure> {
+        self.probes.target_voltage(probe, since)
     }
 }
 
 // State whose first discovery stalls until release gets a message
-fn gated_state() -> (RpcState, Arc<FirstDiscoveryGated>, mpsc::Sender<()>) {
+fn gated_state(
+    probes: ScriptedDiscoverySource,
+) -> (RpcState, Arc<FirstDiscoveryGated>, mpsc::Sender<()>) {
     let (release, gate) = mpsc::channel();
     let source = Arc::new(FirstDiscoveryGated {
+        probes,
         calls: std::sync::atomic::AtomicUsize::new(0),
         release: std::sync::Mutex::new(gate),
     });
@@ -4967,10 +4904,10 @@ fn gated_state() -> (RpcState, Arc<FirstDiscoveryGated>, mpsc::Sender<()>) {
     (state, source, release)
 }
 
-// Discovery of unheld probes on its own thread
-fn discovery_thread(state: &RpcState) -> std::thread::JoinHandle<bool> {
+// probe.list on its own thread, its holds
+fn listing_thread(state: &RpcState) -> std::thread::JoinHandle<Value> {
     let state = state.clone();
-    std::thread::spawn(move || discover_unheld(&state).is_ok())
+    std::thread::spawn(move || listed_holds(&state))
 }
 
 // Claim of selector on its own thread, its selector once claimed
@@ -4987,39 +4924,36 @@ fn claim_thread(
 }
 
 #[test]
-fn an_attach_waits_only_for_discoveries_started_before_its_reservation() {
+fn an_attach_waits_only_for_voltage_reads_started_before_its_reservation() {
     let state = discovering_state(shipped_catalog(), discovered_probes());
-    let discoveries = &state.discoveries;
+    let reads = &state.voltage_reads;
     let hub = state.lock();
-    let first = discoveries.mark(&hub);
-    let earlier = discoveries.start(&hub);
-    let mark = discoveries.mark(&hub);
-    let later = discoveries.start(&hub);
+    let first = reads.mark(&hub);
+    let earlier = reads.start(&hub);
+    let mark = reads.mark(&hub);
+    let later = reads.start(&hub);
     drop(hub);
     assert_eq!(
-        discoveries.wait_before(first, Duration::ZERO),
-        EarlierDiscoveries::NoneRunning
+        reads.wait_before(first, Duration::ZERO),
+        EarlierReads::NoneRunning
     );
     assert_eq!(
-        discoveries.wait_before(mark, Duration::ZERO),
-        EarlierDiscoveries::StillRunning
+        reads.wait_before(mark, Duration::ZERO),
+        EarlierReads::StillRunning
     );
     // Earlier one ends while the call waits
     let ender = {
-        let discoveries = Arc::clone(discoveries);
+        let reads = Arc::clone(reads);
         std::thread::spawn(move || {
-            wait_for("the call never waited", || discoveries.waiters() == 1);
+            wait_for("the call never waited", || reads.waiters() == 1);
             drop(earlier);
         })
     };
-    assert_eq!(
-        discoveries.wait_before(mark, ABORT_BOUND),
-        EarlierDiscoveries::Ended
-    );
+    assert_eq!(reads.wait_before(mark, ABORT_BOUND), EarlierReads::Ended);
     ender.join().unwrap();
     assert_eq!(
-        discoveries.wait_before(mark, Duration::ZERO),
-        EarlierDiscoveries::NoneRunning
+        reads.wait_before(mark, Duration::ZERO),
+        EarlierReads::NoneRunning
     );
     drop(later);
 }
@@ -5033,22 +4967,38 @@ fn wait_for(what: &str, done: impl Fn() -> bool) {
     }
 }
 
+// A discovery opens nothing, so an attach does not wait for it
+// The listing it belongs to then shows the hold taken meanwhile
 #[test]
-fn a_claim_starts_nothing_until_an_earlier_discovery_ends() {
-    let (state, source, release) = gated_state();
-    // Discovery reads held list, stalls before claims (claim reserves)
-    let discovery = discovery_thread(&state);
+fn a_claim_passes_a_running_listing_which_then_shows_it() {
+    let (state, source, release) = gated_state(discovered_probes());
+    let listing = listing_thread(&state);
     wait_for("the gated discovery never started", || {
         source.calls.load(Ordering::SeqCst) == 1
     });
-    let claim = claim_thread(&state, "p");
-    wait_for("the claim did not wait for the earlier discovery", || {
-        state.discoveries.waiters() == 1
-    });
-    assert!(!claim.is_finished());
+    let claim = ProbeClaim::take(&state, "p", Method::TargetResolve).unwrap();
     release.send(()).unwrap();
-    assert_eq!(claim.join().unwrap().unwrap(), "p");
-    assert!(discovery.join().unwrap());
+    let listed = listing.join().unwrap();
+    assert_eq!(listed[0], json!(["p", null, true]), "{listed}");
+    assert_eq!(listed[1], json!(["q", null, false]), "{listed}");
+    drop(claim);
+}
+
+#[test]
+fn a_claim_passes_a_running_doctor_discovery() {
+    let (state, source, release) = gated_state(discovered_probes());
+    let doctor = {
+        let state = state.clone();
+        std::thread::spawn(move || call(&state, &mut Negotiation::Accepted, "hub.doctor", None))
+    };
+    wait_for("the gated discovery never started", || {
+        source.calls.load(Ordering::SeqCst) == 1
+    });
+    let claim = ProbeClaim::take(&state, "p", Method::TargetResolve).unwrap();
+    release.send(()).unwrap();
+    let findings = doctor.join().unwrap();
+    assert!(findings.get("result").is_some(), "{findings}");
+    drop(claim);
 }
 
 // Discovery line gives every field, a failure its hub.doctor word
@@ -5058,8 +5008,8 @@ fn discovery_lines_carry_every_field_and_the_failure_word() {
     let total = Duration::from_micros(4_200);
     let found = Ok(vec![probe_record("p", "SER-P"), probe_record("q", "SER-Q")]);
     assert_eq!(
-        discovery_line(at, total, 1, &found),
-        "TIMING hub-discovery at_unix_ms=1700000000123 total_us=4200 held=1 probes=2 outcome=ok"
+        discovery_line(at, total, &found),
+        "TIMING hub-discovery at_unix_ms=1700000000123 total_us=4200 probes=2 outcome=ok"
     );
     let failures = [
         (DiscoveryFailure::NoDevice, "no_device"),
@@ -5076,9 +5026,9 @@ fn discovery_lines_carry_every_field_and_the_failure_word() {
     ];
     for (failure, word) in failures {
         assert_eq!(
-            discovery_line(at, total, 0, &Err(failure)),
+            discovery_line(at, total, &Err(failure)),
             format!(
-                "TIMING hub-discovery at_unix_ms=1700000000123 total_us=4200 held=0 probes=0 outcome={word}"
+                "TIMING hub-discovery at_unix_ms=1700000000123 total_us=4200 probes=0 outcome={word}"
             )
         );
     }
@@ -5090,15 +5040,15 @@ fn reserve_wait_lines_say_done_or_timed_out_and_nothing_when_none_ran() {
     let at = 1_700_000_000_123;
     let waited = Duration::from_micros(50_001);
     assert_eq!(
-        reserve_wait_line(at, waited, EarlierDiscoveries::Ended).as_deref(),
+        reserve_wait_line(at, waited, EarlierReads::Ended).as_deref(),
         Some("TIMING hub-reserve-wait at_unix_ms=1700000000123 waited_us=50001 outcome=done")
     );
     assert_eq!(
-        reserve_wait_line(at, waited, EarlierDiscoveries::StillRunning).as_deref(),
+        reserve_wait_line(at, waited, EarlierReads::StillRunning).as_deref(),
         Some("TIMING hub-reserve-wait at_unix_ms=1700000000123 waited_us=50001 outcome=timed_out")
     );
     assert_eq!(
-        reserve_wait_line(at, waited, EarlierDiscoveries::NoneRunning),
+        reserve_wait_line(at, waited, EarlierReads::NoneRunning),
         None
     );
 }
@@ -5294,29 +5244,27 @@ fn discoveries_write_one_hub_discovery_line_each_only_with_timing_on() {
     assert!(lines_from(&off, "TIMING hub-").is_empty(), "{off}");
 }
 
-// Claim that waited writes one wait line, every discovery its line
-// (times at least the gate hold, only the last claim sees one held)
+// Claim that waited writes one wait line (at least the gate hold)
+// Every discovery writes its line
 #[test]
 fn a_reserve_that_waited_writes_one_wait_line_only_with_timing_on() {
     const TEST: &str = "rpc::tests::a_reserve_that_waited_writes_one_wait_line_only_with_timing_on";
     if std::env::var_os(DISCOVERY_LINE_CHILD).is_some() {
-        let (state, source, release) = gated_state();
-        let discovery = discovery_thread(&state);
-        wait_for("the gated discovery never started", || {
-            source.calls.load(Ordering::SeqCst) == 1
+        let (state, source, release) = voltage_gated_state();
+        let vtref = vtref_thread(&state);
+        wait_for("the gated voltage read never started", || {
+            source.reads.load(Ordering::SeqCst) == 1
         });
-        let claim = claim_thread(&state, "p");
+        let claim = claim_thread(&state, "v");
         wait_for("the claim never waited", || {
-            state.discoveries.waiters() == 1
+            state.voltage_reads.waiters() == 1
         });
         std::thread::sleep(GATE_HOLD);
         release.send(()).unwrap();
-        assert_eq!(claim.join().unwrap().unwrap(), "p");
-        assert!(discovery.join().unwrap());
-        // Nothing runs now, the last claim sees the kept one held
-        let kept = ProbeClaim::take(&state, "p", Method::TargetResolve).unwrap();
-        let other = ProbeClaim::take(&state, "q", Method::TargetResolve).unwrap();
-        drop((other, kept));
+        assert_eq!(claim.join().unwrap().unwrap(), "v");
+        assert_eq!(vtref.join().unwrap(), 3300);
+        // Nothing runs now, this claim does not wait
+        drop(ProbeClaim::take(&state, "v", Method::TargetResolve).unwrap());
         return;
     }
     let stderr = discovery_child(TEST, true);
@@ -5326,16 +5274,7 @@ fn a_reserve_that_waited_writes_one_wait_line_only_with_timing_on() {
     let waited: u128 = values(&waits, "waited_us=")[0].parse().unwrap();
     assert!(waited >= hold_us, "{stderr}");
     let discoveries = lines_from(&stderr, "TIMING hub-discovery ");
-    assert_eq!(values(&discoveries, "outcome="), ["ok"; 4], "{stderr}");
-    let mut held = values(&discoveries, "held=");
-    held.sort_unstable();
-    assert_eq!(held, ["0", "0", "0", "1"], "{stderr}");
-    let longest = values(&discoveries, "total_us=")
-        .iter()
-        .map(|us| us.parse::<u128>().unwrap())
-        .max()
-        .unwrap();
-    assert!(longest >= hold_us, "{stderr}");
+    assert_eq!(values(&discoveries, "outcome="), ["ok"; 3], "{stderr}");
     let off = discovery_child(TEST, false);
     assert!(lines_from(&off, "TIMING hub-").is_empty(), "{off}");
 }
@@ -5788,25 +5727,25 @@ fn a_state_change_names_the_kind_of_the_sessions_probe() {
     }
 }
 
-// Listed probes as selector and connection state pairs in order
-fn listed_states(state: &RpcState) -> Value {
+// Listed probes as selector, session id and attach under way, in order
+fn listed_holds(state: &RpcState) -> Value {
     let response = call(state, &mut Negotiation::Accepted, "probe.list", None);
     response["result"]["probes"]
         .as_array()
         .unwrap_or_else(|| panic!("{response}"))
         .iter()
-        .map(|probe| json!([probe["selector"], probe["connection_state"]]))
+        .map(|probe| json!([probe["selector"], probe["session_id"], probe["attaching"]]))
         .collect()
 }
 
-// Probe with session listed in_use, other probe keeps its state
-// Second client attach refused, after detach probe listed discovered
+// Probe with a session lists its id, the other probe lists free
+// Second client attach refused, after detach the probe lists free
 #[test]
-fn probe_list_reports_a_probe_with_a_session_in_use_until_it_is_detached() {
+fn probe_list_names_a_probe_s_session_until_it_is_detached() {
     let _one_start = SCRIPTED_STARTS.blocking_lock();
     let state = holding_state();
-    let unheld = json!([[SCRIPTED_PROBE, "available"], ["q", "available"]]);
-    assert_eq!(listed_states(&state), unheld);
+    let unheld = json!([[SCRIPTED_PROBE, null, false], ["q", null, false]]);
+    assert_eq!(listed_holds(&state), unheld);
     let owner = ConnectionCredential::issue();
     let attached = call_as(
         &state,
@@ -5818,8 +5757,8 @@ fn probe_list_reports_a_probe_with_a_session_in_use_until_it_is_detached() {
     let session = attached["result"]["status"]["session_id"].clone();
     assert!(session.is_string(), "{attached}");
     assert_eq!(
-        listed_states(&state),
-        json!([[SCRIPTED_PROBE, "in_use"], ["q", "available"]])
+        listed_holds(&state),
+        json!([[SCRIPTED_PROBE, session, false], ["q", null, false]])
     );
     let refused = call(
         &state,
@@ -5840,12 +5779,12 @@ fn probe_list_reports_a_probe_with_a_session_in_use_until_it_is_detached() {
         Some(json!({"session_id": session, "client_id": "owner"})),
     );
     assert!(detached.get("result").is_some(), "{detached}");
-    assert_eq!(listed_states(&state), unheld);
+    assert_eq!(listed_holds(&state), unheld);
 }
 
-// Reserved probe listed in_use until reservation released
+// Reserved probe listed attaching until reservation released
 #[test]
-fn probe_list_reports_a_reserved_probe_in_use_until_it_is_released() {
+fn probe_list_reports_a_reserved_probe_attaching_until_it_is_released() {
     let state = discovering_state(
         shipped_catalog(),
         ScriptedDiscoverySource::probes(vec![
@@ -5859,62 +5798,38 @@ fn probe_list_reports_a_reserved_probe_in_use_until_it_is_released() {
         .reserve(&probe_record("p", "SER-P"))
         .unwrap();
     assert_eq!(
-        listed_states(&state),
-        json!([["p", "in_use"], ["q", "available"]])
+        listed_holds(&state),
+        json!([["p", null, true], ["q", null, false]])
     );
     assert!(state.lock().hub.release_probe(reservation));
     assert_eq!(
-        listed_states(&state),
-        json!([["p", "available"], ["q", "available"]])
+        listed_holds(&state),
+        json!([["p", null, false], ["q", null, false]])
     );
 }
 
-// Held probe in_use whatever discovery saw (unheld one keeps state)
+// Held probe never lists free, whatever discovery saw
 #[test]
 fn a_held_probe_is_in_use_whatever_discovery_saw() {
     let cases = [
-        (crate::ConnectionState::Available, "available"),
-        (crate::ConnectionState::Busy, "busy"),
-        (
-            crate::ConnectionState::PermissionDenied,
-            "permission_denied",
-        ),
-        (crate::ConnectionState::Disconnected, "error"),
+        (crate::ConnectionState::Available, undenied_access()),
+        (crate::ConnectionState::PermissionDenied, "denied"),
     ];
-    for (discovered, word) in cases {
+    for (discovered, access) in cases {
         let state = discovering_state(
             shipped_catalog(),
             ScriptedDiscoverySource::probes(vec![listed("p", discovered), listed("q", discovered)]),
         );
         let _reservation = state.lock().hub.reserve(&listed("p", discovered)).unwrap();
         assert_eq!(
-            listed_states(&state),
-            json!([["p", "in_use"], ["q", word]]),
-            "{word}"
+            listed_holds(&state),
+            json!([["p", null, true], ["q", null, false]]),
+            "{access}"
         );
+        let response = call(&state, &mut Negotiation::Accepted, "probe.list", None);
+        let unheld = &response["result"]["probes"][1];
+        assert_eq!(unheld["access"], access, "{response}");
     }
-}
-
-// Discovery receives the held probe list
-#[test]
-fn discovery_skips_the_probes_the_hub_holds() {
-    let source = Arc::new(RecordingDiscovery::default());
-    let state = RpcState::with_discovery(
-        worker_config(),
-        shipped_catalog(),
-        Box::new(Arc::clone(&source)),
-    );
-    let _reservation = state
-        .lock()
-        .hub
-        .reserve(&probe_record("p", "SER-P"))
-        .unwrap();
-    call(&state, &mut Negotiation::Accepted, "probe.list", None);
-    call(&state, &mut Negotiation::Accepted, "hub.doctor", None);
-    assert_eq!(
-        *source.held.lock().unwrap(),
-        [vec!["p".to_owned()], vec!["p".to_owned()]]
-    );
 }
 
 #[test]
@@ -5930,7 +5845,7 @@ fn target_resolve_reports_each_discovery_failure_by_its_stable_code() {
         (
             DiscoveryFailure::Backend("WinUSB error 31".into()),
             "driver",
-            "WinUSB",
+            "WinUSB error 31",
         ),
     ];
     for (failure, code, detail) in cases {
@@ -5940,10 +5855,10 @@ fn target_resolve_reports_each_discovery_failure_by_its_stable_code() {
             discovering_state(shipped_catalog(), ScriptedDiscoverySource::failure(failure));
         state.detector = Arc::new(detector);
         let response = resolve(&state, json!({"probe": "p"}));
-        // busy_device names its probe (the selector); other details stay out
+        // busy_device names its probe, driver its cause; other details stay out
         let mut data =
             json!({"code": code, "action": "fix_setup", "target_state_uncertain": false});
-        if code == "busy_device" {
+        if matches!(code, "busy_device" | "driver") {
             data["detail"] = json!(detail);
         } else {
             assert!(!response.to_string().contains(detail), "{code}");
@@ -8258,7 +8173,6 @@ fn reported_watchpoint_comparators_make_watchpoints_executable() {
         detached_reason: None,
         facts: Some(facts),
         probe_selector: "p".into(),
-        probe_in_use: true,
         probe_kind: opi_protocol::ProbeKind::CmsisDap,
         target: None,
         controller: None,
@@ -9476,7 +9390,6 @@ fn line_kind_sorts_every_method_and_event_for_the_session_files() {
         detached_reason: None,
         facts: None,
         probe_selector: "usb:0483:374b:SER:-".into(),
-        probe_in_use: true,
         probe_kind: opi_protocol::ProbeKind::CmsisDap,
         target: Some(target.clone()),
         controller: None,
@@ -12399,28 +12312,6 @@ fn a_detach_that_races_a_spent_restart_budget_closes_it_reattach_failed() {
     let _ = std::fs::remove_file(&log);
 }
 
-// A claim waits for a discovery doctor started before it
-#[test]
-fn a_claim_waits_for_a_doctor_discovery_started_before_it() {
-    let (state, source, release) = gated_state();
-    let doctor = {
-        let state = state.clone();
-        std::thread::spawn(move || call(&state, &mut Negotiation::Accepted, "hub.doctor", None))
-    };
-    wait_for("the gated discovery never started", || {
-        source.calls.load(Ordering::SeqCst) == 1
-    });
-    let claim = claim_thread(&state, "p");
-    wait_for("the claim did not wait for doctor's discovery", || {
-        state.discoveries.waiters() == 1
-    });
-    assert!(!claim.is_finished());
-    release.send(()).unwrap();
-    assert_eq!(claim.join().unwrap().unwrap(), "p");
-    let reply = doctor.join().unwrap();
-    assert!(reply.get("result").is_some(), "{reply}");
-}
-
 // Uncertain failure is one worker_failure marks target state unknown
 #[test]
 fn an_uncertain_failure_is_one_whose_data_says_the_target_state_is_unknown() {
@@ -13218,7 +13109,6 @@ fn the_enforced_memory_limit_is_the_advertised_one() {
         detached_reason: None,
         facts,
         probe_selector: "p".into(),
-        probe_in_use: true,
         probe_kind: opi_protocol::ProbeKind::CmsisDap,
         target: None,
         controller: None,
@@ -13357,8 +13247,8 @@ impl DiscoverySource for VoltageGated {
     }
 }
 
-#[test]
-fn a_claim_waits_for_a_vtref_voltage_read_started_before_it() {
+// State whose voltage reads stall until release gets a message
+fn voltage_gated_state() -> (RpcState, Arc<VoltageGated>, mpsc::Sender<()>) {
     let (release, gate) = std::sync::mpsc::channel();
     let source = Arc::new(VoltageGated {
         probes: ScriptedDiscoverySource::probes(vec![kind_record("v", "SER-V", &["jlink"])]),
@@ -13370,21 +13260,45 @@ fn a_claim_waits_for_a_vtref_voltage_read_started_before_it() {
         shipped_catalog(),
         Box::new(Arc::clone(&source)),
     );
-    let vtref = {
-        let state = state.clone();
-        std::thread::spawn(move || vtref_mv(&state, "v"))
-    };
+    (state, source, release)
+}
+
+// probe.vtref of v on its own thread, its millivolts
+fn vtref_thread(state: &RpcState) -> std::thread::JoinHandle<Value> {
+    let state = state.clone();
+    std::thread::spawn(move || vtref_mv(&state, "v"))
+}
+
+#[test]
+fn a_claim_waits_for_a_vtref_voltage_read_started_before_it() {
+    let (state, source, release) = voltage_gated_state();
+    let vtref = vtref_thread(&state);
     wait_for("the gated voltage read never started", || {
         source.reads.load(Ordering::SeqCst) == 1
     });
     let claim = claim_thread(&state, "v");
     wait_for("the claim did not wait for the voltage read", || {
-        state.discoveries.waiters() == 1
+        state.voltage_reads.waiters() == 1
     });
     assert!(!claim.is_finished());
     release.send(()).unwrap();
     assert_eq!(claim.join().unwrap().unwrap(), "v");
     assert_eq!(vtref.join().unwrap(), 3300);
+}
+
+// Probe taken after vtref listed it and before the read is left alone
+#[test]
+fn vtref_does_not_open_a_probe_taken_while_it_listed() {
+    let voltage = voltage_source(&["swd", "jlink"], Ok(Some(3300)));
+    let (state, source, release) = gated_state(voltage.clone());
+    let vtref = vtref_thread(&state);
+    wait_for("the gated discovery never started", || {
+        source.calls.load(Ordering::SeqCst) == 1
+    });
+    let _held = test_driver::reserve_probe(&state, "v").unwrap();
+    release.send(()).unwrap();
+    assert!(vtref.join().unwrap().is_null());
+    assert_eq!(voltage.voltage_calls(), 0);
 }
 
 // Voltage read by the scripted worker as the voltage child
@@ -15777,6 +15691,10 @@ fn worker_rows_match_the_contract_and_the_class_map() {
         sent.remove(&(-32015, "not_detected".to_owned())),
         "{sent:?}"
     );
+    // A held probe goes out as busy_device
+    assert!(sent.remove(&(-32010, "busy_device".to_owned())), "{sent:?}");
+    // A probe that does not open goes out as driver
+    assert!(sent.remove(&(-32010, "driver".to_owned())), "{sent:?}");
     assert!(
         sent.iter().all(|(_, word)| words.contains(word.as_str())),
         "{sent:?}"
@@ -17082,7 +17000,7 @@ fn detach_on_thread(
 }
 
 // Another connection's attach and resolve while the probe is held
-fn refused_as_releasing(state: &RpcState, probe: &str) {
+fn refused_as_releasing(state: &RpcState, probe: &str, closing: &Value) {
     let other = ConnectionCredential::issue();
     let attach = json!({"client_id": "other", "probe": probe});
     let refused = rpc_as(state, &other, "session.attach", attach);
@@ -17092,12 +17010,12 @@ fn refused_as_releasing(state: &RpcState, probe: &str) {
         -32015,
         "probe_releasing",
     );
-    let listed = listed_states(state);
+    let listed = listed_holds(state);
     assert!(
         listed
             .as_array()
             .unwrap()
-            .contains(&json!([probe, "in_use"])),
+            .contains(&json!([probe, closing, false])),
         "{listed}"
     );
 }
@@ -17124,38 +17042,31 @@ fn an_attach_right_after_a_detach_gets_the_probe() {
     assert!(again.get("result").is_some(), "{again}");
 }
 
-// Rows b and g: while the detached worker stops, a second connection's
-// attach and resolve are refused as releasing and the list says in use;
-// the detach answers after the stop, then the probe attaches again
+// Rows b and g: a second connection while the detached worker stops
+// Its attach and resolve are refused, the list names the session
+// The detach answers after the stop, then the probe attaches again
 #[test]
 fn a_probe_whose_detached_worker_still_stops_is_refused_as_releasing() {
     let (state, workers) = scripted_state();
     let owner = ConnectionCredential::issue();
     let session = scripted_attach(&state, &owner);
-    let id: SessionId = session.as_str().unwrap().parse().unwrap();
-    let observer = ConnectionCredential::issue();
-    let (_, mut subscription) = state.lock().hub.subscribe(&observer);
     let script = Arc::clone(workers.script());
     script.set_detach_error(Some(WorkerError::Timeout));
     let before = script.shutdowns();
     script.hold_shutdown(Some(before + 1));
     let detach = detach_on_thread(&state, &owner, &session);
     wait_for("the detached worker's stop", || script.shutdowns() > before);
-    refused_as_releasing(&state, "p");
-    assert_eq!(
-        last_wire_probe_state(&state, &mut subscription, id),
-        "in_use"
-    );
+    refused_as_releasing(&state, "p", &session);
     assert!(!detach.is_finished());
     script.hold_shutdown(None);
     let detached = detach.join().unwrap();
     assert!(detached.get("result").is_some(), "{detached}");
-    let listed = listed_states(&state);
+    let listed = listed_holds(&state);
     assert!(
         listed
             .as_array()
             .unwrap()
-            .contains(&json!(["p", "available"])),
+            .contains(&json!(["p", null, false])),
         "{listed}"
     );
     let other = ConnectionCredential::issue();
@@ -17195,7 +17106,7 @@ fn a_detach_under_a_rebuild_holds_its_probe_until_its_worker_stopped() {
     script.hold_shutdown(Some(before + 1));
     script.hold_detach(false);
     wait_for("the closing worker's stop", || script.shutdowns() > before);
-    refused_as_releasing(&state, "p");
+    refused_as_releasing(&state, "p", &session);
     assert!(!detach.is_finished());
     script.hold_shutdown(None);
     let detached = detach.join().unwrap();
@@ -17221,11 +17132,17 @@ async fn an_unsent_attach_holds_its_probe_until_its_worker_stopped() {
     let (state, workers) = scripted_state();
     let owner = ConnectionCredential::issue();
     let params = json!({"client_id": "owner", "probe": "p"});
-    let finished = {
+    let (finished, session) = {
         let (state, owner) = (state.clone(), owner.clone());
-        tokio::task::spawn_blocking(move || unsent_attach(&state, &owner, &params))
-            .await
-            .unwrap()
+        tokio::task::spawn_blocking(move || {
+            let finished = unsent_attach(&state, &owner, &params);
+            let sessions = call(&state, &mut Negotiation::Accepted, "session.list", None);
+            let session = sessions["result"]["sessions"][0]["session_id"].clone();
+            assert!(session.is_string(), "{sessions}");
+            (finished, session)
+        })
+        .await
+        .unwrap()
     };
     let script = Arc::clone(workers.script());
     let before = script.shutdowns();
@@ -17237,7 +17154,7 @@ async fn an_unsent_attach_holds_its_probe_until_its_worker_stopped() {
             wait_for("the rolled back worker's stop", || {
                 script.shutdowns() > before
             });
-            refused_as_releasing(&state, "p");
+            refused_as_releasing(&state, "p", &session);
         })
         .await
     };
@@ -17316,12 +17233,12 @@ fn a_worker_that_ignores_its_stop_frees_the_probe_within_one_stop_bound() {
             .hub
             .release_held(session.as_str().unwrap().parse().unwrap())
     );
-    let listed = listed_states(&state);
+    let listed = listed_holds(&state);
     assert!(
         listed
             .as_array()
             .unwrap()
-            .contains(&json!([SCRIPTED_PROBE, "available"])),
+            .contains(&json!([SCRIPTED_PROBE, null, false])),
         "{listed}"
     );
     let other = ConnectionCredential::issue();
@@ -17401,7 +17318,7 @@ fn a_recovering_detach_answers_after_the_rebuild_try_ends() {
     wait_for("the recovering session closed", || {
         state.lock().hub.snapshots().is_empty()
     });
-    refused_as_releasing(&state, "p");
+    refused_as_releasing(&state, "p", &session);
     std::thread::sleep(SCRIPTED_EXCHANGE);
     assert!(!detach.is_finished());
     let detached = detach.join().unwrap();
@@ -17452,14 +17369,14 @@ fn a_recovering_detach_answers_at_one_stop_bound_and_the_probe_stays_releasing()
     );
     assert!(took >= bound, "{took:?} < {bound:?}");
     assert!(took < bound + SCRIPTED_EXCHANGE, "{took:?}");
-    refused_as_releasing(&state, "p");
+    refused_as_releasing(&state, "p", &session);
     let _ = rebuild.join().unwrap();
     workers.script().set_status_delay(Duration::ZERO);
     wait_for("the probe released", || {
-        listed_states(&state)
+        listed_holds(&state)
             .as_array()
             .unwrap()
-            .contains(&json!(["p", "available"]))
+            .contains(&json!(["p", null, false]))
     });
     let other = ConnectionCredential::issue();
     let attached = rpc_as(
@@ -17474,10 +17391,10 @@ fn a_recovering_detach_answers_at_one_stop_bound_and_the_probe_stays_releasing()
 // AC3: busy_device says what holds the probe, what to do, and names it
 #[test]
 fn a_busy_probe_attach_gives_the_advice_and_names_the_probe() {
-    let state = discovering_state(
-        shipped_catalog(),
-        ScriptedDiscoverySource::probes(vec![listed("p", crate::ConnectionState::Busy)]),
-    );
+    let (state, workers) = scripted_state();
+    workers
+        .script()
+        .fail_next_attaches(1, WorkerErrorCode::ProbeBusy);
     let response = attach_reply(&state, "p");
     assert_refused(&response, -32010, "busy_device");
     assert_eq!(response["error"]["data"]["detail"], "p", "{response}");

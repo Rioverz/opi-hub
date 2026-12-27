@@ -246,7 +246,7 @@ fn worker_discovery_reports_a_worker_that_cannot_start() {
     if let Err(DiscoveryFailure::Backend(text)) = &failed {
         assert!(text.contains(&beside.display().to_string()), "{text}");
     }
-    assert_eq!(failed, source.discover_skipping(&[]));
+    assert_eq!(failed, source.discover());
 }
 
 #[test]
@@ -257,26 +257,19 @@ fn a_blocked_probe_is_refused_before_a_worker_starts() {
     };
     let mut hub = test_hub(vec![
         listed("denied", ConnectionState::PermissionDenied),
-        listed("busy", ConnectionState::Busy),
-        listed("driver", ConnectionState::Disconnected),
         probe("free", None),
     ]);
     let owner = ConnectionCredential::issue();
-    for (name, failure) in [
-        ("denied", DiscoveryFailure::Permission("denied".into())),
-        ("busy", DiscoveryFailure::Busy("busy".into())),
-        ("driver", DiscoveryFailure::Backend("driver".into())),
-    ] {
-        assert_eq!(
-            test_driver::attach(&mut hub, name, &owner),
-            Err(SessionError::Discovery(failure.clone()))
-        );
-        assert_eq!(
-            test_driver::reserve_probe(&mut hub, name),
-            Err(SessionError::Discovery(failure))
-        );
-        assert!(hub.coordinator.check_free(name).is_ok());
-    }
+    let denied = || SessionError::Discovery(DiscoveryFailure::Permission("denied".into()));
+    assert_eq!(
+        test_driver::attach(&mut hub, "denied", &owner),
+        Err(denied())
+    );
+    assert_eq!(
+        test_driver::reserve_probe(&mut hub, "denied"),
+        Err(denied())
+    );
+    assert!(hub.coordinator.check_free("denied").is_ok());
     assert_eq!(hub.workers.starts(), 0);
     assert_eq!(
         select_probe(test_driver::discover(&mut hub).unwrap(), "free").map(|probe| probe.selector),
@@ -15088,6 +15081,7 @@ fn only_a_lost_link_or_an_undetected_target_is_tried_again() {
     for code in [
         WorkerErrorCode::ProbeSelectionRequired,
         WorkerErrorCode::ProbeOpenFailed,
+        WorkerErrorCode::ProbeBusy,
         WorkerErrorCode::AccessFault,
         WorkerErrorCode::CoreStateUnknown,
     ] {

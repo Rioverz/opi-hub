@@ -81,6 +81,16 @@ Contract, within 1.x:
   - The same probe gives the same selector on the same PC and OPI release, as long as the probe's identity and
     how it is listed do not change. A selector may match more than one probe when the probe reports no serial.
   - The serial text and the discovery results inside a selector belong to the debug engine (the bullet above).
+- **What a `probe.list` entry does not promise:**
+  - No session and no attach under way does not mean an attach will work. Another program, a race, a wedged probe
+    or missing rights can still refuse it; only the attach answers (`busy_device` or `driver`).
+  - A session id does not mean someone works on the probe now. Activity and the controller are on the session.
+  - `allowed`: the Linux check of the probe's USB or serial device node passed. A missing node is `denied`. The
+    check does not cover a probe opened over HID. `not_checked` says nothing about rights.
+  - The hold is per selector: a probe listed under two selectors shows the session on the one it was attached by,
+    and probes without a serial that share a selector all show it.
+  - `busy_device` means another program or a kernel driver has claimed the probe's USB interface, or Windows denies
+    access to it. A program that holds the probe over HID or a serial port is not reported that way.
 
 Internal:
 - **Worker IPC:**
@@ -99,7 +109,7 @@ Internal:
 | Counter | First public release | Note |
 |---|---|---|
 | Product/package | `1.0.0` | distinct from the opi-hub API counter |
-| opi-hub API | `1.0.0` | today `0.3.0` (`RPC_API_VERSION` in `crates/opi-protocol/src/version.rs`) |
+| opi-hub API | `1.0.0` | today `0.4.0` (`RPC_API_VERSION` in `crates/opi-protocol/src/version.rs`) |
 | Worker IPC | an integer; the current value is `WORKER_IPC_VERSION` (`crates/opi-protocol/src/version.rs`) | internal; never presented as a product version |
 | CLI machine output | `opi-cli/1` | its own schema identifier; does not inherit the hub API number |
 | MCP | none of its own | the `opi-mcp` package version identifies its released surface |
@@ -164,6 +174,12 @@ Internal:
   - User-visible CLI use warns on stderr. RPC replies do not gain an ad-hoc warning field.
   - A deprecated item stays for at least one complete minor release and six months, whichever is longer, and is
     removed only in the next major.
+  - Maintainer ruling for Hub API 0.4: `probe.list` entries drop `connection_state`, `target_voltage_mv` and
+    `board_revision` without the deprecation period, because before 1.0 a 0.4 hub refuses every 0.3 client at
+    `hub.negotiate`, so no client reads these fields across the raise, and the two last ones never carried a value.
+    Also under this ruling, `session.attach` and `target.resolve` answer a probe that fails to open with `driver`,
+    its cause in `detail`, in place of `probe_open_failed` (`busy_device` when another program or a kernel driver has
+    claimed its USB interface), and a session's probe drops `connection_state`.
 - **1.0 ships only archives.** crates.io publication, `#[non_exhaustive]`, downstream Rust compile fixtures and the
   public-export audit move to the first later crates.io publication.
 - **Until automated compatibility gates exist,** a written specification of each contract change, checked by
@@ -249,8 +265,8 @@ lands, the written specification and its independent check are the manual semant
 | CLI and MCP baselines unchanged or deliberately updated | every change | partly enforced: opi-cli and opi-mcp each run their baseline test (`tests/baseline.rs`) in pull-request CI; no complete baseline yet |
 | Compatibility and timing tests run | every change | not enforced as a gate |
 | Release notes updated, with class and maintainer ruling linked | every change | not enforced |
-| Version values match the declared class; one version everywhere | every change | partly enforced: `tools/validate_contract.py` compares the generator's API, JSON-RPC and worker IPC versions with the constants in `crates/opi-protocol/src/version.rs`, and release packaging refuses differing crate versions; hand-written fixture versions are not compared, and the class rule is not enforced |
-| Class/ruling fields and linkage, complete CLI/MCP baselines, release-note gate, version consistency of hand-written fixture versions and the class rule | added before 1.0 | not enforced (to be built) |
+| Version values match the declared class; one version everywhere | every change | partly enforced: `tools/validate_contract.py` compares the generator's API, JSON-RPC and worker IPC versions with the constants in `crates/opi-protocol/src/version.rs`, and the API version also with `tools/hub_ws.py` and the table in section 2 of this file; the fixtures take their API and worker IPC versions from the generator; release packaging refuses differing crate versions; the class rule is not enforced |
+| Class/ruling fields and linkage, complete CLI/MCP baselines, release-note gate and the class rule | added before 1.0 | not enforced (to be built) |
 | 1.0 cross tests: synthetic older and newer messages, frozen release candidate in place of a prior 1.x archive | before 1.0 | not enforced (to be built) |
 | Automatic semantic diff and version-bump check; tests against real prior archives | after 1.0 | not enforced; needs a released baseline |
 

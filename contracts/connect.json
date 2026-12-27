@@ -16,7 +16,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -62,7 +62,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -108,7 +108,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -154,7 +154,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -200,7 +200,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -246,7 +246,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -292,7 +292,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -375,7 +375,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -425,7 +425,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -481,7 +481,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -542,7 +542,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -597,7 +597,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -648,7 +648,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -694,7 +694,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -740,7 +740,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -786,7 +786,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -832,7 +832,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -883,7 +883,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -934,7 +934,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -976,7 +976,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -1048,7 +1048,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -1094,7 +1094,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -1140,7 +1140,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -1186,7 +1186,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -1232,7 +1232,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -1283,7 +1283,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -1764,7 +1764,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -1807,7 +1807,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -1853,7 +1853,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -1919,7 +1919,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -1961,7 +1961,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -2008,7 +2008,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000
@@ -2055,7 +2055,7 @@
         },
         {
           "content": {
-            "api_version": "0.3.0",
+            "api_version": "0.4.0",
             "endpoint": "<url>",
             "pid": 4242,
             "started_at_ms": 1766620800000

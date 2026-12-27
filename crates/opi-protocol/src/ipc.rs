@@ -123,31 +123,6 @@ impl FlashRegion {
     pub const ALL: [FlashRegion; 4] = [Self::Main, Self::Option, Self::Otp, Self::External];
 }
 
-/// Probe connection state on the wire
-///
-/// Contract `ProbeIdentity.connection_state`
-/// Used in `probe.list` and in session `probe`
-/// Not the opi-hub discovery state (which has no `InUse`)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProbeConnectionState {
-    Available,
-    InUse,
-    Busy,
-    PermissionDenied,
-    Error,
-}
-
-impl ProbeConnectionState {
-    pub const ALL: [ProbeConnectionState; 5] = [
-        Self::Available,
-        Self::InUse,
-        Self::Busy,
-        Self::PermissionDenied,
-        Self::Error,
-    ];
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum WorkerCommand {

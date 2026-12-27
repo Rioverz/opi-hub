@@ -145,6 +145,27 @@ class VersionConstantTests(unittest.TestCase):
         with self.assertRaisesRegex(hub_contract.Err, "RPC_API_VERSION is written more than once"):
             validate_contract.check_version_constants(path)
 
+    def test_each_other_copy_of_the_api_version_is_checked(self) -> None:
+        api = validate_contract._build_contract().API_VERSION
+        copies = validate_contract.API_VERSION_COPIES
+        self.assertIs(validate_contract.check_version_constants.__defaults__[1], copies)
+        self.assertEqual([path.name for path, _ in copies], ["hub_ws.py", "CONTRACTS.md"])
+        for index, (source, pattern) in enumerate(copies):
+            text = source.read_text(encoding="utf-8")
+            line = next(row for row in text.splitlines() if re.search(pattern, row))
+            for case, scratch, found in (
+                ("other", line.replace(api, f"{api}.9"), [f"{api}.9"]),
+                ("missing", "", []),
+                ("twice", f"{line}\n{line}", [api, api]),
+            ):
+                with self.subTest(source.name, case=case), tempfile.TemporaryDirectory() as folder:
+                    path = Path(folder) / source.name
+                    path.write_text(text.replace(line, scratch), encoding="utf-8")
+                    changed = (*copies[:index], (path, pattern), *copies[index + 1:])
+                    expected = re.escape(f"{source.name}: hub API version is {found}, want ['{api}']")
+                    with self.assertRaisesRegex(hub_contract.Err, expected):
+                        validate_contract.check_version_constants(api_copies=changed)
+
     def test_main_runs_the_version_check(self) -> None:
         with mock.patch.object(validate_contract, "check_version_constants",
                                side_effect=hub_contract.Err("version check ran")):

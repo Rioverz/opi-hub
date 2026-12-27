@@ -4,7 +4,7 @@ This page takes you from a wired board to a halted core over JTAG with one targe
 
 ## Before you start
 
-- A probe that can drive JTAG, and OPI installed ([Install](../README.md#install)). A probe that opens without trouble shows state `available` in `opi probe list`; [Probe access](../README.md#probe-access) lists every state.
+- A probe that can drive JTAG, and OPI installed ([Install](../README.md#install)). `opi probe list` shows the probe; [Probe access](../README.md#probe-access) says what to do when this user cannot open it.
 - A target with a single JTAG device on the chain. OPI claims one target per chain. A chain with several devices is not supported.
 - Wires from the probe to the board: `TCK`, `TMS`, `TDI`, `TDO`, ground, and the probe's target-voltage sense pin to the board's supply. Wire `nRST` too if you want to attach under reset. Pin names differ between boards and probes, so check both pinouts.
 
@@ -62,5 +62,5 @@ $ arm-none-eabi-gdb app.elf -ex "$(opi gdb)"
 ## See also
 
 - [Chips and probes](../README.md#chips-and-probes) for transport defaults and flash rules.
-- [Probe access](../README.md#probe-access) for connection states.
+- [Probe access](../README.md#probe-access) for the rights a probe needs.
 - The [README](../README.md).

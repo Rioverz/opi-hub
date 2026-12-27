@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::action_log::{ActionLine, Event, Outcome};
 
-use opi_protocol::{IdentityWarning, WorkerErrorCode};
+use opi_protocol::{DetectionReason, IdentityWarning, WorkerErrorCode};
 
 use crate::gdb::Bound;
 use crate::sessions::{
@@ -135,7 +135,7 @@ pub(super) struct ProbeClaim {
 
 impl ProbeClaim {
     // Select probe from one unlocked discovery, reserve under lock
-    // No open before earlier discoveries end (see HubAccess::reserve)
+    // No open before earlier voltage reads end (see HubAccess::reserve)
     // Reserve names `method` as holder (labelled copy not kept)
     pub(super) fn take(state: &RpcState, name: &str, method: Method) -> Result<Self, SessionError> {
         let (probe, reservation, serial) = claim_probe(&mut &state.claiming(method), name)?;
@@ -287,6 +287,12 @@ impl ProbeClaim {
             Err(AttachFailure::Worker(error)) => {
                 replug_refusal(&state, &id, &self.probe.selector, Method::SessionAttach)
                     .unwrap_or_else(|| {
+                        if let WorkerError::Typed { code, message, .. } = &error
+                            && let Some(refused) =
+                                open_refusal(*code, message, &self.probe.selector)
+                        {
+                            return session_reply(id, &refused.into(), Method::SessionAttach);
+                        }
                         let failure = worker_error(&error, Phase::Attach, Method::SessionAttach);
                         error_reply(id, error.to_string(), failure)
                     })
@@ -717,6 +723,17 @@ fn replug_refusal(
     Some(session_reply(id.clone(), &refusal, method))
 }
 
+// Discovery failure of a failed probe open (None for another fault)
+fn open_refusal(code: WorkerErrorCode, detail: &str, selector: &str) -> Option<DiscoveryFailure> {
+    if code == WorkerErrorCode::ProbeBusy {
+        Some(DiscoveryFailure::Busy(selector.to_owned()))
+    } else if code == WorkerErrorCode::ProbeOpenFailed {
+        Some(DiscoveryFailure::Backend(detail.to_owned()))
+    } else {
+        None
+    }
+}
+
 // Why target.resolve could not take probe (stable reason, no backend)
 fn probe_refusal(id: RpcId, error: &SessionError) -> RpcResponse {
     let refusal = match error {
@@ -753,6 +770,17 @@ fn resolve_response(
         Err(ResolveError::NotDetected(text)) => not_detected(&text),
         Err(ResolveError::Observation(observation)) => {
             crate::lifecycle::hub_log(&detection_failure_line(probe, &observation));
+            // The message says why the open failed, as in an attach
+            if let DetectionReason::Worker(code) = observation.code
+                && let Some(refused) = open_refusal(
+                    code,
+                    observation.detail.as_deref().unwrap_or_default(),
+                    probe,
+                )
+            {
+                let error = discovery_error(&refused, SetupCode::DetectionFailed);
+                return error_reply(id, refused.to_string(), error);
+            }
             let error = HubError::knowing(detection_error(observation.code), false);
             match observation.detail {
                 Some(detail) => error.detail(detail),

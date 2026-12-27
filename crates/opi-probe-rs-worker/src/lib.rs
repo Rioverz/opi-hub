@@ -38,12 +38,9 @@ use core_state::{
 };
 #[cfg(test)]
 use detach::{DetachSteps, detach, detach_outcome};
+use discovery::{discover, probe_selector, target_info};
 #[cfg(test)]
-use discovery::{
-    UsbHost, claim, claimed_interface, claimed_state, listed_state, listing_has_no_bus, select_one,
-    stable_selector,
-};
-use discovery::{discover, probe_selector, skipped_selectors, target_info};
+use discovery::{listed_state, listing_has_no_bus, select_one, stable_selector, usb_listing};
 #[cfg(test)]
 use failure::{
     MESSAGE_CUT_MARK, MESSAGE_MAX_CHARS, chain_message, classify, error, error_text, open_failure,
@@ -104,7 +101,7 @@ pub fn run_main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if args.first().map(String::as_str) == Some(DISCOVER_FLAG) {
-        return discover(&skipped_selectors(&args));
+        return discover();
     }
     if args.first().map(String::as_str) == Some(TARGET_VOLTAGE_FLAG) {
         // None exits 1 with one stderr line

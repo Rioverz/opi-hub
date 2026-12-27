@@ -87,18 +87,18 @@ pub use ipc::{
     BreakpointKind, CUT_MARKER, CommandEnvelope, DetachResultReason, DetachState, EnvelopeHeader,
     EraseRegion, FlashOutcome, FlashRange, FlashRegion, FlashStage, GdbRegister, GdbRegisterSource,
     IPC_LINE_READ_LIMIT, ImageFormat, ImageRun, IpcLineError, MAX_IPC_LINE_BYTES,
-    MAX_MEMORY_BLOCK_BYTES, MAX_RTT_SCAN_BYTES, ProbeConnectionState, RamRegion, ReplyEnvelope,
-    ResetAfterProgram, RttChannelMode, RttDownChannel, RttRange, RttRangeError, RttReadBytes,
-    RttReadBytesError, RttScan, RttUpChannel, RttWriteData, RttWriteDataError, SemihostingPiece,
-    SemihostingReport, StopReason, WatchAccess, WorkerCapabilities, WorkerCommand,
-    WorkerDetachReason, WorkerEvent, WorkerReply, WorkerRunState, cut_text, ipc_line,
+    MAX_MEMORY_BLOCK_BYTES, MAX_RTT_SCAN_BYTES, RamRegion, ReplyEnvelope, ResetAfterProgram,
+    RttChannelMode, RttDownChannel, RttRange, RttRangeError, RttReadBytes, RttReadBytesError,
+    RttScan, RttUpChannel, RttWriteData, RttWriteDataError, SemihostingPiece, SemihostingReport,
+    StopReason, WatchAccess, WorkerCapabilities, WorkerCommand, WorkerDetachReason, WorkerEvent,
+    WorkerReply, WorkerRunState, cut_text, ipc_line,
 };
 pub use methods::{
     Method, TARGET_OPERATION_ROUTES, frozen_openrpc, method_errors, method_names, universal_errors,
 };
 pub use probe::{
-    NamedProbe, ProbeIdentity, ProbeKind, ProbeListResult, ProbeProtocol, ProbeTemperatureResult,
-    ProbeVtrefParams, ProbeVtrefResult, probes_named,
+    NamedProbe, ProbeAccess, ProbeIdentity, ProbeKind, ProbeListResult, ProbeProtocol,
+    ProbeTemperatureResult, ProbeVtrefParams, ProbeVtrefResult, probes_named,
 };
 pub use rpc::{RpcError, RpcId, RpcNotification, RpcRequest, RpcResponse};
 pub use rtt::{
@@ -138,8 +138,7 @@ pub use version::{
 };
 pub use worker_error::{TargetStateKnowledge, WorkerErrorCode};
 pub use worker_flags::{
-    DISCOVER_FLAG, PROBE_SELECTOR_FLAG, SKIP_SELECTOR_FLAG, TARGET_FAMILIES_ENV,
-    TARGET_VOLTAGE_FLAG,
+    DISCOVER_FLAG, PROBE_SELECTOR_FLAG, TARGET_FAMILIES_ENV, TARGET_VOLTAGE_FLAG,
 };
 
 #[cfg(any(test, feature = "test-support"))]

@@ -10,10 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use opi_protocol::{
-    DISCOVER_FLAG, PROBE_SELECTOR_FLAG, SKIP_SELECTOR_FLAG, TARGET_FAMILIES_ENV,
-    TARGET_VOLTAGE_FLAG,
-};
+use opi_protocol::{DISCOVER_FLAG, PROBE_SELECTOR_FLAG, TARGET_FAMILIES_ENV, TARGET_VOLTAGE_FLAG};
 
 #[cfg(any(test, feature = "test-support"))]
 mod scripted;
@@ -426,14 +423,9 @@ pub fn priority_class(pid: u32) -> io::Result<String> {
 
 /// Run worker discovery once and collect its output
 ///
-/// Held probes passed as skip selectors (worker leaves them unopened)
 /// Child past deadline killed, reaped ([`io::ErrorKind::TimedOut`])
-pub fn discover_probes(
-    worker: &WorkerProgram,
-    held: &[String],
-    deadline: Duration,
-) -> io::Result<CompletedProcess> {
-    discover_probes_until(worker, held, deadline, &AtomicBool::new(false))
+pub fn discover_probes(worker: &WorkerProgram, deadline: Duration) -> io::Result<CompletedProcess> {
+    discover_probes_until(worker, deadline, &AtomicBool::new(false))
 }
 
 /// Run worker discovery once, cut short by a stop flag
@@ -441,20 +433,16 @@ pub fn discover_probes(
 /// A set flag ends the child as its deadline does
 pub fn discover_probes_until(
     worker: &WorkerProgram,
-    held: &[String],
     deadline: Duration,
     stop: &AtomicBool,
 ) -> io::Result<CompletedProcess> {
-    run_until(discover_command(worker, held), deadline, stop)
+    run_until(discover_command(worker), deadline, stop)
 }
 
 // Program arguments last (production program has none at discovery)
-fn discover_command(worker: &WorkerProgram, held: &[String]) -> Command {
+fn discover_command(worker: &WorkerProgram) -> Command {
     let mut command = Command::new(&worker.executable);
     command.arg(DISCOVER_FLAG);
-    for selector in held {
-        command.arg(SKIP_SELECTOR_FLAG).arg(selector);
-    }
     command.args(&worker.args);
     every_start(&mut command, worker);
     command

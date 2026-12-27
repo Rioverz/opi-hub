@@ -1056,10 +1056,6 @@ fn every_hub_event_gives_back_its_method_and_params() {
     assert_eq!(frames[0]["method"], "session.state_changed");
     let status = &mut frames[0]["params"]["status"];
     status["detached_reason"] = Value::Null;
-    let probe = status["probe"].as_object_mut().unwrap();
-    for member in ["capabilities", "firmware_version", "target_voltage_mv"] {
-        assert!(probe.remove(member).is_some(), "{member}");
-    }
     frames.push(hubs_overflow());
     let mut methods: Vec<&str> = frames
         .iter()

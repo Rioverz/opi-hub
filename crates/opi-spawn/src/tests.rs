@@ -28,39 +28,15 @@ fn probe_selector_is_the_only_added_argument() {
 }
 
 #[test]
-fn discovery_adds_only_the_held_probes_to_skip() {
-    let program = WorkerProgram::production().unwrap();
-    let args = |held: &[String]| -> Vec<OsString> {
-        discover_command(&program, held)
-            .get_args()
-            .map(ToOwned::to_owned)
-            .collect()
-    };
-    assert_eq!(args(&[]), [OsString::from("--discover")]);
+fn discovery_passes_its_flag_then_the_program_arguments() {
+    let mut program = WorkerProgram::production().unwrap();
+    let command = discover_command(&program);
+    assert_eq!(command.get_args().collect::<Vec<_>>(), ["--discover"]);
+    assert!(command.get_envs().next().is_none());
+    program.args = vec!["discover-hang".into()];
     assert_eq!(
-        args(&["usb:1:2:A:0".into(), "usb:1:2:B:0".into()]),
-        [
-            OsString::from("--discover"),
-            "--skip-selector".into(),
-            "usb:1:2:A:0".into(),
-            "--skip-selector".into(),
-            "usb:1:2:B:0".into()
-        ]
-    );
-    assert!(discover_command(&program, &[]).get_envs().next().is_none());
-    // Program arguments after skip selectors
-    let mut scripted = program.clone();
-    scripted.args = vec!["discover-hang".into()];
-    assert_eq!(
-        discover_command(&scripted, &["usb:1:2:A:0".into()])
-            .get_args()
-            .collect::<Vec<_>>(),
-        [
-            "--discover",
-            "--skip-selector",
-            "usb:1:2:A:0",
-            "discover-hang"
-        ]
+        discover_command(&program).get_args().collect::<Vec<_>>(),
+        ["--discover", "discover-hang"]
     );
 }
 
@@ -471,8 +447,7 @@ fn names_the_missing_program(error: &io::Error, program: &std::path::Path) {
 #[test]
 fn a_discovery_worker_that_cannot_start_names_its_path() {
     let program = missing_program();
-    let held = ["held-probe".to_owned()];
-    let Err(error) = discover_probes(&program, &held, Duration::from_secs(5)) else {
+    let Err(error) = discover_probes(&program, Duration::from_secs(5)) else {
         panic!("a missing worker ran");
     };
     names_the_missing_program(&error, &program.executable);
@@ -497,7 +472,7 @@ fn a_worker_that_cannot_be_run_keeps_its_os_error_kind() {
         std::env::consts::EXE_SUFFIX
     ));
     std::fs::write(&program.executable, b"not a program\n").unwrap();
-    let discovered = discover_probes(&program, &[], Duration::from_secs(5)).map(|_| ());
+    let discovered = discover_probes(&program, Duration::from_secs(5)).map(|_| ());
     let started = WorkerProcess::start_with_stderr(&program, |_, _| Ok(())).map(|_| ());
     let _ = std::fs::remove_file(&program.executable);
     for failed in [discovered, started] {
@@ -1014,9 +989,7 @@ fn discovery_and_voltage_carry_the_every_start_entry_only() {
         Some(folder.as_os_str()),
     )];
     assert_eq!(
-        discover_command(&program, &[])
-            .get_envs()
-            .collect::<Vec<_>>(),
+        discover_command(&program).get_envs().collect::<Vec<_>>(),
         entry
     );
     assert_eq!(
@@ -1039,9 +1012,7 @@ fn a_removed_every_start_entry_reaches_no_start() {
         .without_every_start_entry("PATH");
     let entry = [(name, None)];
     assert_eq!(
-        discover_command(&program, &[])
-            .get_envs()
-            .collect::<Vec<_>>(),
+        discover_command(&program).get_envs().collect::<Vec<_>>(),
         entry
     );
     assert_eq!(

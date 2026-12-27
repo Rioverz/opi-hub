@@ -8,9 +8,7 @@ use thiserror::Error;
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionState {
     Available,
-    Busy,
     PermissionDenied,
-    Disconnected,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

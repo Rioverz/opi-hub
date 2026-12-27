@@ -30,14 +30,15 @@ fn reads_back_unchanged<T: DeserializeOwned + Serialize>(event: &str, shape: &Va
 // Contract required members only, nullable ones null
 #[test]
 fn every_event_reads_its_minimal_0_1_0_shape() {
-    let probe = json!({
-        "selector": "dap:0", "serial": null, "kind": "cmsis_dap", "connection_state": "in_use"
-    });
+    let probe = json!({"selector": "dap:0", "serial": null, "kind": "cmsis_dap"});
+    // Member of older hubs, skipped when read
+    let mut old_probe = probe.clone();
+    old_probe["connection_state"] = json!("in_use");
     reads_back::<SessionStateChangedParams>(
         "session.state_changed",
         json!({"event_seq": 9, "session_id": SESSION, "status": {
             "session_id": SESSION, "run_state": "running", "controller": null, "target": null,
-            "probe": probe, "target_epoch": 1
+            "probe": old_probe, "target_epoch": 1
         }}),
         &json!({"event_seq": 9, "session_id": SESSION, "status": {
             "session_id": SESSION, "run_state": "running", "controller": null, "target": null,
@@ -106,6 +107,11 @@ fn every_event_reads_its_full_0_1_0_shape() {
         .as_object_mut()
         .unwrap()
         .remove("current_operation");
+    // Member of older hubs, skipped when read
+    written["status"]["probe"]
+        .as_object_mut()
+        .unwrap()
+        .remove("connection_state");
     written["status"]["gdb_address"] = Value::Null;
     written["status"]["gdb_port_fallback"] = json!(false);
     reads_back::<SessionStateChangedParams>(
@@ -114,11 +120,7 @@ fn every_event_reads_its_full_0_1_0_shape() {
         &written,
     );
     // Session GDB door
-    let mut with_door = state_changed;
-    with_door["status"]
-        .as_object_mut()
-        .unwrap()
-        .remove("current_operation");
+    let mut with_door = written;
     with_door["status"]["gdb_address"] = json!("127.0.0.1:50001");
     with_door["status"]["gdb_port_fallback"] = json!(false);
     reads_back_unchanged::<SessionStateChangedParams>("session.state_changed", &with_door);

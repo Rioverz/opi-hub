@@ -772,7 +772,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 21
+          "const": 22
         }
       },
       "required": [
@@ -1224,6 +1224,7 @@
                 "invalid_worker_state",
                 "no_debug_info",
                 "not_attached",
+                "probe_busy",
                 "probe_disconnected",
                 "probe_failed",
                 "probe_open_failed",
@@ -1430,6 +1431,7 @@
                 "invalid_worker_state",
                 "no_debug_info",
                 "not_attached",
+                "probe_busy",
                 "probe_disconnected",
                 "probe_failed",
                 "probe_open_failed",
@@ -1596,6 +1598,7 @@
                 "invalid_worker_state",
                 "no_debug_info",
                 "not_attached",
+                "probe_busy",
                 "probe_disconnected",
                 "probe_failed",
                 "probe_open_failed",
@@ -1870,7 +1873,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 21
+          "const": 22
         }
       },
       "required": [
@@ -1909,6 +1912,7 @@
     "invalid_worker_state": "refusal",
     "no_debug_info": "refusal",
     "not_attached": "refusal",
+    "probe_busy": "refusal",
     "probe_disconnected": "loss",
     "probe_failed": "loss",
     "probe_open_failed": "refusal",

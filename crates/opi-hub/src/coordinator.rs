@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 
 use opi_protocol::Method;
@@ -183,18 +183,21 @@ impl ProbeCoordinator {
         })
     }
 
-    /// Probes held by session, reservation or release hold (each once)
-    pub fn held_selectors(&self) -> Vec<String> {
-        let mut held: Vec<_> = self
-            .probes
-            .keys()
-            .chain(self.reserved.keys())
-            .chain(self.releasing.keys())
-            .cloned()
-            .collect();
-        held.sort();
-        held.dedup();
-        held
+    /// Held probes, each with its session (None for a reservation)
+    ///
+    /// A release hold gives the session that is closing
+    pub fn probe_holds(&self) -> BTreeMap<String, Option<SessionId>> {
+        let sessions = self.probes.iter().map(|(key, held)| (key, Some(held.id)));
+        let closing = self
+            .releasing
+            .iter()
+            .map(|(key, hold)| (key, Some(hold.session)));
+        let reserved = self.reserved.keys().map(|key| (key, None));
+        sessions
+            .chain(closing)
+            .chain(reserved)
+            .map(|(key, session)| (key.clone(), session))
+            .collect()
     }
 
     /// Reservation still holds its probe

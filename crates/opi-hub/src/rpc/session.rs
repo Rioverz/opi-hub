@@ -301,12 +301,6 @@ pub(super) fn wire_status(status: &crate::SessionStatus) -> SessionStatus {
             selector: status.probe_selector.clone(),
             serial: status.probe_serial.clone(),
             kind: status.probe_kind.clone(),
-            connection_state: if status.probe_in_use {
-                ProbeConnectionState::InUse
-            } else {
-                ProbeConnectionState::Available
-            }
-            .into(),
         }),
         target_epoch: status.target_epoch,
         stop_reason: match (status.state, status.execution) {

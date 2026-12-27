@@ -12,16 +12,9 @@
     "gdb_port_fallback": true,
     "observers": 1,
     "probe": {
-      "capabilities": [
-        "swd",
-        "jtag"
-      ],
-      "connection_state": "in_use",
-      "firmware_version": "fw5",
       "kind": "cmsis_dap",
       "selector": "dap:0",
-      "serial": "DAP-XXXX",
-      "target_voltage_mv": 3300
+      "serial": "DAP-XXXX"
     },
     "run_state": "halted",
     "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e",

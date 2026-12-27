@@ -36,9 +36,9 @@ Its `kind` is `cmsis_dap`, `stlink`, `jlink` or `other`. A probe serves at most 
 **selector**: the opaque string that names one probe, in the form `usb:<vid>:<pid>:<serial or ->:<interface or ->`.
 Clients do not build or split it. It can match more than one probe when the probe reports no serial.
 
-**connection state** (`connection_state`): what `probe.list` found when it tried to claim the probe's interface:
-`available`, `in_use`, `busy`, `permission_denied` or `error`. It sends no transfer to the probe. A probe in `error`
-is refused by `session.attach` with the reason `driver`.
+**access** (`access`): whether this user may open the probe, as `probe.list` read it without opening it: `allowed`,
+`denied` or `not_checked` (Windows and macOS). A probe whose USB interface another program or a kernel driver has
+claimed can be `allowed`; `session.attach` refuses it with `busy_device`.
 
 **target**: the chip being debugged. A session has one target, chosen with `--target` or found by detection at attach.
 Its **target name** is the name the debug engine uses for a chip, the value of `--target`. OPI's built-in chip list is

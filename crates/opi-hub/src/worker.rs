@@ -46,7 +46,7 @@ pub struct SupervisorConfig {
     pub max_restarts: u32,
     /// Discovery child deadline
     ///
-    /// Also bounds attach wait for discoveries in flight (not a class)
+    /// Also bounds attach wait for voltage reads in flight (not a class)
     pub discovery_deadline: Duration,
 }
 
@@ -865,13 +865,12 @@ impl WorkerSupervisor {
 /// Run one discovery child (a `stop` flag cuts a cold one short)
 pub fn discover_via_worker(
     program: &WorkerProgram,
-    held: &[String],
     deadline: Duration,
     stop: Option<&AtomicBool>,
 ) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
     let output = match stop {
-        Some(stop) => opi_spawn::discover_probes_until(program, held, deadline, stop),
-        None => opi_spawn::discover_probes(program, held, deadline),
+        Some(stop) => opi_spawn::discover_probes_until(program, deadline, stop),
+        None => opi_spawn::discover_probes(program, deadline),
     }
     .map_err(|error| discovery_launch_failure(&error, deadline))?;
     if !output.success {

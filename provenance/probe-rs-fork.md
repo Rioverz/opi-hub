@@ -16,7 +16,7 @@ are removed.
 | upstream commit | `27677f28349a7795c54a647a6d9f043bbfeced74` (upstream `master`, an exact upstream master commit) |
 | OPI fork repo (production) | `https://github.com/Rioverz/opi-engine` |
 | OPI fork branch | `opi/master-27677f28349a` |
-| OPI fork revision | `890a279cff84379988b308ce7516cda53f712604` |
+| OPI fork revision | `1b3e343dce6ce1b15deeec2143f8a900bb4001a6` |
 | legacy vendored core (input) | `<legacy>/vendor/probe-rs-0.32.0-opi` in a local copy of the legacy OPI workspace (`.cargo_vcs_info` sha1 `48f5e4d5…`; historical input only, not the production fork) |
 
 The `origin` remote is OPI's own production fork; `upstream` names the
@@ -30,7 +30,7 @@ series on the approved base is `opi/main`.
 
 The synchronized OPI probe-rs fork is published at
 `https://github.com/Rioverz/opi-engine`, branch `opi/master-27677f28349a`,
-revision `890a279cf…`, with the local and remote branch tips synchronized. It
+revision `1b3e343dc…`, with the local and remote branch tips synchronized. It
 carries the OPI patch stack directly on top of the pinned upstream base
 `27677f283…`, an exact upstream master commit (the workspace version there is
 still 0.32.0). The previous publication was branch `opi/main` at `3c74ae57b…`
@@ -44,7 +44,7 @@ pinned — it is not upgraded or rebased without a separate rebaseline decision.
 
 ### Downstream commit stack
 
-The fork adds exactly twenty-two OPI commits on top of the upstream base, in order:
+The fork adds exactly twenty-three OPI commits on top of the upstream base, in order:
 
 | Order | Commit | Patch ids | Upstream equivalent | Change |
 | --- | --- | --- | --- | --- |
@@ -70,14 +70,15 @@ The fork adds exactly twenty-two OPI commits on top of the upstream base, in ord
 | 19 | `46d92dbabec0153b434e237be7d3272eac6a8e72` | OPI-SEMIHOSTING-UNALIGNED-BLOCK | — | a semihosting call whose block pointer is refused as unaligned decodes as an unknown call |
 | 20 | `8a4e37e19ebd1a83edf5b5566edbccd2aa0f391b` | OPI-STLINK-HALFWORD-CHUNK-ADDRESS | — | a 16-bit ST-LINK read or write longer than one chunk uses the right address for every chunk after the first |
 | 21 | `c0225832034738be66b682efe56cda2ea100b9c7` | OPI-ARMV6M-BKPT-TYPED-REFUSAL | — | an ARMv6-M hardware breakpoint at or above 0x2000_0000 is refused with `UnsupportedBreakpointAddress`, as on ARMv7-M |
-| 22 | `890a279cff84379988b308ce7516cda53f712604` | OPI-STM32G47X-256K-ALGORITHM | — | the 256 KB STM32G471, G473 and G474 variants use the size-aware `stm32g47x-8x_512` flash algorithm (fork tip) |
+| 22 | `890a279cff84379988b308ce7516cda53f712604` | OPI-STM32G47X-256K-ALGORITHM | — | the 256 KB STM32G471, G473 and G474 variants use the size-aware `stm32g47x-8x_512` flash algorithm |
+| 23 | `1b3e343dce6ce1b15deeec2143f8a900bb4001a6` | OPI-USB-BUSY-PROBE-CLAIM | — | a USB interface claim refused because another program, a kernel driver or a handle holds it, or because Windows denies access, is reported as busy (`DebugProbeError::is_busy`); a CMSIS-DAP probe held over v2 no longer falls back to HID (fork tip) |
 
 The table is read by `tools/probe_rs_update.py`: full SHAs only, and every patch
 id must have its section under "Patch inventory". An upstream equivalent is an
 upstream commit carrying the same change; when the update target contains it,
 the updater skips that row as already upstream.
 
-`27677f283…` is an ancestor of the fork tip `890a279cf…`. The root
+`27677f283…` is an ancestor of the fork tip `1b3e343dc…`. The root
 `Cargo.toml` pins the fork revision; no per-target hashes are kept (removed
 2026-12-01).
 
@@ -549,6 +550,20 @@ No other core file differs for this change; it is additive and defaults to
 | Kind | probe-rs target data defect (found by OPI) |
 | opi-hub workaround avoided | none |
 | Known limit | in dual-bank mode these parts have no flash at 0x08020000-0x0803FFFF while the variant memory map is one piece: a program there fails, but an erase there erases the matching bank 2 pages and reports success |
+
+### OPI-USB-BUSY-PROBE-CLAIM — a held USB probe is reported as busy
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `1b3e343d…` |
+| Purpose | When another program held a probe's USB interface, the open error did not say so, and on Windows two drivers added advice to change the USB driver. `DebugProbeError::is_busy` now returns true when a USB interface claim was refused because another program, a kernel driver or a handle holds it, or because Windows denies access to it; the driver advice stays for every other error. A CMSIS-DAP probe held over v2 no longer falls back to HID: the HID open skips the serial numbers of the held probes. With a selector that names no interface and no location, a free probe that matches it still opens. |
+| Files | `probe-rs/src/probe.rs`, `probe-rs/src/probe/usb_util.rs`, `probe-rs/src/probe/cmsisdap/{tools.rs, tools/v1.rs}`, `probe-rs/src/probe/ftdi/ftdaye/mod.rs`, `probe-rs/src/probe/jlink/mod.rs`, `changelog/changed-busy-usb-probe-claim.md` |
+| Tests | `usb_util::tests::only_a_held_interface_is_busy`, `usb_util::tests::a_claim_error_that_is_not_busy_gets_the_driver_advice`, `cmsisdap::tools::v1::tests::only_a_probe_with_the_serial_number_of_a_held_one_is_held`; a held probe refused as busy and opened once released, on Linux and Windows 11 boards |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base reports a refused USB interface claim as busy and keeps a held CMSIS-DAP v2 probe from opening over HID |
+| Kind | missing probe-rs feature (generic) and a probe-rs bug (found by OPI): a CMSIS-DAP probe held over v2 could be opened a second time over HID |
+| opi-hub workaround avoided | the hub and worker digging the USB library's error out of the open error and knowing that Windows reports a held interface as access denied |
+| Known limit | a probe held over HID can still be opened over v2; when one selector matches several probes, the error is that of the last failed claim |
 
 ## Patch history
 

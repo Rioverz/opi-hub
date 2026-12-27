@@ -15,7 +15,7 @@ It is the Rust service at the centre of OPI. The opi-cli command-line client and
 - Gives one client at a time control of a session: run control, registers, memory, breakpoints, watchpoints and flash. Other clients observe.
 - Streams SEGGER RTT text from the target ([RTT](#rtt)).
 - Saves every session to a file you can replay ([Session files](docs/session-files.md)).
-- Reports each probe's connection state, so a USB permission or driver problem shows up before an attach fails ([Probe access](#probe-access)).
+- Reports which session holds each probe and whether this user may open it, so a USB permission problem shows up before an attach fails ([Probe access](#probe-access)).
 
 ## Chips and probes
 
@@ -54,19 +54,7 @@ The [install page](https://github.com/Rioverz/opi/blob/main/install/README.md) h
 
 On Linux a probe needs a udev rule before a normal user can open it. When a probe cannot be opened, `opi doctor` prints the rule and the commands that install it. The rule covers ST-LINK probes and the Raspberry Pi Debug Probe only; any other probe needs a rule of your own.
 
-`probe.list` claims each CMSIS-DAP probe's interface and at once releases it, with no command or transfer sent. If this hub already holds the probe for a session, or is taking it, the probe is listed `in_use` and is not opened.
-
-Probes with no bulk interface (HID only) are never opened. They are listed `available` (or `permission_denied` when this user cannot open them), or `in_use` while this hub holds them.
-
-A probe that opens without trouble is listed `available`. On Linux, a probe that is not listed `available` shows one of these states:
-
-- `permission_denied`: this user has no access, so the probe is not claimed. Install the udev rule `packaging/linux/60-opi.rules`.
-- `busy`: the claim was refused because another process holds the interface.
-- `error`: any other claim failure.
-
-A probe in state `error` is refused by `session.attach` with `driver` before a worker starts.
-
-A `probe.list` made just as another client starts a session on a probe can show that probe `busy` once, for the moment its worker opens it.
+`probe.list` reads what the system says about each probe and opens none. For each probe it gives the session of this hub that holds it (`session_id`), whether this hub is taking it (`attaching`), and whether this user may open it (`access`: `allowed`, `denied`, or `not_checked` on Windows and macOS). For `denied`, install the udev rule `packaging/linux/60-opi.rules` (it covers ST-LINK probes and the Raspberry Pi Debug Probe only). Whether another program or a kernel driver has claimed a probe's USB interface is found when a session opens it: `session.attach` then answers -32010 `busy_device`, or `driver` for any other failure to open it. A program that holds the probe over HID or a serial port is not reported as `busy_device`.
 
 ## Quick start
 
@@ -78,7 +66,7 @@ $ opi session attach --target STM32F072RB
 $ opi session detach
 ```
 
-opi-cli finds a running hub and starts one when none answers. `opi probe list` prints one row per connected probe with the columns `SELECTOR`, `KIND`, `SERIAL`, `STATE` and `VTREF`. If a probe is listed but cannot be opened, `opi doctor` says why. The commands are described in the opi-cli documentation.
+opi-cli finds a running hub and starts one when none answers. `opi probe list` prints one row per connected probe with the columns `SELECTOR`, `KIND`, `SERIAL` and `SESSION`. If no listed probe is usable, `opi doctor` says what to do. The commands are described in the opi-cli documentation.
 
 To run the hub yourself, start it in a terminal. A source build has only the hub and its worker, so opi-cli comes from the installer or from its own repository. The hub starts its worker from its own directory, so [build](#build-from-source) first:
 

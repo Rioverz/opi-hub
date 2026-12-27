@@ -21,11 +21,11 @@ use futures_util::{FutureExt, Sink, SinkExt, StreamExt};
 use opi_protocol::MAX_MEMORY_BLOCK_BYTES;
 use opi_protocol::{
     BreakpointKind, DetachResultReason, DetachState, DetectionWord, ErrorReason, FlashRegion,
-    HubNegotiateParams, HubNegotiateResult, IdentityConfidence, ImageFormat, Method,
-    ProbeConnectionState, ProbeHeldWord, RPC_API_VERSION, RpcError, RpcId, RpcNotification,
-    RpcRequest, RpcResponse, SessionAttachParams, SetupCode, TargetCatalogEntry, TargetListResult,
-    TargetResolveParams, TargetSearchParams, TargetStateKnowledge, TargetTransport, WatchAccess,
-    WorkerCommand, WorkerReply,
+    HubNegotiateParams, HubNegotiateResult, IdentityConfidence, ImageFormat, Method, ProbeHeldWord,
+    RPC_API_VERSION, RpcError, RpcId, RpcNotification, RpcRequest, RpcResponse,
+    SessionAttachParams, SetupCode, TargetCatalogEntry, TargetListResult, TargetResolveParams,
+    TargetSearchParams, TargetStateKnowledge, TargetTransport, WatchAccess, WorkerCommand,
+    WorkerReply,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -115,8 +115,8 @@ struct StateInner {
 #[derive(Clone, Copy)]
 struct StateSizes {
     bounds: opi_protocol::HubBounds,
-    // Claim wait for running discoveries
-    discovery_wait: std::time::Duration,
+    // Claim wait for running voltage reads
+    voltage_wait: std::time::Duration,
     crash_rebuilds: u32,
 }
 
@@ -129,10 +129,10 @@ pub struct RpcState {
     detector: Arc<dyn TargetDetector>,
     // Discovery and worker start (may block on USB or process, no lock)
     discovery: Arc<dyn DiscoverySource>,
-    // Running discoveries (a probe claim waits for them)
-    discoveries: Arc<DiscoveriesInFlight>,
-    // Claim wait for running discoveries (one discovery child deadline)
-    discovery_wait: std::time::Duration,
+    // Running voltage reads (a probe claim waits for them)
+    voltage_reads: Arc<VoltageReads>,
+    // Claim wait for running voltage reads (one discovery child deadline)
+    voltage_wait: std::time::Duration,
     // Builds seen warm (first start of a cold build waits its budget)
     cold: Arc<crate::worker::ColdStarts>,
     workers: HubWorkers,
@@ -518,8 +518,8 @@ impl RpcState {
                 .with_cold_starts(Arc::clone(&cold)),
         );
         let sizes = StateSizes {
-            // Attach waits for running discoveries up to one discovery deadline
-            discovery_wait: config.discovery_deadline,
+            // Attach waits for running voltage reads up to one discovery deadline
+            voltage_wait: config.discovery_deadline,
             crash_rebuilds: config.max_restarts,
             bounds: opi_protocol::HubBounds {
                 deadlines: config.deadlines,
@@ -567,7 +567,7 @@ impl RpcState {
             std::time::Duration::ZERO,
         );
         let sizes = StateSizes {
-            discovery_wait: SupervisorConfig::DISCOVERY_DEADLINE,
+            voltage_wait: SupervisorConfig::DISCOVERY_DEADLINE,
             crash_rebuilds: SupervisorConfig::MAX_RESTARTS,
             bounds: opi_protocol::HubBounds::FROZEN,
         };
@@ -593,7 +593,7 @@ impl RpcState {
         marks: crate::worker::ProbeMarks,
     ) -> Self {
         let StateSizes {
-            discovery_wait,
+            voltage_wait,
             crash_rebuilds,
             bounds,
         } = sizes;
@@ -614,8 +614,8 @@ impl RpcState {
             catalog,
             detector,
             discovery,
-            discoveries: Arc::default(),
-            discovery_wait,
+            voltage_reads: Arc::default(),
+            voltage_wait,
             cold,
             workers,
             events: Arc::new(watch::channel(0).0),

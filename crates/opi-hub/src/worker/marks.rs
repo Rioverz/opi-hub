@@ -188,6 +188,8 @@ fn probe_code(code: WorkerErrorCode) -> bool {
         | WorkerErrorCode::InvalidWorkerState
         | WorkerErrorCode::NoDebugInfo
         | WorkerErrorCode::NotAttached
+        // Held by another program, not wedged
+        | WorkerErrorCode::ProbeBusy
         | WorkerErrorCode::ProbeSelectionRequired
         | WorkerErrorCode::ReadFailed
         | WorkerErrorCode::RttAmbiguous

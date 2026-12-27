@@ -1,9 +1,7 @@
-//! Probe list and claim (--discover), selection, --target-info
+//! Probe list (--discover), selection, --target-info
 use nusb::MaybeFuture;
 use opi_protocol::TargetStateKnowledge::Known;
-use opi_protocol::{
-    HostOs, PROBE_SELECTOR_FLAG, ProbeProtocol, SKIP_SELECTOR_FLAG, WorkerErrorCode, WorkerReply,
-};
+use opi_protocol::{HostOs, PROBE_SELECTOR_FLAG, ProbeProtocol, WorkerErrorCode, WorkerReply};
 use probe_rs::probe::cmsisdap::CmsisDapFactory;
 use probe_rs::probe::jlink::JLinkFactory;
 use probe_rs::probe::list::{Accessibility, Lister};
@@ -12,9 +10,6 @@ use probe_rs::probe::{DebugProbeInfo, ProbeTransport, UsbProbeInfo};
 
 use crate::failure::error_text;
 use crate::families::TargetRegistry;
-
-// Windows ERROR_ACCESS_DENIED (claim of interface held elsewhere)
-const WINDOWS_ACCESS_DENIED: u32 = 5;
 
 // Linux ENOENT (nusb listing on host without /sys/bus/usb/devices)
 const LINUX_NO_SUCH_FILE: u32 = 2;
@@ -79,69 +74,36 @@ pub(crate) fn probe_protocol(probe: &DebugProbeInfo) -> Option<ProbeProtocol> {
     }
 }
 
-pub(crate) fn discover(held: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    let host = UsbHost::current();
+// Print the probes the system lists, none opened
+pub(crate) fn discover() -> Result<(), Box<dyn std::error::Error>> {
+    let host = HostOs::current();
     let listed = Lister::new().list_all_with_access();
-    // Only Windows and Linux claim (only they need nusb listing)
-    let usb: Vec<nusb::DeviceInfo> = if host == UsbHost::Other {
-        Vec::new()
-    } else {
-        match nusb::list_devices().wait() {
-            Ok(devices) => devices.collect(),
-            // Host with no USB bus lists no devices
-            Err(failure) if listing_has_no_bus(host, failure.kind(), failure.os_error()) => {
-                Vec::new()
-            }
-            // opi-hub logs this text as message (other failure is driver fault)
-            Err(failure) => {
-                return Err(format!(
-                    "USB device listing failed (os error {})",
-                    failure.os_error().unwrap_or_default()
-                )
-                .into());
-            }
-        }
-    };
+    if host != HostOs::Unsupported {
+        let outcome = nusb::list_devices().wait().map(drop);
+        usb_listing(
+            host,
+            outcome.map_err(|failure| (failure.kind(), failure.os_error())),
+        )?;
+    }
     let records: Vec<_> = listed
         .iter()
         .filter_map(|item| {
             let probe = &item.info;
             let usb_info = usb_probe(probe)?;
-            let selector = usb_selector(usb_info);
-            let interface = claimed_interface(
-                host,
-                item.accessibility,
-                probe.is_probe_type::<CmsisDapFactory>() && !usb_info.is_hid_interface,
-                usb_info.interface,
-                &selector,
-                held,
-            );
-            let connection_state = match interface {
-                Some(interface) => claim(host, usb_info, interface, &usb),
-                None => listed_state(item.accessibility),
-            };
             Some(serde_json::json!({
-                "selector": selector,
+                "selector": usb_selector(usb_info),
                 "serial": usb_info.serial_number,
                 "firmware": null,
                 "capabilities": probe_protocol(probe)
                     .map(ProbeProtocol::capability)
                     .into_iter()
                     .collect::<Vec<_>>(),
-                "connection_state": connection_state,
+                "connection_state": listed_state(item.accessibility),
             }))
         })
         .collect();
     println!("{}", serde_json::to_string(&records)?);
     Ok(())
-}
-
-// Values of every --skip-selector flag
-pub(crate) fn skipped_selectors(args: &[String]) -> Vec<String> {
-    args.windows(2)
-        .filter(|pair| pair[0] == SKIP_SELECTOR_FLAG)
-        .map(|pair| pair[1].clone())
-        .collect()
 }
 
 // Value of first --probe-selector flag, if any
@@ -151,94 +113,34 @@ pub(crate) fn probe_selector(args: &[String]) -> Option<String> {
         .map(|pair| pair[1].clone())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UsbHost {
-    Windows,
-    Linux,
-    Other,
-}
-
-impl UsbHost {
-    // Build OS as opi-protocol names it
-    fn current() -> Self {
-        match HostOs::current() {
-            HostOs::Windows => Self::Windows,
-            HostOs::Linux => Self::Linux,
-            HostOs::Unsupported => Self::Other,
-        }
-    }
-}
-
-// Interface to claim for busy check: accessible, unheld CMSIS-DAP bulk
-// HID-only probe never opened (HID allows second opener, proves nothing)
-pub(crate) fn claimed_interface(
-    host: UsbHost,
-    access: Accessibility,
-    cmsis_dap_v2: bool,
-    interface: Option<u8>,
-    selector: &str,
-    held: &[String],
-) -> Option<u8> {
-    let claimable = host != UsbHost::Other
-        && matches!(access, Accessibility::Accessible)
-        && cmsis_dap_v2
-        && !held.iter().any(|probe| probe == selector);
-    interface.filter(|_| claimable)
-}
-
-// Claim probe interface and release at once (no transfer, no retry)
-// Probe matching more than one USB device is not claimed
-pub(crate) fn claim(
-    host: UsbHost,
-    probe: &UsbProbeInfo,
-    interface: u8,
-    usb: &[nusb::DeviceInfo],
-) -> &'static str {
-    let mut devices = usb.iter().filter(|device| {
-        device.vendor_id() == probe.vendor_id
-            && device.product_id() == probe.product_id
-            && device.serial_number() == probe.serial_number.as_deref()
-    });
-    let (Some(device), None) = (devices.next(), devices.next()) else {
-        return listed_state(Accessibility::Accessible);
-    };
-    let outcome = device
-        .open()
-        .wait()
-        .and_then(|device| device.claim_interface(interface).wait().map(drop));
-    claimed_state(
-        host,
-        outcome.map_err(|failure| (failure.kind(), failure.os_error())),
-    )
-}
-
-// Discovery state for claim result
-pub(crate) fn claimed_state(
-    host: UsbHost,
+// Refuse a failed USB listing (probe-rs only warns and lists no probe)
+pub(crate) fn usb_listing(
+    host: HostOs,
     outcome: Result<(), (nusb::ErrorKind, Option<u32>)>,
-) -> &'static str {
-    match (host, outcome) {
-        (_, Ok(())) => "available",
-        // Busy: Windows access denied (USB probes granted to every user)
-        // Busy: Linux EBUSY (no-access user lists as permission_denied)
-        (UsbHost::Windows, Err((nusb::ErrorKind::Other, Some(WINDOWS_ACCESS_DENIED))))
-        | (UsbHost::Linux, Err((nusb::ErrorKind::Busy, _))) => "busy",
-        // Other failure is driver fault (opi-hub lists it as error)
-        _ => "disconnected",
+) -> Result<(), String> {
+    match outcome {
+        Ok(()) => Ok(()),
+        // Host with no USB bus lists no devices
+        Err((kind, os_error)) if listing_has_no_bus(host, kind, os_error) => Ok(()),
+        // opi-hub logs this text as message (other failure is driver fault)
+        Err((_, os_error)) => Err(format!(
+            "USB device listing failed (os error {})",
+            os_error.unwrap_or_default()
+        )),
     }
 }
 
 // Failed USB listing that means no USB bus (empty, not driver fault)
 pub(crate) fn listing_has_no_bus(
-    host: UsbHost,
+    host: HostOs,
     kind: nusb::ErrorKind,
     os_error: Option<u32>,
 ) -> bool {
     match host {
         // Kind Other with ENOENT (nusb NotFound is configs and interfaces)
-        UsbHost::Linux => kind == nusb::ErrorKind::Other && os_error == Some(LINUX_NO_SUCH_FILE),
+        HostOs::Linux => kind == nusb::ErrorKind::Other && os_error == Some(LINUX_NO_SUCH_FILE),
         // Windows os error 2 means something else
-        UsbHost::Windows | UsbHost::Other => false,
+        HostOs::Windows | HostOs::Unsupported => false,
     }
 }
 

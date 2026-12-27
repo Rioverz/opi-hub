@@ -878,29 +878,24 @@
         "additionalProperties": false,
         "description": "Stable probe identity fields. `serial` is nullable: some CMSIS-DAP probes expose no USB serial, so identity falls back to the opaque `selector`.",
         "properties": {
-          "board_revision": {
-            "description": "The probe's hardware revision when the hub knows it, else null; this version of the hub reports null.",
-            "type": [
-              "string",
-              "null"
-            ]
+          "access": {
+            "description": "Whether this user may open the probe, read without opening it. `allowed`: the Linux check of the probe's USB or serial device node passed. A missing node is `denied`. The check does not cover a probe opened over HID. `not_checked` (Windows and macOS) says nothing about rights.",
+            "enum": [
+              "allowed",
+              "denied",
+              "not_checked"
+            ],
+            "type": "string"
+          },
+          "attaching": {
+            "description": "This hub holds the probe for an attach or a target resolve that has no session yet.",
+            "type": "boolean"
           },
           "capabilities": {
             "items": {
               "type": "string"
             },
             "type": "array"
-          },
-          "connection_state": {
-            "description": "A probe whose session is a detached record lists available.",
-            "enum": [
-              "available",
-              "in_use",
-              "busy",
-              "permission_denied",
-              "error"
-            ],
-            "type": "string"
           },
           "firmware_version": {
             "type": [
@@ -909,14 +904,7 @@
             ]
           },
           "kind": {
-            "description": "`other`: none of the kinds this contract version names; a later version may name it, so a probe may move from `other` to a named kind and a client must not treat `other` as a fixed identity.",
-            "enum": [
-              "cmsis_dap",
-              "stlink",
-              "jlink",
-              "other"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/ProbeKind"
           },
           "selector": {
             "description": "opaque stable probe selector",
@@ -928,11 +916,15 @@
               "null"
             ]
           },
-          "target_voltage_mv": {
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
+          "session_id": {
+            "description": "The session of this hub that holds the probe, a closing one included until its worker stopped. A detached session holds no probe.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -940,9 +932,21 @@
           "selector",
           "serial",
           "kind",
-          "connection_state"
+          "session_id",
+          "attaching",
+          "access"
         ],
         "type": "object"
+      },
+      "ProbeKind": {
+        "description": "`other`: none of the kinds this contract version names; a later version may name it, so a probe may move from `other` to a named kind and a client must not treat `other` as a fixed identity.",
+        "enum": [
+          "cmsis_dap",
+          "stlink",
+          "jlink",
+          "other"
+        ],
+        "type": "string"
       },
       "RegisterValue": {
         "additionalProperties": false,
@@ -1209,6 +1213,31 @@
         "pattern": "^sess-[0-9a-f]{32}$",
         "type": "string"
       },
+      "SessionProbe": {
+        "additionalProperties": false,
+        "description": "The probe of a session.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ProbeKind"
+          },
+          "selector": {
+            "description": "opaque stable probe selector",
+            "type": "string"
+          },
+          "serial": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "selector",
+          "serial",
+          "kind"
+        ],
+        "type": "object"
+      },
       "SessionSnapshot": {
         "additionalProperties": false,
         "description": "Connection-scoped snapshot sent once on subscribe, before any event. Lists every session currently open on opi-hub; the ordered event stream (each event carrying session_id) resumes at event_seq+1.",
@@ -1350,7 +1379,7 @@
           "probe": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ProbeIdentity"
+                "$ref": "#/components/schemas/SessionProbe"
               },
               {
                 "type": "null"
@@ -1660,7 +1689,7 @@
   "info": {
     "description": "opi-hub public contract. JSON-RPC 2.0 over WebSocket. Server->client notifications are in x-notifications.",
     "title": "opi-hub API",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "methods": [
     {
@@ -5865,7 +5894,12 @@
         },
         {
           "action": "fix_setup",
-          "members": [],
+          "members": [
+            {
+              "name": "detail",
+              "required": false
+            }
+          ],
           "reason": "driver",
           "uncertainty": "false"
         },
@@ -6415,24 +6449,6 @@
               },
               "code": {
                 "const": "probe_mismatch"
-              },
-              "target_state_uncertain": {
-                "const": false
-              }
-            },
-            "required": [
-              "code",
-              "action",
-              "target_state_uncertain"
-            ]
-          },
-          {
-            "properties": {
-              "action": {
-                "const": "fix_request"
-              },
-              "code": {
-                "const": "probe_open_failed"
               },
               "target_state_uncertain": {
                 "const": false
@@ -7262,25 +7278,6 @@
             }
           ],
           "reason": "probe_mismatch",
-          "uncertainty": "false"
-        },
-        {
-          "action": "fix_request",
-          "members": [
-            {
-              "name": "detail",
-              "required": false
-            },
-            {
-              "name": "address",
-              "required": false
-            },
-            {
-              "name": "completed_bytes",
-              "required": false
-            }
-          ],
-          "reason": "probe_open_failed",
           "uncertainty": "false"
         },
         {
@@ -8280,21 +8277,6 @@
                 "const": "stop"
               },
               "code": {
-                "const": "probe_open_failed"
-              }
-            },
-            "required": [
-              "code",
-              "action",
-              "target_state_uncertain"
-            ]
-          },
-          {
-            "properties": {
-              "action": {
-                "const": "stop"
-              },
-              "code": {
                 "const": "probe_selection_required"
               }
             },
@@ -8693,7 +8675,12 @@
         },
         {
           "action": "fix_setup",
-          "members": [],
+          "members": [
+            {
+              "name": "detail",
+              "required": false
+            }
+          ],
           "reason": "driver",
           "uncertainty": "false"
         },
@@ -8979,17 +8966,6 @@
           ],
           "reason": "probe_mismatch",
           "uncertainty": "false"
-        },
-        {
-          "action": "stop",
-          "members": [
-            {
-              "name": "detail",
-              "required": false
-            }
-          ],
-          "reason": "probe_open_failed",
-          "uncertainty": "by_knowledge"
         },
         {
           "action": "stop",
@@ -9554,24 +9530,6 @@
               },
               "code": {
                 "const": "not_attached"
-              },
-              "target_state_uncertain": {
-                "const": true
-              }
-            },
-            "required": [
-              "code",
-              "action",
-              "target_state_uncertain"
-            ]
-          },
-          {
-            "properties": {
-              "action": {
-                "const": "check_target"
-              },
-              "code": {
-                "const": "probe_open_failed"
               },
               "target_state_uncertain": {
                 "const": true
@@ -10321,33 +10279,6 @@
             }
           ],
           "reason": "not_attached",
-          "uncertainty": "true"
-        },
-        {
-          "action": "check_target",
-          "members": [
-            {
-              "name": "detail",
-              "required": false
-            },
-            {
-              "name": "address",
-              "required": false
-            },
-            {
-              "name": "completed_bytes",
-              "required": false
-            },
-            {
-              "name": "next_step",
-              "required": false
-            },
-            {
-              "name": "last_progress",
-              "required": false
-            }
-          ],
-          "reason": "probe_open_failed",
           "uncertainty": "true"
         },
         {
@@ -12757,5 +12688,5 @@
       "message": "Internal JSON-RPC error."
     }
   ],
-  "x-worker-ipc-version": 21
+  "x-worker-ipc-version": 22
 }

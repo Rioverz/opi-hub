@@ -127,7 +127,7 @@ The probe transport dropped.
 | Reason | Condition | Action | Uncertain | Members | Origin |
 |---|---|---|---|---|---|
 | `permission` |  | `fix_setup` | false |  |  |
-| `driver` |  | `fix_setup` | false |  |  |
+| `driver` |  | `fix_setup` | false | `detail` |  |
 | `busy_device` |  | `fix_setup` | false | `detail` |  |
 | `no_device` |  | `fix_setup` | false |  |  |
 | `ambiguous_probe` |  | `fix_request` | false | `candidates` (required) |  |
@@ -169,7 +169,6 @@ The operation is invalid in the current session state.
 | `operation_in_flight` |  | `retry_later` | false |  | hub |
 | `probe_in_session` |  | `fix_request` | false |  | hub |
 | `probe_mismatch` |  | `fix_request` | false | `detail` |  |
-| `probe_open_failed` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
 | `probe_releasing` |  | `retry_later` | false |  | hub |
 | `probe_reserved` |  | `retry_later` | false |  | hub |
 | `probe_selection_required` |  | `fix_request` | false | `detail`, `address`, `completed_bytes` |  |
@@ -221,7 +220,7 @@ Target auto-detection failed.
 | Reason | Condition | Action | Uncertain | Members | Origin |
 |---|---|---|---|---|---|
 | `permission` |  | `fix_setup` | false |  |  |
-| `driver` |  | `fix_setup` | false |  |  |
+| `driver` |  | `fix_setup` | false | `detail` |  |
 | `busy_device` |  | `fix_setup` | false | `detail` |  |
 | `no_device` |  | `fix_setup` | false |  |  |
 | `ambiguous_probe` |  | `fix_request` | false | `candidates` (required) |  |
@@ -250,7 +249,6 @@ Target auto-detection failed.
 | `probe_disconnected` |  | `stop` | by_knowledge | `detail` |  |
 | `probe_failed` |  | `stop` | by_knowledge | `detail` |  |
 | `probe_mismatch` |  | `stop` | false | `detail` |  |
-| `probe_open_failed` |  | `stop` | by_knowledge | `detail` |  |
 | `probe_selection_required` |  | `stop` | by_knowledge | `detail` |  |
 | `read_failed` |  | `stop` | by_knowledge | `detail` |  |
 | `rtt_ambiguous` |  | `stop` | by_knowledge | `detail` |  |
@@ -299,7 +297,6 @@ The call may have affected the target; the outcome is unverified.
 | `invalid_worker_state` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `no_debug_info` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `not_attached` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
-| `probe_open_failed` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `probe_selection_required` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `read_failed` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |
 | `rtt_ambiguous` |  | `check_target` | true | `detail`, `address`, `completed_bytes`, `next_step`, `last_progress` |  |

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use opi_protocol::TargetStateKnowledge::{Known, Uncertain};
 use opi_protocol::{
-    DEFAULT_HALT_TIMEOUT_MS, DetachState, EraseRegion, RESET_HALT_FAILED_WARNING,
+    DEFAULT_HALT_TIMEOUT_MS, DetachState, EraseRegion, HostOs, RESET_HALT_FAILED_WARNING,
     ResetAfterProgram, StopReason, TargetTransport, WorkerCapabilities, WorkerCommand,
     WorkerDetachReason, WorkerErrorCode, WorkerReply,
 };
@@ -29,7 +29,7 @@ use crate::core_state::{
 };
 use crate::debug_info::{self, LoadedDebugInfo};
 use crate::detach::detach;
-use crate::discovery::{select_one, usb_probe};
+use crate::discovery::{probe_protocol, select_one, usb_probe};
 use crate::failure::{
     chain_message, error, error_text, failed_attach, gone_comparator_cleared, open_failure,
     speed_refused,
@@ -424,7 +424,7 @@ pub(crate) struct Opened {
 
 impl ProbeRsAdapter {
     // Open probe of this worker once (no retry)
-    // opi-hub starts worker only after discoveries that may claim probe end
+    // opi-hub starts worker only after earlier voltage reads end
     //   return: probe and serial, or error reply
     fn open_selected(&self) -> Result<(Probe, Option<String>), Box<WorkerReply>> {
         let started = Instant::now();
@@ -443,7 +443,11 @@ impl ProbeRsAdapter {
         let serial = usb_probe(&probe).and_then(|usb| usb.serial_number.clone());
         match probed(|| probe.open()) {
             Ok(opened) => Ok((opened, serial)),
-            Err(failure) => Err(Box::new(open_failure(&failure))),
+            Err(failure) => Err(Box::new(open_failure(
+                &failure,
+                probe_protocol(&probe),
+                HostOs::current(),
+            ))),
         }
     }
 

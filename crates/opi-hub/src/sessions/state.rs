@@ -288,9 +288,6 @@ pub struct SessionStatus {
     pub observer_count: usize,
     pub target: Option<TargetIdentity>,
     pub probe_selector: String,
-    /// Probe held by a session or reservation (in use in the probe list)
-    #[serde(default)]
-    pub(crate) probe_in_use: bool,
     pub probe_kind: ProbeKind,
     pub probe_serial: Option<String>,
     pub worker_generation: u64,
@@ -334,9 +331,6 @@ pub struct SessionSnapshot {
     /// Attaching worker report (None when attached without target)
     pub facts: Option<SessionFacts>,
     pub probe_selector: String,
-    /// Probe held by a session or reservation (in use in the probe list)
-    #[serde(default)]
-    pub(crate) probe_in_use: bool,
     pub probe_kind: ProbeKind,
     /// Target selected at attach (None without target selection)
     pub target: Option<TargetIdentity>,
@@ -374,7 +368,6 @@ impl SessionSnapshot {
             observer_count: self.observers.len(),
             target: self.target.clone(),
             probe_selector: self.probe_selector.clone(),
-            probe_in_use: self.probe_in_use,
             probe_kind: self.probe_kind.clone(),
             probe_serial: self
                 .facts

@@ -12,7 +12,7 @@ use probe_rs::probe::fake_probe::{FakeProbe, MockCoreHandles};
 use probe_rs::{MemoryInterface, Permissions, Session};
 
 use opi_protocol::{
-    DetachState, FlashOutcome, FlashRegion, ImageFormat, ImageRun, ProbeProtocol,
+    DetachState, FlashOutcome, FlashRegion, HostOs, ImageFormat, ImageRun, ProbeProtocol,
     ResetAfterProgram, TargetStateKnowledge, TargetTransport, WorkerCommand, WorkerDetachReason,
     WorkerErrorCode, WorkerReply,
 };
@@ -30,14 +30,14 @@ use crate::test_support::{
 use sha2::{Digest, Sha256};
 
 use super::{
-    NO_MAIN_FLASH, OPEN_TIME, OutsideMain, ProbeRsAdapter, UsbHost, WORKSPACE_MANIFEST,
-    attached_reply, claim, claimed_interface, claimed_state, classify, detach, erase_range_of,
-    erase_ranges, error_text, fork_revision, listed_state, listing_has_no_bus, main_ranges,
-    open_failure, outside_main, pinned_revision, pinned_version, probe_rs_version, probe_selector,
-    probed, program_options, select_one, skipped_selectors, stable_selector, watch_access,
-    watchpoint_units,
+    MESSAGE_CUT_MARK, MESSAGE_MAX_CHARS, NO_MAIN_FLASH, OPEN_TIME, OutsideMain, ProbeRsAdapter,
+    WORKSPACE_MANIFEST, attached_reply, classify, detach, erase_range_of, erase_ranges, error_text,
+    fork_revision, listed_state, listing_has_no_bus, main_ranges, open_failure, outside_main,
+    pinned_revision, pinned_version, probe_rs_version, probe_selector, probed, program_options,
+    select_one, stable_selector, usb_listing, watch_access, watchpoint_units,
 };
 use crate::discovery::usb_probe;
+use crate::failure::{on_other_driver, open_refused};
 
 fn listed_probe(serial: Option<&str>, interface: Option<u8>) -> probe_rs::probe::DebugProbeInfo {
     probe_rs::probe::DebugProbeInfo::new(
@@ -71,7 +71,7 @@ fn a_failed_open_names_the_os_cause() {
         code,
         message,
         target_state_uncertain,
-    } = open_failure(&failure)
+    } = open_failure(&failure, None, HostOs::Windows)
     else {
         panic!("expected an error reply");
     };
@@ -83,6 +83,101 @@ fn a_failed_open_names_the_os_cause() {
         "{message}"
     );
     assert!(message.contains("error 5"), "{message}");
+}
+
+// Failed open whose USB claim ended with this error
+fn claim_failure(error: std::io::Error) -> probe_rs::probe::DebugProbeError {
+    use probe_rs::probe::{DebugProbeError, ProbeCreationError};
+    DebugProbeError::ProbeCouldNotBeCreated(ProbeCreationError::Usb(error))
+}
+
+fn refused_open(reply: WorkerReply) -> (WorkerErrorCode, String) {
+    let WorkerReply::Error { code, message, .. } = reply else {
+        panic!("expected an error reply");
+    };
+    (code, message)
+}
+
+// Only the engine's word makes a probe busy, not the io error's kind
+#[test]
+fn a_probe_held_by_another_program_fails_the_open_as_busy() {
+    let failure = claim_failure(std::io::Error::new(
+        std::io::ErrorKind::ResourceBusy,
+        "interface is held",
+    ));
+    let (code, message) = refused_open(open_refused(&failure, true, false));
+    assert_eq!(code, WorkerErrorCode::ProbeBusy);
+    assert!(message.ends_with("interface is held"), "{message}");
+    let dap = Some(ProbeProtocol::CmsisDap);
+    assert_eq!(
+        refused_open(open_failure(&failure, dap, HostOs::Windows)),
+        (WorkerErrorCode::ProbeOpenFailed, message)
+    );
+}
+
+const DRIVER_ADVICE: &str = ": A probe is connected but its USB interface is probably not on the WinUSB driver: \
+                             bind it with Zadig (https://zadig.akeo.ie): Options, List All Devices, pick the \
+                             probe's debug interface, choose WinUSB, Install Driver. Rebinding can stop other \
+                             debug tools that use the vendor's driver. Then reconnect the probe and attach again.";
+
+// nusb has one error kind for these texts, only some name the driver
+#[test]
+fn only_a_windows_cmsis_dap_open_on_another_driver_gets_the_driver_advice() {
+    let dap = Some(ProbeProtocol::CmsisDap);
+    for (text, wrong_driver) in [
+        ("could not determine driver for interface", true),
+        ("incompatible driver is installed for this interface", true),
+        ("incompatible driver is installed for this device", true),
+        ("Could not find DeviceInterfaceGUIDs in registry", false),
+        ("failed to find device path for WinUSB interface", false),
+        ("set_configuration not supported by WinUSB", false),
+        ("reset not supported by WinUSB", false),
+    ] {
+        for (protocol, host, asked) in [
+            (dap, HostOs::Windows, true),
+            (dap, HostOs::Linux, false),
+            (dap, HostOs::Unsupported, false),
+            (Some(ProbeProtocol::Jlink), HostOs::Windows, false),
+            (None, HostOs::Windows, false),
+        ] {
+            assert_eq!(
+                on_other_driver(text, protocol, host),
+                wrong_driver && asked,
+                "{text} {protocol:?} {host:?}"
+            );
+        }
+    }
+    let failure = claim_failure(std::io::Error::other("wrong driver"));
+    let (code, refusal) = refused_open(open_refused(&failure, false, false));
+    assert_eq!(code, WorkerErrorCode::ProbeOpenFailed);
+    assert!(refusal.ends_with("wrong driver"), "{refusal}");
+    assert_eq!(
+        refused_open(open_refused(&failure, false, true)),
+        (code, format!("{refusal}{DRIVER_ADVICE}"))
+    );
+}
+
+#[test]
+fn a_long_open_refusal_is_cut_and_keeps_the_whole_driver_advice() {
+    let failure = claim_failure(std::io::Error::other("x".repeat(MESSAGE_MAX_CHARS)));
+    let (_, message) = refused_open(open_refused(&failure, false, true));
+    assert_eq!(message.chars().count(), MESSAGE_MAX_CHARS);
+    let refusal = message.strip_suffix(DRIVER_ADVICE).expect("whole advice");
+    assert!(refusal.ends_with(MESSAGE_CUT_MARK), "{refusal}");
+}
+
+// /dev/null is no USB device, so nusb refuses it with an error of its own
+#[cfg(target_os = "linux")]
+#[test]
+fn the_text_of_a_nusb_error_is_read_through_the_io_error() {
+    use crate::failure::nusb_text;
+    use nusb::MaybeFuture;
+    let null = std::fs::File::open("/dev/null").unwrap();
+    let refused = nusb::Device::from_fd(null.into()).wait().unwrap_err();
+    let text = refused.to_string();
+    assert_eq!(nusb_text(&claim_failure(refused.into())), Some(text));
+    let other = claim_failure(std::io::Error::other("incompatible driver"));
+    assert_eq!(nusb_text(&other), None);
 }
 
 #[test]
@@ -203,79 +298,33 @@ fn listed_states_are_the_contract_words() {
     );
 }
 
-#[test]
-fn a_claim_maps_to_busy_only_for_a_held_interface() {
-    use nusb::ErrorKind;
-    let windows_denied = Err((ErrorKind::Other, Some(5)));
-    for (host, outcome, state) in [
-        (UsbHost::Windows, Ok(()), "available"),
-        (UsbHost::Linux, Ok(()), "available"),
-        // Interface held by another program (CreateFile access denied)
-        (UsbHost::Windows, windows_denied, "busy"),
-        (
-            UsbHost::Windows,
-            Err((ErrorKind::Other, Some(31))),
-            "disconnected",
-        ),
-        (
-            UsbHost::Windows,
-            Err((ErrorKind::Unsupported, None)),
-            "disconnected",
-        ),
-        (
-            UsbHost::Windows,
-            Err((ErrorKind::Busy, None)),
-            "disconnected",
-        ),
-        (UsbHost::Linux, Err((ErrorKind::Busy, Some(16))), "busy"),
-        (UsbHost::Linux, windows_denied, "disconnected"),
-        (
-            UsbHost::Linux,
-            Err((ErrorKind::PermissionDenied, Some(13))),
-            "disconnected",
-        ),
-    ] {
-        assert_eq!(claimed_state(host, outcome), state, "{host:?} {outcome:?}");
-    }
-}
-
 // Listing error is no bus only for Linux Other ENOENT, else driver fault
 // nusb shape for missing /sys/bus/usb/devices
 #[test]
 fn a_listing_error_is_no_bus_only_for_linux_enoent() {
     use nusb::ErrorKind;
+    assert_eq!(usb_listing(HostOs::Linux, Ok(())), Ok(()));
     for (host, kind, os_error, no_bus) in [
-        (UsbHost::Linux, ErrorKind::Other, Some(2), true),
-        (UsbHost::Linux, ErrorKind::Other, Some(13), false),
-        (UsbHost::Linux, ErrorKind::Other, None, false),
-        (UsbHost::Linux, ErrorKind::PermissionDenied, Some(13), false),
-        (UsbHost::Linux, ErrorKind::PermissionDenied, Some(2), false),
-        (UsbHost::Windows, ErrorKind::Other, Some(2), false),
-        (UsbHost::Windows, ErrorKind::Other, Some(5), false),
-        (UsbHost::Other, ErrorKind::Other, Some(2), false),
+        (HostOs::Linux, ErrorKind::Other, Some(2), true),
+        (HostOs::Linux, ErrorKind::Other, Some(13), false),
+        (HostOs::Linux, ErrorKind::Other, None, false),
+        (HostOs::Linux, ErrorKind::PermissionDenied, Some(13), false),
+        (HostOs::Linux, ErrorKind::PermissionDenied, Some(2), false),
+        (HostOs::Windows, ErrorKind::Other, Some(2), false),
+        (HostOs::Windows, ErrorKind::Other, Some(5), false),
+        (HostOs::Unsupported, ErrorKind::Other, Some(2), false),
     ] {
         assert_eq!(
             listing_has_no_bus(host, kind, os_error),
             no_bus,
             "{host:?} {kind:?} {os_error:?}"
         );
-    }
-}
-
-// Accessible probe without matching USB device available on all hosts
-#[test]
-fn a_claim_with_no_matching_usb_device_keeps_the_listed_state() {
-    for host in [UsbHost::Windows, UsbHost::Linux, UsbHost::Other] {
-        assert_eq!(
-            claim(
-                host,
-                usb_probe(&listed_probe(Some("s"), Some(0))).unwrap(),
-                0,
-                &[]
-            ),
-            "available",
-            "{host:?}"
+        let failed = format!(
+            "USB device listing failed (os error {})",
+            os_error.unwrap_or_default()
         );
+        let listing = if no_bus { Ok(()) } else { Err(failed) };
+        assert_eq!(usb_listing(host, Err((kind, os_error))), listing);
     }
 }
 
@@ -301,61 +350,6 @@ fn the_capability_names_the_probe_protocol_probe_rs_reports() {
     assert_eq!(
         crate::discovery::probe_protocol(&probe(&probe_rs::probe::jlink::JLinkFactory)),
         Some(ProbeProtocol::Jlink)
-    );
-}
-
-#[test]
-fn only_an_accessible_unheld_cmsis_dap_probe_is_claimed() {
-    use probe_rs::probe::list::Accessibility::{Accessible, PermissionDenied};
-    let held = ["usb:held".to_owned()];
-    let claimed = |host, access, v2, interface, selector| {
-        claimed_interface(host, access, v2, interface, selector, &held)
-    };
-    assert_eq!(
-        claimed(UsbHost::Windows, Accessible, true, Some(2), "usb:free"),
-        Some(2)
-    );
-    assert_eq!(
-        claimed(UsbHost::Linux, Accessible, true, Some(0), "usb:free"),
-        Some(0)
-    );
-    // Never opened when HID-only, denied, held or without interface number
-    // Never opened on host that does not claim
-    assert_eq!(
-        claimed(UsbHost::Windows, Accessible, false, Some(2), "usb:free"),
-        None
-    );
-    assert_eq!(
-        claimed(UsbHost::Linux, PermissionDenied, true, Some(0), "usb:free"),
-        None
-    );
-    assert_eq!(
-        claimed(UsbHost::Windows, Accessible, true, Some(2), "usb:held"),
-        None
-    );
-    assert_eq!(
-        claimed(UsbHost::Windows, Accessible, true, None, "usb:free"),
-        None
-    );
-    assert_eq!(
-        claimed(UsbHost::Other, Accessible, true, Some(2), "usb:free"),
-        None
-    );
-}
-
-#[test]
-fn discover_reads_every_skip_selector() {
-    let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
-    assert!(skipped_selectors(&args(&["--discover"])).is_empty());
-    assert_eq!(
-        skipped_selectors(&args(&[
-            "--discover",
-            "--skip-selector",
-            "usb:a",
-            "--skip-selector",
-            "usb:b"
-        ])),
-        ["usb:a", "usb:b"]
     );
 }
 
