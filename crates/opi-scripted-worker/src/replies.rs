@@ -157,8 +157,8 @@ impl ScriptedAdapter {
             {
                 Some(scripted_error(WorkerErrorCode::UnsupportedSpeed))
             }
-            // Range erase refused before any erase (outside boot or known)
-            // Known refusal is synthetic for the hub known-refusal branch
+            // Range erase refused before any erase: outside boot flash, or no
+            // single flash algorithm
             scenario @ (Scenario::EraseRangeOutsideBoot | Scenario::EraseRangeKnownError)
                 if matches!(command, WorkerCommand::FlashEraseRange { .. }) =>
             {
@@ -166,7 +166,7 @@ impl ScriptedAdapter {
                     if scenario == Scenario::EraseRangeOutsideBoot {
                         WorkerErrorCode::UnsupportedFlashRegion
                     } else {
-                        WorkerErrorCode::AmbiguousMainFlash
+                        WorkerErrorCode::FlashEraseFailed
                     },
                 ))
             }

@@ -5,7 +5,7 @@
 //   target loss: scripted says state known, production says uncertain
 //   (opi-hub answers the two with different codes, still open)
 //   attach facts: scripted sends fixture capabilities
-//   (opi-hub tests need them, production sends none)
+//   (opi-hub tests need them, production sends its target's own)
 //   detach: scripted cannot read target (always unknown result state)
 //   fixture data: reads return zeros, program writes one byte
 

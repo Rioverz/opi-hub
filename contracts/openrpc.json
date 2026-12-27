@@ -49,6 +49,7 @@
             "type": "boolean"
           },
           "flash": {
+            "description": "`flash` is true when probe-rs finds one flash algorithm for at least one flash region that is not an alias.",
             "type": "boolean"
           },
           "hardware_breakpoint_count": {
@@ -1273,7 +1274,7 @@
             ]
           },
           "erase_all_regions": {
-            "description": "flash regions of flash.erase with erase_all, in address order; erasable is false for one with no flash algorithm, which is not touched, and for OTP, which an erase does not clear; its erase_token repeats the list",
+            "description": "flash regions of flash.erase with erase_all, in address order; erasable is false for OTP, which an erase does not clear, for one with several flash algorithms and no single default, for which probe-rs refuses the whole full erase, and for one with no flash algorithm: it is not handed to the erase, but a chip erase of another region may clear it too; its erase_token repeats the list",
             "items": {
               "additionalProperties": false,
               "properties": {

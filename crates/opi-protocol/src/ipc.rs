@@ -95,7 +95,7 @@ pub struct EraseRegion {
     /// Name in the target description (none when it has none)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// False when no flash algorithm serves it, or it is OTP
+    /// False when probe-rs uses no flash algorithm for it, or it is OTP
     pub erasable: bool,
 }
 

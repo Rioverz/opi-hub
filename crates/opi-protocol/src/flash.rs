@@ -188,7 +188,7 @@ pub const ERASE_ALL_BY_SECTOR_WARNING: &str = "erased by sector, their algorithm
 pub const ERASE_ALL_OTP_WARNING: &str = "one-time programmable, an erase does not clear them";
 
 /// Prefix of the full erase line on regions with no flash algorithm
-pub const ERASE_ALL_SKIPPED_WARNING: &str = "not erased, no flash algorithm";
+pub const ERASE_ALL_SKIPPED_WARNING: &str = "not handed to the erase, no flash algorithm";
 
 /// Warning of a full erase run by the erase sequence of the target
 pub const ERASE_ALL_SEQUENCE_WARNING: &str = "the target's own erase sequence did the erase: it may clear \

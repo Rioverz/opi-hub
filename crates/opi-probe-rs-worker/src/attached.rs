@@ -20,7 +20,8 @@ use crate::failure::{CoreCall, chain_message, classify_call, error, error_text};
 use crate::flash::{
     FullErase, LoadedImage, OutsideMain, ProgramFlags, ProgramImage, RESTORE_NEEDS_SECTOR_ERASE,
     chunk_warnings, erase_all_kept, erase_kept, erase_range_of, erase_ranges, erases_sectors,
-    erases_whole_chip, image_loader, outside_main, program_reply, sectors_of, skips_erase,
+    erases_whole_chip, image_loader, no_algorithm_refusal, outside_main, program_reply, sectors_of,
+    skips_erase,
 };
 use crate::gdb_description::{build_target_description, gdb_memory_map};
 use crate::probe_time::probed;
@@ -42,6 +43,7 @@ pub(crate) fn flash_program(
     erased: Option<&[Range<u64>]>,
     last: Option<u64>,
     previous: Option<PreviousBlock>,
+    user_file: bool,
 ) -> WorkerReply {
     let LoadedImage {
         loader,
@@ -83,6 +85,10 @@ pub(crate) fn flash_program(
             );
         }
         None => {}
+    }
+    let code = WorkerErrorCode::FlashFailed;
+    if let Some(refused) = no_algorithm_refusal(target, &chunks, code, user_file) {
+        return refused;
     }
     let mut lines = chunk_warnings(&chunks, &target.memory_map);
     lines.extend(skipped);
@@ -134,11 +140,19 @@ pub(crate) fn attach_chunk_warnings(reply: &mut WorkerReply, lines: Vec<String>)
     }
 }
 
-pub(crate) fn flash_erase(session: &mut Session, running: &Running<'_>) -> WorkerReply {
+pub(crate) fn flash_erase(
+    session: &mut Session,
+    running: &Running<'_>,
+    user_file: bool,
+) -> WorkerReply {
     let ranges = match erase_ranges(&session.target().memory_map) {
         Ok(ranges) => ranges,
         Err(refused) => return *refused,
     };
+    let code = WorkerErrorCode::FlashEraseFailed;
+    if let Some(refused) = no_algorithm_refusal(session.target(), &ranges, code, user_file) {
+        return refused;
+    }
     // Safe point before erase starts (as for program)
     if let Some(stopped) = running.safe_point() {
         return stopped;
@@ -149,9 +163,16 @@ pub(crate) fn flash_erase(session: &mut Session, running: &Running<'_>) -> Worke
 /// Full erase of probe-rs, every region with a flash algorithm
 ///
 /// Needs no boot flash
-pub(crate) fn flash_erase_all(session: &mut Session, running: &Running<'_>) -> WorkerReply {
+pub(crate) fn flash_erase_all(
+    session: &mut Session,
+    running: &Running<'_>,
+    user_file: bool,
+) -> WorkerReply {
     let target = session.target().clone();
     let erase = FullErase::of(&target, session.has_sequence_erase_all());
+    if let Some(refused) = erase.refusal(user_file) {
+        return refused;
+    }
     // Safe point before erase starts (as for program)
     if let Some(stopped) = running.safe_point() {
         return stopped;
@@ -169,11 +190,12 @@ pub(crate) fn flash_erase_sectors(
     running: &Running<'_>,
     range: FlashRange,
     restore: bool,
+    user_file: bool,
 ) -> WorkerReply {
     let FlashRange { start, end } = range;
     let sectors = sectors_of(session.target(), &(start..end));
     let length = end.saturating_sub(start);
-    let mut reply = flash_erase_range(session, running, start, length, restore);
+    let mut reply = flash_erase_range(session, running, start, length, restore, user_file);
     let mut line = format!(
         "erased whole sectors {:#010x}..{:#010x}",
         sectors.start, sectors.end
@@ -188,17 +210,24 @@ pub(crate) fn flash_erase_sectors(
 /// Range erase of the boot flash sectors the range meets
 ///
 ///   restore: write back the bytes of those sectors outside the range
+///   `user_file`: the target comes from a user target file
 pub(crate) fn flash_erase_range(
     session: &mut Session,
     running: &Running<'_>,
     address: u64,
     length: u64,
     restore: bool,
+    user_file: bool,
 ) -> WorkerReply {
     let range = match erase_range_of(&session.target().memory_map, address, length) {
         Ok(range) => range,
         Err(refused) => return *refused,
     };
+    let ranges = std::slice::from_ref(&range);
+    let code = WorkerErrorCode::FlashEraseFailed;
+    if let Some(refused) = no_algorithm_refusal(session.target(), ranges, code, user_file) {
+        return refused;
+    }
     // Safe point before erase starts (as for program)
     if let Some(stopped) = running.safe_point() {
         return stopped;

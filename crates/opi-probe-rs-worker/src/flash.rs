@@ -133,28 +133,93 @@ pub(crate) fn erase_range_of(
     }
 }
 
-// Algorithm probe-rs picks for a region: its only one or its default
-fn algorithm_of<'a>(target: &'a Target, region: &NvmRegion) -> Option<&'a RawFlashAlgorithm> {
-    let mut covering = target
-        .flash_algorithms
+// Algorithm probe-rs uses for a region (its first core, none preferred)
+fn algorithm_for<'a>(
+    target: &'a Target,
+    region: &NvmRegion,
+) -> Result<&'a RawFlashAlgorithm, FlashError> {
+    let core = region
+        .cores
+        .first()
+        .ok_or_else(|| FlashError::NoNvmCoreAccess(region.clone()))?;
+    FlashLoader::get_flash_algorithm_for_region(region, target, core, &[])
+}
+
+/// Whether probe-rs uses an algorithm for any non-alias flash region
+pub(crate) fn has_flash_algorithm(target: &Target) -> bool {
+    full_erase_regions(target).any(|region| algorithm_for(target, region).is_ok())
+}
+
+/// Refusal where probe-rs uses no algorithm for a region of `ranges`
+///
+///   code: failure code of the operation refused
+///   `user_file`: the target comes from a user target file
+pub(crate) fn no_algorithm_refusal(
+    target: &Target,
+    ranges: &[Range<u64>],
+    code: WorkerErrorCode,
+    user_file: bool,
+) -> Option<WorkerReply> {
+    target
+        .memory_map
         .iter()
-        .filter(|algorithm| algorithm_covers_region(algorithm, region));
-    covering
-        .clone()
-        .find(|algorithm| algorithm.default)
-        .or_else(|| covering.next())
+        .filter_map(MemoryRegion::as_nvm_region)
+        .filter(|region| meets(ranges, region))
+        .find_map(|region| {
+            let refused = algorithm_for(target, region).err()?;
+            Some(algorithm_refusal(region, &refused, code, "", user_file))
+        })
+}
+
+/// Refusal in our words (probe-rs speaks of a write, dumps the region)
+///
+///   effect: what several algorithms mean for a full erase, or empty
+fn algorithm_refusal(
+    region: &NvmRegion,
+    refused: &FlashError,
+    code: WorkerErrorCode,
+    effect: &str,
+    user_file: bool,
+) -> WorkerReply {
+    let place = region_text(&region.range, region.name.as_deref());
+    let advice = if user_file {
+        " Mark one of them `default: true` in your target file."
+    } else {
+        ""
+    };
+    let text = match refused {
+        FlashError::NoFlashLoaderAlgorithmAttached { .. } => {
+            format!("probe-rs has no flash algorithm for {place}.")
+        }
+        FlashError::MultipleFlashLoaderAlgorithmsNoDefault { .. } => format!(
+            "probe-rs has several flash algorithms for {place} and none is the default, so it uses none.{effect}{advice}"
+        ),
+        FlashError::MultipleDefaultFlashLoaderAlgorithms { .. } => format!(
+            "probe-rs has several flash algorithms for {place} marked default, so it uses none.{effect}"
+        ),
+        other => format!("{other}{effect}"),
+    };
+    error_text(code, text, Known)
+}
+
+// Whether any range meets the region
+fn meets(ranges: &[Range<u64>], region: &NvmRegion) -> bool {
+    ranges
+        .iter()
+        .any(|range| range.start < region.range.end && region.range.start < range.end)
 }
 
 /// Whole sectors of main flash that `range` meets
 ///
-/// By the algorithm probe-rs picks for the region
-/// An end no algorithm covers stays as asked
+/// By the algorithm probe-rs uses for the region
+/// An end with no such algorithm stays as asked
 pub(crate) fn sectors_of(target: &Target, range: &Range<u64>) -> Range<u64> {
     let sector_at = |address: u64| {
         let region = boot_regions(&target.memory_map)
             .into_iter()
             .find(|region| region.range.contains(&address))?;
-        algorithm_of(target, region)?
+        algorithm_for(target, region)
+            .ok()?
             .flash_properties
             .sector_info(address)
     };
@@ -216,13 +281,25 @@ const CHIP_ERASE_FLOOR: Duration = Duration::from_mins(5);
 /// its algorithm, at least 300 s (its `ActiveFlasher::erase_all`, flashing
 /// flasher.rs:1443-1446), and tells nothing until it ends
 /// A full erase runs one routine per algorithm, so they add up
+/// A refused region adds its slowest algorithm: a program with a chip
+/// erase and no bytes there still erases it by the target sequence
 /// An erase sequence of the target runs once and names no bound, so it gets
 /// the sum too (more than one routine needs)
 pub(crate) fn chip_erase_step(target: &Target) -> Option<u32> {
-    let steps = FullErase::of(target, false).algorithms;
-    let erase = steps
+    let full = FullErase::of(target, false);
+    let refused = full.refused.iter().filter_map(|(region, _)| {
+        target
+            .flash_algorithms
+            .iter()
+            .filter(|algorithm| algorithm_covers_region(algorithm, region))
+            .map(|algorithm| chip_erase_bound(&algorithm.flash_properties))
+            .max()
+    });
+    let erase = full
+        .algorithms
         .iter()
         .map(|step| chip_erase_bound(&step.algorithm.flash_properties))
+        .chain(refused)
         .reduce(Duration::saturating_add)?;
     let erase = u32::try_from(erase.as_millis()).unwrap_or(u32::MAX);
     Some(erase.max(longest_sector_step(target).unwrap_or(0)))
@@ -258,8 +335,10 @@ pub(crate) struct EraseAlgorithm<'a> {
 pub(crate) struct FullErase<'a> {
     /// In the order probe-rs runs them
     pub(crate) algorithms: Vec<EraseAlgorithm<'a>>,
-    /// Regions with no algorithm, left as they are
+    /// Regions with no algorithm, not handed to the erase
     pub(crate) skipped: Vec<EraseRegion>,
+    // Regions probe-rs refuses the whole erase for
+    refused: Vec<(&'a NvmRegion, FlashError)>,
     /// The target's own erase sequence runs in place of the algorithms
     pub(crate) sequence: bool,
 }
@@ -269,8 +348,16 @@ impl<'a> FullErase<'a> {
     pub(crate) fn of(target: &'a Target, sequence: bool) -> Self {
         let mut algorithms: Vec<EraseAlgorithm<'a>> = Vec::new();
         let mut skipped = Vec::new();
+        let mut refused = Vec::new();
         for region in full_erase_regions(target) {
-            let algorithm = algorithm_of(target, region);
+            let algorithm = match algorithm_for(target, region) {
+                Ok(algorithm) => Some(algorithm),
+                Err(FlashError::NoFlashLoaderAlgorithmAttached { .. }) => None,
+                Err(failure) => {
+                    refused.push((region, failure));
+                    None
+                }
+            };
             let listed = EraseRegion {
                 start: region.range.start,
                 end: region.range.end,
@@ -297,8 +384,19 @@ impl<'a> FullErase<'a> {
         Self {
             algorithms,
             skipped,
+            refused,
             sequence,
         }
+    }
+
+    /// Refusal of the whole erase, as probe-rs refuses it before it erases
+    ///
+    ///   `user_file`: the target comes from a user target file
+    pub(crate) fn refusal(&self, user_file: bool) -> Option<WorkerReply> {
+        let (region, refused) = self.refused.first()?;
+        let code = WorkerErrorCode::FlashEraseFailed;
+        let effect = " The erase-all erases nothing.";
+        Some(algorithm_refusal(region, refused, code, effect, user_file))
     }
 
     // Regions with an algorithm, in the order they are erased
@@ -359,18 +457,21 @@ fn is_otp(region: &NvmRegion) -> bool {
 // Regions as start..end with their names, comma separated
 fn region_list<'r>(regions: impl Iterator<Item = &'r EraseRegion>) -> String {
     let texts: Vec<String> = regions
-        .map(|region| {
-            let range = format!("{:#010x}..{:#010x}", region.start, region.end);
-            match &region.name {
-                Some(name) => format!("{range} ({name})"),
-                None => range,
-            }
-        })
+        .map(|region| region_text(&(region.start..region.end), region.name.as_deref()))
         .collect();
     texts.join(", ")
 }
 
-/// Regions a full erase looks at, aliases skipped as probe-rs does
+// Region as start..end with its name
+fn region_text(range: &Range<u64>, name: Option<&str>) -> String {
+    let range = format!("{:#010x}..{:#010x}", range.start, range.end);
+    match name {
+        Some(name) => format!("{range} ({name})"),
+        None => range,
+    }
+}
+
+/// Non-alias flash regions, those a full erase of probe-rs looks at
 fn full_erase_regions(target: &Target) -> impl Iterator<Item = &NvmRegion> {
     target
         .memory_map
@@ -397,12 +498,8 @@ pub(crate) fn erases_whole_chip(target: &Target, sequence: bool, chunks: &[Range
     }
     sequence
         || full_erase_regions(target)
-            .filter(|region| {
-                chunks
-                    .iter()
-                    .any(|chunk| chunk.start < region.range.end && region.range.start < chunk.end)
-            })
-            .filter_map(|region| algorithm_of(target, region))
+            .filter(|region| meets(chunks, region))
+            .filter_map(|region| algorithm_for(target, region).ok())
             .all(|algorithm| algorithm.pc_erase_all.is_some())
 }
 
