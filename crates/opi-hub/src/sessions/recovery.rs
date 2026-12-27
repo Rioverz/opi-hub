@@ -320,6 +320,7 @@ pub(crate) fn code_class(code: WorkerErrorCode) -> CodeClass {
         | WorkerErrorCode::InvalidWorkerState
         | WorkerErrorCode::NoDebugInfo
         | WorkerErrorCode::NotAttached
+        | WorkerErrorCode::ProbeBusy
         | WorkerErrorCode::ProbeOpenFailed
         | WorkerErrorCode::ProbeSelectionRequired
         | WorkerErrorCode::ReadFailed

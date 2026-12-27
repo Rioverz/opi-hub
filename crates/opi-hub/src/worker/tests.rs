@@ -302,16 +302,16 @@ fn progress_is_read_past_for_a_flash_and_malformed_for_anything_else() {
     assert_eq!(final_reply(&erase, result.clone()).unwrap(), Some(result));
 }
 
-// Hello at IPC 20 refused
+// Hello at IPC 23 refused
 #[test]
-fn a_hello_answered_at_the_previous_ipc_version_20_is_refused() {
-    assert_eq!(WORKER_IPC_VERSION, 21);
+fn a_hello_answered_at_the_previous_ipc_version_23_is_refused() {
+    assert_eq!(WORKER_IPC_VERSION, 22);
     let mut ready: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../contracts/fixtures/worker_reply_ready.json"
     ))
     .unwrap();
     assert!(reply_envelope(&ready.to_string()).is_ok(), "{ready}");
-    ready["version"] = 20.into();
+    ready["version"] = 23.into();
     assert!(
         matches!(
             reply_envelope(&ready.to_string()),
@@ -2427,7 +2427,7 @@ fn an_attached_worker_killed_at_its_shutdown_marks_the_probe_killed_in_use() {
 }
 
 // Open failing off the probe is no probe failure, the mark stays
-// Cases: no target, cancel, fault with a non-probe code
+// Cases: no target, held elsewhere, cancel, fault with a non-probe code
 #[test]
 fn an_open_that_finds_no_target_keeps_the_killed_in_use_mark() {
     for (row, error) in [
@@ -2436,6 +2436,14 @@ fn an_open_that_finds_no_target_keeps_the_killed_in_use_mark() {
             WorkerError::Typed {
                 code: WorkerErrorCode::TargetNotDetected,
                 message: "no target".to_owned(),
+                target_state_uncertain: TargetStateKnowledge::Known,
+            },
+        ),
+        (
+            "held by another program",
+            WorkerError::Typed {
+                code: WorkerErrorCode::ProbeBusy,
+                message: "interface is held".to_owned(),
                 target_state_uncertain: TargetStateKnowledge::Known,
             },
         ),
@@ -2933,7 +2941,6 @@ fn a_discovery_with_a_missing_worker_program_reports_a_backend_failure() {
         .join("opi-probe-rs-worker");
     let found = discover_via_worker(
         &program_of(missing.clone(), &[]),
-        &[],
         Duration::from_secs(5),
         None,
     );

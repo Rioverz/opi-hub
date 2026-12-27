@@ -4,7 +4,7 @@ use opi_spawn::WorkerProgram;
 
 pub fn discover() -> bool {
     WorkerProgram::production()
-        .is_ok_and(|worker| opi_spawn::discover_probes(&worker, &[], Duration::from_secs(5)).is_ok())
+        .is_ok_and(|worker| opi_spawn::discover_probes(&worker, Duration::from_secs(5)).is_ok())
 }
 
 pub fn start() {

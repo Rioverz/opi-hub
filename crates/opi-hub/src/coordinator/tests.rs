@@ -36,13 +36,22 @@ fn a_reserved_probe_cannot_be_attached_or_reserved_until_released() {
 }
 
 #[test]
-fn held_selectors_are_every_session_and_reservation_once() {
+fn probe_holds_name_the_session_of_each_held_probe() {
     let mut coordinator = ProbeCoordinator::default();
-    coordinator.attach("probe-b").unwrap();
+    let session = coordinator.attach("probe-b").unwrap();
+    let closing = coordinator.attach("probe-d").unwrap();
+    coordinator.begin_release("probe-d", closing, false);
     let reserved = coordinator.reserve("probe-a").unwrap();
     let released = coordinator.reserve("probe-c").unwrap();
     assert!(coordinator.release(released));
-    assert_eq!(coordinator.held_selectors(), ["probe-a", "probe-b"]);
+    assert_eq!(
+        coordinator.probe_holds(),
+        BTreeMap::from([
+            ("probe-a".to_owned(), None),
+            ("probe-b".to_owned(), Some(session)),
+            ("probe-d".to_owned(), Some(closing)),
+        ])
+    );
     assert!(coordinator.holds(&reserved));
 }
 

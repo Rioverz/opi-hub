@@ -518,9 +518,9 @@ impl<W: SessionWorker> SessionHub<W> {
         self.closed.len()
     }
 
-    /// Probes held by a session or reservation (discovery leaves unopened)
-    pub fn held_selectors(&self) -> Vec<String> {
-        self.coordinator.held_selectors()
+    /// Held probes, each with its session (None for a reservation)
+    pub fn probe_holds(&self) -> BTreeMap<String, Option<SessionId>> {
+        self.coordinator.probe_holds()
     }
 
     // Install attached worker as new session of its probe
@@ -801,9 +801,6 @@ impl<W: SessionWorker> SessionHub<W> {
         status.gdb_address = None;
         status.gdb_port_fallback = false;
         status.gdb_door_withheld = None;
-        // Probe stays in use under a hold, or if another holder has it
-        let claimed = self.holds_claim(session, &status.probe_selector);
-        status.probe_in_use &= hold.is_some() || !claimed;
         // Record while lease still names controller
         self.record(
             session,
@@ -875,7 +872,6 @@ impl<W: SessionWorker> SessionHub<W> {
             detached_reason: runtime.phase.failure().map(ReattachFailure::code),
             facts: runtime.facts.clone(),
             probe_selector: runtime.probe.selector.clone(),
-            probe_in_use: self.held_selectors().contains(&runtime.probe.selector),
             probe_kind: runtime.probe.kind(),
             target: runtime.target.clone(),
             controller: self

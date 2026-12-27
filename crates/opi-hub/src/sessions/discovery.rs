@@ -8,13 +8,6 @@ use crate::worker::VoltageFailure;
 pub trait DiscoverySource: Debug + Send + Sync {
     fn discover(&self) -> Result<Vec<ProbeRecord>, DiscoveryFailure>;
 
-    /// Discover without opening held probes (held or being taken by opi-hub)
-    ///
-    /// Source that opens nothing ignores the list
-    fn discover_skipping(&self, _held: &[String]) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
-        self.discover()
-    }
-
     /// Target voltage in millivolts of one unheld probe, opened briefly
     ///
     /// Gets the deadline left of the discovery started at `since`
@@ -33,10 +26,6 @@ impl<T: DiscoverySource + ?Sized> DiscoverySource for Box<T> {
         (**self).discover()
     }
 
-    fn discover_skipping(&self, held: &[String]) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
-        (**self).discover_skipping(held)
-    }
-
     fn target_voltage(
         &self,
         probe: &ProbeRecord,
@@ -49,10 +38,6 @@ impl<T: DiscoverySource + ?Sized> DiscoverySource for Box<T> {
 impl<T: DiscoverySource + ?Sized> DiscoverySource for Arc<T> {
     fn discover(&self) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
         (**self).discover()
-    }
-
-    fn discover_skipping(&self, held: &[String]) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
-        (**self).discover_skipping(held)
     }
 
     fn target_voltage(
@@ -103,13 +88,10 @@ pub fn select_probe(probes: Vec<ProbeRecord>, name: &str) -> Result<ProbeRecord,
     }
 }
 
-// Refuse probe unopenable by kind before start
-// Other claim failure is a driver fault, as hub.doctor reports
+// Refuse a probe this user cannot open before start
 fn usable(probe: ProbeRecord) -> Result<ProbeRecord, DiscoveryFailure> {
     match probe.connection_state {
         ConnectionState::PermissionDenied => Err(DiscoveryFailure::Permission(probe.selector)),
-        ConnectionState::Busy => Err(DiscoveryFailure::Busy(probe.selector)),
-        ConnectionState::Disconnected => Err(DiscoveryFailure::Backend(probe.selector)),
         ConnectionState::Available => Ok(probe),
     }
 }
@@ -142,20 +124,16 @@ impl WorkerDiscoverySource {
 
 impl DiscoverySource for WorkerDiscoverySource {
     fn discover(&self) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
-        self.discover_skipping(&[])
-    }
-
-    fn discover_skipping(&self, held: &[String]) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
         let records = match &self.cold {
             Some(cold) => {
                 let start = cold.discovery(self.deadline);
                 let stop = start.is_cold().then(|| cold.stop_flag());
                 let records =
-                    crate::worker::discover_via_worker(&self.program, held, start.timeout, stop)?;
+                    crate::worker::discover_via_worker(&self.program, start.timeout, stop)?;
                 cold.warmed(&start);
                 records
             }
-            None => crate::worker::discover_via_worker(&self.program, held, self.deadline, None)?,
+            None => crate::worker::discover_via_worker(&self.program, self.deadline, None)?,
         };
         Ok(records)
     }

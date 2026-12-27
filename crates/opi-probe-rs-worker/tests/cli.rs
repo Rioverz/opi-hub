@@ -48,36 +48,6 @@ fn pinned() -> (String, String) {
     )
 }
 
-// Every listed probe as selector (passed as skips)
-fn held() -> Vec<String> {
-    probe_rs::probe::list::Lister::new()
-        .list_all()
-        .iter()
-        .filter_map(|probe| {
-            let probe_rs::probe::ProbeTransport::Usb(probe) = &probe.transport else {
-                return None;
-            };
-            Some(format!(
-                "usb:{:04x}:{:04x}:{}:{}",
-                probe.vendor_id,
-                probe.product_id,
-                probe.serial_number.as_deref().unwrap_or("-"),
-                probe
-                    .interface
-                    .map_or_else(|| "-".into(), |value| value.to_string()),
-            ))
-        })
-        .collect()
-}
-
-fn with_skips(args: &[&str], held: &[String]) -> Vec<String> {
-    let mut all: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    for selector in held {
-        all.extend(["--skip-selector".to_owned(), selector.clone()]);
-    }
-    all
-}
-
 // Start worker and forward each stdout line
 fn start(args: &[String]) -> (WorkerProcess, Receiver<String>) {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -118,12 +88,8 @@ fn identity_names_the_pinned_probe_rs_version_and_fork_revision() {
 
 #[test]
 fn discover_prints_one_json_array_line() {
-    let done = discover_probes(
-        &WorkerProgram::scripted(worker(), &[]),
-        &held(),
-        DISCOVERY_DEADLINE,
-    )
-    .unwrap();
+    let done =
+        discover_probes(&WorkerProgram::scripted(worker(), &[]), DISCOVERY_DEADLINE).unwrap();
     let stdout = String::from_utf8(done.stdout).unwrap();
     assert!(done.success, "{:?}: {stdout:?}", done.status_code);
     assert!(stdout.ends_with('\n'), "{stdout:?}");
@@ -136,7 +102,7 @@ fn discover_prints_one_json_array_line() {
 }
 
 fn builtin_target_info(target: &str) -> Value {
-    let line = first_line(&with_skips(&["--target-info", target], &held()), None)
+    let line = first_line(&["--target-info".to_owned(), target.to_owned()], None)
         .expect("no target info before the deadline");
     serde_json::from_str(&line).unwrap()
 }
@@ -209,7 +175,7 @@ fn hello() -> WorkerCommand {
 fn a_worker_started_without_flags_answers_hello_with_the_pinned_engine() {
     let (version, _) = pinned();
     let frame = frame(1, hello());
-    let line = first_line(&with_skips(&[], &held()), Some(&frame)).expect("no reply to hello");
+    let line = first_line(&[], Some(&frame)).expect("no reply to hello");
     let reply: ReplyEnvelope = serde_json::from_str(&line).unwrap();
     assert_eq!(
         reply,
@@ -407,7 +373,7 @@ fn run_with_families(args: &[String], families: &std::path::Path, bound: Duratio
 
 fn target_info_with(target: &str, families: &std::path::Path) -> Finished {
     run_with_families(
-        &with_skips(&["--target-info", target], &held()),
+        &["--target-info".to_owned(), target.to_owned()],
         families,
         DEADLINE,
     )

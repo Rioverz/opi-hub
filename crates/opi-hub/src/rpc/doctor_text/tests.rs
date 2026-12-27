@@ -1,7 +1,6 @@
 use super::*;
 
 const HOSTS: [HostOs; 3] = [HostOs::Linux, HostOs::Windows, HostOs::Unsupported];
-const ORIGINS: [Origin; 2] = [Origin::Listed, Origin::Discovery];
 const DETAIL: &str = "detail-from-discovery";
 
 // Rule file as on disk (not the include_str! copy)
@@ -31,31 +30,25 @@ fn every_failure() -> [DiscoveryFailure; 5] {
 #[test]
 fn linux_permission_text_carries_the_rule_and_its_commands() {
     let rule = rule_file();
-    for origin in ORIGINS {
-        let (kind, message) = finding(
-            &DiscoveryFailure::Permission(DETAIL.into()),
-            origin,
-            HostOs::Linux,
-        );
-        assert_eq!(kind, "permission");
-        assert!(message.contains(&rule), "{message}");
-        assert!(
-            message.contains(&format!("<<'EOF'\n{rule}EOF\n")),
-            "{message}"
-        );
-        for command in [
-            "sudo tee /etc/udev/rules.d/60-opi.rules",
-            "sudo udevadm control --reload",
-            "sudo udevadm trigger",
-            "sudo usermod -aG plugdev",
-            "sudo groupadd plugdev",
-            "opi doctor",
-        ] {
-            assert!(message.contains(command), "{command}: {message}");
-        }
-        assert!(!message.contains("$USER"), "{message}");
-        assert!(message.ends_with('.'), "{message}");
+    let (kind, message) = finding(&DiscoveryFailure::Permission(DETAIL.into()), HostOs::Linux);
+    assert_eq!(kind, "permission");
+    assert!(message.contains(&rule), "{message}");
+    assert!(
+        message.contains(&format!("<<'EOF'\n{rule}EOF\n")),
+        "{message}"
+    );
+    for command in [
+        "sudo tee /etc/udev/rules.d/60-opi.rules",
+        "sudo udevadm control --reload",
+        "sudo udevadm trigger",
+        "sudo usermod -aG plugdev",
+        "sudo groupadd plugdev",
+        "opi doctor",
+    ] {
+        assert!(message.contains(command), "{command}: {message}");
     }
+    assert!(!message.contains("$USER"), "{message}");
+    assert!(message.ends_with('.'), "{message}");
 }
 
 #[test]
@@ -70,60 +63,21 @@ fn the_rule_file_is_the_opi_rule() {
 #[test]
 fn only_linux_permission_text_carries_the_rule() {
     for host in [HostOs::Windows, HostOs::Unsupported] {
-        for origin in ORIGINS {
-            let (kind, message) =
-                finding(&DiscoveryFailure::Permission(DETAIL.into()), origin, host);
-            assert_eq!(kind, "permission");
-            assert_eq!(message, PERMISSION_ADVICE);
-            for udev_line in ["SUBSYSTEM==", "sudo tee", "udevadm"] {
-                assert!(!message.contains(udev_line), "{udev_line}: {message}");
-            }
+        let (kind, message) = finding(&DiscoveryFailure::Permission(DETAIL.into()), host);
+        assert_eq!(kind, "permission");
+        assert_eq!(message, PERMISSION_ADVICE);
+        for udev_line in ["SUBSYSTEM==", "sudo tee", "udevadm"] {
+            assert!(!message.contains(udev_line), "{udev_line}: {message}");
         }
     }
 }
 
 #[test]
-fn windows_text_for_a_listed_probe_in_error_names_zadig() {
-    let (kind, message) = finding(
-        &DiscoveryFailure::Backend(DETAIL.into()),
-        Origin::Listed,
-        HostOs::Windows,
-    );
-    assert_eq!(kind, "driver");
-    for phrase in [
-        "Zadig",
-        "WinUSB",
-        "debug interface",
-        "other debug tools",
-        "opi doctor",
-    ] {
-        assert!(message.contains(phrase), "{phrase}: {message}");
-    }
-    let lower = message.to_lowercase();
-    for forbidden in ["install st", "reinstall"] {
-        assert!(!lower.contains(forbidden), "{forbidden}: {message}");
-    }
-}
-
-#[test]
-fn every_other_driver_text_is_todays() {
+fn the_driver_texts_are_the_same_on_every_host() {
     let backend = DiscoveryFailure::Backend(DETAIL.into());
-    let ambiguous_failure = ambiguous();
     for host in HOSTS {
-        for origin in ORIGINS {
-            if matches!((origin, host), (Origin::Listed, HostOs::Windows)) {
-                continue;
-            }
-            assert_eq!(
-                finding(&backend, origin, host),
-                ("driver", BACKEND_ADVICE.to_owned())
-            );
-        }
-        for origin in ORIGINS {
-            assert_eq!(
-                finding(&ambiguous_failure, origin, host),
-                ("driver", AMBIGUOUS_ADVICE.to_owned())
-            );
+        for (failure, advice) in [(&backend, BACKEND_ADVICE), (&ambiguous(), AMBIGUOUS_ADVICE)] {
+            assert_eq!(finding(failure, host), ("driver", advice.to_owned()));
         }
     }
 }
@@ -131,21 +85,19 @@ fn every_other_driver_text_is_todays() {
 #[test]
 fn every_finding_keeps_its_kind_and_ends_with_a_full_stop_on_every_host() {
     for host in HOSTS {
-        for origin in ORIGINS {
-            for failure in every_failure() {
-                let (kind, message) = finding(&failure, origin, host);
-                let expected = match failure {
-                    DiscoveryFailure::NoDevice => "no_device",
-                    DiscoveryFailure::Permission(_) => "permission",
-                    DiscoveryFailure::Busy(_) => "busy_device",
-                    DiscoveryFailure::Backend(_) | DiscoveryFailure::AmbiguousSelection { .. } => {
-                        "driver"
-                    }
-                };
-                assert_eq!(kind, expected, "{failure:?}");
-                assert!(message.ends_with('.'), "{failure:?}: {message}");
-                assert!(!message.contains(DETAIL), "{failure:?}: {message}");
-            }
+        for failure in every_failure() {
+            let (kind, message) = finding(&failure, host);
+            let expected = match failure {
+                DiscoveryFailure::NoDevice => "no_device",
+                DiscoveryFailure::Permission(_) => "permission",
+                DiscoveryFailure::Busy(_) => "busy_device",
+                DiscoveryFailure::Backend(_) | DiscoveryFailure::AmbiguousSelection { .. } => {
+                    "driver"
+                }
+            };
+            assert_eq!(kind, expected, "{failure:?}");
+            assert!(message.ends_with('.'), "{failure:?}: {message}");
+            assert!(!message.contains(DETAIL), "{failure:?}: {message}");
         }
     }
 }

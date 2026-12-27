@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use opi_protocol::{
     CommandDeadlines, CommandEnvelope, DISCOVER_FLAG, PROBE_SELECTOR_FLAG, ReplyEnvelope,
-    SKIP_SELECTOR_FLAG, WorkerCommand, WorkerReply,
+    WorkerCommand, WorkerReply,
 };
 use opi_spawn::{Ended, WorkerProcess, WorkerProgram, discover_probes};
 
@@ -97,13 +97,7 @@ fn value_of<'a>(rest: &'a [String], flag: &str) -> Option<&'a str> {
 
 // One discovery through the production worker, its output passed on
 fn discover(rest: &[String]) -> ExitCode {
-    let held: Vec<String> = rest
-        .windows(2)
-        .filter(|pair| pair[0] == SKIP_SELECTOR_FLAG)
-        .map(|pair| pair[1].clone())
-        .collect();
-    let completed =
-        program(rest).and_then(|worker| discover_probes(&worker, &held, DISCOVERY_BOUND));
+    let completed = program(rest).and_then(|worker| discover_probes(&worker, DISCOVERY_BOUND));
     match completed {
         Ok(completed) => {
             let _ = io::stdout().write_all(&completed.stdout);

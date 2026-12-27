@@ -7,8 +7,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
     AccessWidth, BreakpointKind, DetachResultReason, DetachState, EraseRegion, FlashOutcome,
-    FlashRegion, ForceApproval, ImageFormat, Method, MethodBudgets, OwnerKind,
-    ProbeConnectionState, ProbeKind, RpcErrorData, StopReason, TargetIdentity, WatchAccess,
+    FlashRegion, ForceApproval, ImageFormat, Method, MethodBudgets, OwnerKind, ProbeKind,
+    RpcErrorData, StopReason, TargetIdentity, WatchAccess,
 };
 
 const SESSION_ID_PREFIX: &str = "sess-";
@@ -274,13 +274,12 @@ pub struct GdbDoorWithheld {
 
 /// Session probe members the hub writes
 ///
-/// Required members of contract `ProbeIdentity`, plus serial
+/// Contract `SessionProbe`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionProbe {
     pub selector: String,
     pub serial: Option<String>,
     pub kind: ProbeKind,
-    pub connection_state: Lenient<ProbeConnectionState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

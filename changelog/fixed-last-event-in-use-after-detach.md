@@ -1,1 +1,0 @@
-After a clean `session.detach`, the last event of the session now says that its probe is `available`. It said `in_use`, so a client that follows events kept showing the probe as taken. `probe.list` was right.

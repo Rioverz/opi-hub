@@ -1410,21 +1410,22 @@ impl Soak {
         AfterLoss::Failed
     }
 
-    /// Fail unless `probe.list` answer lists soak probe available
+    /// Fail unless `probe.list` answer lists soak probe unheld and not denied
     fn probe_free(&mut self, action: Action, list: &RpcResponse) {
-        let state = list.result.as_ref().and_then(|result| {
+        let hold = list.result.as_ref().and_then(|result| {
             result["probes"]
                 .as_array()?
                 .iter()
                 .find(|probe| probe["selector"] == self.config.probe.as_str())
-                .map(|probe| probe["connection_state"].clone())
+                .map(|probe| json!([probe["session_id"], probe["attaching"], probe["access"]]))
         });
-        if state.as_ref().and_then(Value::as_str) == Some("available") {
+        let free = |access: &str| hold == Some(json!([null, false, access]));
+        if free("allowed") || free("not_checked") {
             return;
         }
-        let seen = state.map_or_else(
+        let seen = hold.map_or_else(
             || format!("not listed ({:?})", list.error),
-            |state| state.to_string(),
+            |hold| hold.to_string(),
         );
         let detail = format!(
             "probe {} is not free after its session ended: {seen}",
@@ -3462,21 +3463,28 @@ async fn after_a_loss_the_session_is_rebuilt_free_or_detached_with_a_reason() {
     );
 }
 
-// Ended session leaves probe available (in use or unlisted fails)
+// Ended session leaves probe unheld (held, attaching, denied or unlisted fails)
 #[tokio::test]
 async fn an_ended_session_leaves_its_probe_available() {
     let mut soak = Soak::new(mock_config(1, false, None)).await;
     let probes = |probes: Value| answer(json!({"result": {"probes": probes}}));
-    let probe = |state: &str| json!([{"selector": "scripted-probe", "connection_state": state}]);
-    soak.probe_free(Action::Detach, &probes(probe("in_use")));
-    assert_eq!(soak.failures.len(), 1);
-    soak.probe_free(
-        Action::Detach,
-        &probes(json!([{"selector": "other-probe", "connection_state": "available"}])),
-    );
-    assert_eq!(soak.failures.len(), 2);
-    soak.probe_free(Action::Detach, &probes(probe("available")));
-    assert_eq!(soak.failures.len(), 2, "{:?}", soak.failures);
+    let probe = |selector: &str, session: Option<&str>, attaching: bool, access: &str| json!([{"selector": selector, "session_id": session, "attaching": attaching, "access": access}]);
+    for held in [
+        probe("scripted-probe", Some("sess-1"), false, "allowed"),
+        probe("scripted-probe", None, true, "allowed"),
+        probe("scripted-probe", None, false, "denied"),
+        probe("other-probe", None, false, "allowed"),
+    ] {
+        soak.probe_free(Action::Detach, &probes(held));
+    }
+    assert_eq!(soak.failures.len(), 4);
+    for access in ["allowed", "not_checked"] {
+        soak.probe_free(
+            Action::Detach,
+            &probes(probe("scripted-probe", None, false, access)),
+        );
+    }
+    assert_eq!(soak.failures.len(), 4, "{:?}", soak.failures);
 }
 
 // Read-fault epoch must not refuse attach (probe free again)

@@ -237,7 +237,7 @@ pub(super) fn discovery_error(error: &DiscoveryFailure, under: SetupCode) -> Hub
         DiscoveryFailure::NoDevice => setup(SetupFault::NoDevice),
         DiscoveryFailure::Permission(_) => setup(SetupFault::Permission),
         DiscoveryFailure::Busy(selector) => setup(SetupFault::BusyDevice).detail(selector.as_str()),
-        DiscoveryFailure::Backend(_) => setup(SetupFault::Driver),
+        DiscoveryFailure::Backend(cause) => setup(SetupFault::Driver).detail(cause.as_str()),
     }
 }
 
@@ -320,6 +320,13 @@ pub(super) fn worker_error(error: &WorkerError, phase: Phase, method: Method) ->
             message,
             ..
         } => not_detected(message),
+        // Failed probe open touched no target (open_refusal answers it first)
+        // Kept so every worker code maps to a contract word
+        WorkerError::Typed {
+            code: code @ (WorkerErrorCode::ProbeBusy | WorkerErrorCode::ProbeOpenFailed),
+            message,
+            ..
+        } => typed_error(*code, TargetStateKnowledge::Known, phase).detail(message.as_str()),
         WorkerError::Typed {
             code,
             message,
@@ -388,6 +395,15 @@ pub(super) fn own_code_reason(code: WorkerErrorCode) -> Option<ErrorReason> {
         WorkerErrorCode::WatchpointUnitsExhausted => {
             Some(ErrorReason::UnitsExhausted(DebugUnit::Watchpoint))
         }
+        // Attach and resolve name the probe first (open_refusal)
+        WorkerErrorCode::ProbeBusy => Some(ErrorReason::Setup {
+            under: SetupCode::TransportLoss,
+            fault: SetupFault::BusyDevice,
+        }),
+        WorkerErrorCode::ProbeOpenFailed => Some(ErrorReason::Setup {
+            under: SetupCode::TransportLoss,
+            fault: SetupFault::Driver,
+        }),
         WorkerErrorCode::AlreadyAttached
         | WorkerErrorCode::AmbiguousMainFlash
         | WorkerErrorCode::BreakpointCleanupFailed
@@ -404,7 +420,6 @@ pub(super) fn own_code_reason(code: WorkerErrorCode) -> Option<ErrorReason> {
         | WorkerErrorCode::NotAttached
         | WorkerErrorCode::ProbeDisconnected
         | WorkerErrorCode::ProbeFailed
-        | WorkerErrorCode::ProbeOpenFailed
         | WorkerErrorCode::ProbeSelectionRequired
         | WorkerErrorCode::ReadFailed
         | WorkerErrorCode::RttAmbiguous

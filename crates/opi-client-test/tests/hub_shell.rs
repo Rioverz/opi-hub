@@ -652,7 +652,7 @@ fn a_hanging_discovery_ends_when_the_process_that_started_it_is_killed() {
             worker_path(),
             &["discover-hang", "--command-log", log.to_str().unwrap()],
         );
-        thread::spawn(move || opi_spawn::discover_probes(&program, &[], ORPHAN_CHILD_LIFETIME));
+        thread::spawn(move || opi_spawn::discover_probes(&program, ORPHAN_CHILD_LIFETIME));
         let started = Instant::now();
         while lines_of(&log, "heartbeat") == 0 {
             assert!(started.elapsed() < ORPHAN_BOUND, "discovery never started");
@@ -1852,7 +1852,7 @@ async fn websocket_serves_status_and_enforces_negotiation() {
     assert_eq!(response.error.unwrap().code, -32014);
     socket
         .send(Message::Text(
-            r#"{"jsonrpc":"2.0","id":3,"method":"hub.negotiate","params":{"client_api_version":"0.3.0"}}"#.into(),
+            r#"{"jsonrpc":"2.0","id":3,"method":"hub.negotiate","params":{"client_api_version":"0.4.0"}}"#.into(),
         ))
         .await
         .unwrap();
@@ -2651,84 +2651,24 @@ async fn server_shutdown_cancels_a_running_resolve() {
     let _ = std::fs::remove_file(log);
 }
 
-// Gate holding blocking calls until opened (stays open)
-// OpenOnDrop opens it at test end (runtime drop waits on parked calls)
-#[derive(Debug, Default)]
-struct OneShotGate {
-    // Gate open flag and count of waiting calls
-    state: Mutex<(bool, usize)>,
-    changed: Condvar,
-}
-
-impl OneShotGate {
-    fn hold(&self) {
-        let mut state = self.state.lock().unwrap();
-        state.1 += 1;
-        while !state.0 {
-            state = self.changed.wait(state).unwrap();
-        }
-        state.1 -= 1;
-    }
-
-    fn open(&self) {
-        self.state.lock().unwrap().0 = true;
-        self.changed.notify_all();
-    }
-
-    fn waiting(&self) -> usize {
-        self.state.lock().unwrap().1
-    }
-}
-
-struct OpenOnDrop(Arc<OneShotGate>);
-
-impl Drop for OpenOnDrop {
-    fn drop(&mut self) {
-        self.0.open();
-    }
-}
-
-// Wait until gate holds call
-async fn held_at(gate: &OneShotGate) {
-    let started = Instant::now();
-    while gate.waiting() == 0 {
-        assert!(
-            started.elapsed() < CANCELLATION_BOUND,
-            "no call reached the gate"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
-
-// Shipped catalog counting target.list reads, optional provenance
-// First read held at gate (named attach reads before worker starts)
+// Shipped catalog with an optional provenance for every entry
 #[derive(Debug)]
 struct ScriptedCatalog {
     shipped: Arc<HubTargetCatalog>,
     provenance: Option<TargetProvenance>,
-    gate: Option<Arc<OneShotGate>>,
-    reads: std::sync::atomic::AtomicUsize,
 }
 
 impl ScriptedCatalog {
-    fn new(provenance: Option<TargetProvenance>, gate: Option<Arc<OneShotGate>>) -> Self {
+    fn new(provenance: Option<TargetProvenance>) -> Self {
         Self {
             shipped: shipped_catalog(),
             provenance,
-            gate,
-            reads: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 }
 
 impl TargetCatalogService for ScriptedCatalog {
     fn list_targets(&self) -> Result<Vec<TargetCatalogEntry>, TargetError> {
-        let count = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if count == 0
-            && let Some(gate) = &self.gate
-        {
-            gate.hold();
-        }
         let mut entries = self.shipped.list_targets()?;
         if let Some(provenance) = &self.provenance {
             for entry in &mut entries {
@@ -3259,7 +3199,7 @@ async fn attached_target_provenance_follows_the_catalog_source() {
     ];
     for (source, provenance) in cases {
         let log = command_log("attach-status");
-        let catalog = ScriptedCatalog::new(Some(source.clone()), None);
+        let catalog = ScriptedCatalog::new(Some(source.clone()));
         let task = catalog_server(
             "success",
             &log,
@@ -3388,6 +3328,13 @@ fn logged_commands(log: &Path, tag: &str) -> usize {
     logged(log).iter().filter(|line| *line == tag).count()
 }
 
+// Session id and attach under way of the one listed probe
+async fn listed_hold(socket: &mut Socket) -> serde_json::Value {
+    let listed = rpc(socket, "probe.list", serde_json::Value::Null).await;
+    let probe = listed.result.unwrap()["probes"][0].clone();
+    serde_json::json!([probe["session_id"], probe["attaching"]])
+}
+
 const ATTACHED_STM32F072RB: [&str; 3] = ["hello", "attach", "attach - auto true"];
 
 #[tokio::test]
@@ -3421,6 +3368,10 @@ async fn disconnecting_during_session_worker_attach_stops_it_and_leaves_no_sessi
     )
     .await;
     assert_eq!(held.error.unwrap().data.unwrap()["code"], "probe_reserved");
+    assert_eq!(
+        listed_hold(&mut other).await,
+        serde_json::json!([null, true])
+    );
     // Leave without close frame while attach command outstanding
     drop(leaving);
     let left = Instant::now();
@@ -3431,6 +3382,10 @@ async fn disconnecting_during_session_worker_attach_stops_it_and_leaves_no_sessi
     assert_eq!(sessions.result.unwrap()["sessions"], serde_json::json!([]));
     let reattached = attach(&mut other, serde_json::json!({})).await;
     let session = reattached.result.unwrap()["status"]["session_id"].clone();
+    assert_eq!(
+        listed_hold(&mut other).await,
+        serde_json::json!([session, false])
+    );
     // Completed attach followed by session worker status
     assert_eq!(
         logged(&log)[lines.len()..],
@@ -3597,45 +3552,6 @@ impl DiscoverySource for GatedDiscovery {
         }
         gate.1 -= 1;
         drop(gate);
-        scripted_probe().discover()
-    }
-}
-
-// Discovery holding call number held at gate (1-based)
-// Every other call returns at once
-#[derive(Debug)]
-struct HeldDiscovery {
-    held: usize,
-    // Calls started and returned
-    counts: Mutex<(usize, usize)>,
-    gate: Arc<OneShotGate>,
-}
-
-impl HeldDiscovery {
-    fn holding(held: usize, gate: Arc<OneShotGate>) -> Self {
-        Self {
-            held,
-            counts: Mutex::new((0, 0)),
-            gate,
-        }
-    }
-
-    fn returned(&self) -> usize {
-        self.counts.lock().unwrap().1
-    }
-}
-
-impl DiscoverySource for HeldDiscovery {
-    fn discover(&self) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
-        let call = {
-            let mut counts = self.counts.lock().unwrap();
-            counts.0 += 1;
-            counts.0
-        };
-        if call == self.held {
-            self.gate.hold();
-        }
-        self.counts.lock().unwrap().1 += 1;
         scripted_probe().discover()
     }
 }
@@ -3956,71 +3872,6 @@ async fn a_blocked_discovery_does_not_hold_up_sessions_or_their_operations() {
         .error
         .unwrap();
     assert_eq!(refused.data.unwrap()["code"], "probe_in_session");
-    task.shutdown().await;
-    let _ = std::fs::remove_file(log);
-}
-
-// Claim waits for discovery started before it reserved, not just first
-// Discoveries: 1 probe.list ends, 2 resolve held, 3 claim waits on 2
-#[tokio::test]
-async fn a_claim_waits_for_a_discovery_started_after_an_earlier_one() {
-    let log = command_log("claim-waits");
-    let gate = Arc::new(OneShotGate::default());
-    let _open = OpenOnDrop(Arc::clone(&gate));
-    let held = Arc::new(HeldDiscovery::holding(2, Arc::clone(&gate)));
-    let config = SupervisorConfig {
-        program: WorkerProgram::scripted(
-            worker_path(),
-            &["success", "--command-log", log.to_str().unwrap()],
-        ),
-        deadlines: CommandDeadlines::uniform(ATTACH_TIMEOUT),
-        // Far past window below (only held discovery ends wait)
-        discovery_deadline: BLOCKED_COMMAND_TIMEOUT,
-        ..supervisor_config("success", 4)
-    };
-    let task = HubServer::for_test(
-        EndpointConfig::exact("127.0.0.1:0".parse().unwrap()).unwrap(),
-        OriginPolicy::default(),
-        RpcState::with_discovery(config, shipped_catalog(), Box::new(Arc::clone(&held))),
-    )
-    .unwrap()
-    .spawn()
-    .await
-    .unwrap();
-    let mut first = negotiated(&task).await;
-    let listed = rpc(&mut first, "probe.list", serde_json::Value::Null).await;
-    let listed: ProbeListResult = serde_json::from_value(listed.result.unwrap()).unwrap();
-    assert_eq!(listed.probes[0].selector, "scripted-probe");
-    let resolve = serde_json::json!({"probe": "scripted-probe"});
-    let mut second = negotiated(&task).await;
-    send(&mut second, "target.resolve", resolve.clone()).await;
-    held_at(&gate).await;
-    let mut claimant = negotiated(&task).await;
-    send(&mut claimant, "target.resolve", resolve).await;
-    let started = Instant::now();
-    while held.returned() < 2 {
-        assert!(
-            started.elapsed() < CANCELLATION_BOUND,
-            "the claim's own discovery never ended"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(
-        tokio::time::timeout(CANCELLATION_BOUND, claimant.next())
-            .await
-            .is_err(),
-        "the claim did not wait for the held discovery"
-    );
-    assert_eq!(logged(&log), Vec::<String>::new(), "a worker started");
-    gate.open();
-    let resolved = tokio::time::timeout(CANCELLATION_BOUND, reply(&mut claimant))
-        .await
-        .expect("no reply after the held discovery ended");
-    assert_eq!(resolved.result.unwrap()["probe_rs_target"], "STM32F072RB");
-    // Not checked (depends on whether claimant holds probe at reserve)
-    tokio::time::timeout(CANCELLATION_BOUND, reply(&mut second))
-        .await
-        .expect("no reply to the held resolve");
     task.shutdown().await;
     let _ = std::fs::remove_file(log);
 }
@@ -13128,6 +12979,10 @@ async fn an_attach_while_a_resolve_holds_the_probe_is_refused_probe_reserved() {
         attach(&mut other, serde_json::json!({})).await,
         "probe_reserved",
         "probe is held by a standalone operation",
+    );
+    assert_eq!(
+        listed_hold(&mut other).await,
+        serde_json::json!([null, true])
     );
     drop(resolving);
     task.shutdown().await;
@@ -22486,14 +22341,25 @@ fn assert_not_detected(response: RpcResponse, text: &str) {
     assert_eq!(data["detail"], format!("{text}; name a target"), "{data}");
 }
 
-// -32015 probe_open_failed with worker text, no name asked
-fn assert_open_failed(response: RpcResponse) {
+// Failed open answers driver with worker text, no name asked
+fn assert_open_failed(response: RpcResponse, code: i32) {
     let error = response
         .error
         .unwrap_or_else(|| panic!("{:?}", response.result));
-    assert_eq!(error.code, -32015, "{error:?}");
+    assert_eq!(error.code, code, "{error:?}");
     let data = error.data.unwrap();
-    assert_eq!(data["code"], "probe_open_failed", "{data}");
+    assert_eq!(data["code"], "driver", "{data}");
+    assert_eq!(data["detail"], "scripted probe_open_failed", "{data}");
+    assert!(
+        error.message.ends_with("scripted probe_open_failed"),
+        "{}",
+        error.message
+    );
+    assert!(
+        !error.message.contains("name a target"),
+        "{}",
+        error.message
+    );
     assert!(
         !data["detail"]
             .as_str()
@@ -22649,7 +22515,7 @@ async fn each_detection_refusal(
         };
         match text {
             Some(text) => assert_not_detected(refused, text),
-            None => assert_open_failed(refused),
+            None => assert_open_failed(refused, if resolve { -32015 } else { -32010 }),
         }
         *shutdowns += 1;
         assert_eq!(

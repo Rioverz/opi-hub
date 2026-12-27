@@ -26,7 +26,7 @@ def frozen_count_error(method_count: int) -> str | None:
 
 # Discovery start points (each text must stand in its file as code)
 DISCOVERY_ENTRY = (
-    ("worker", "opi_spawn::discover_probes(program, held, deadline)"),
+    ("worker", "opi_spawn::discover_probes(program, deadline)"),
     ("protocol", 'pub const DISCOVER_FLAG: &str = "--discover";'),
     ("spawn", ".arg(DISCOVER_FLAG)"),
     ("adapter", "Some(DISCOVER_FLAG)"),

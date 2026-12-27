@@ -1409,23 +1409,19 @@ fn breakpoint_kinds_and_watch_accesses_match_the_contract() {
     );
 }
 
-// Probe connection states match contract
+// Probe access words match contract
 #[test]
-fn probe_connection_states_match_the_contract() {
-    for state in ProbeConnectionState::ALL {
-        let wire = serde_json::to_value(state).unwrap();
-        assert_eq!(
-            serde_json::from_value::<ProbeConnectionState>(wire).unwrap(),
-            state
-        );
+fn probe_access_words_match_the_contract() {
+    for access in ProbeAccess::ALL {
+        let wire = serde_json::to_value(access).unwrap();
+        assert_eq!(serde_json::from_value::<ProbeAccess>(wire).unwrap(), access);
     }
-    let names: Vec<Value> = ProbeConnectionState::ALL
+    let names: Vec<Value> = ProbeAccess::ALL
         .iter()
-        .map(|state| serde_json::to_value(state).unwrap())
+        .map(|access| serde_json::to_value(access).unwrap())
         .collect();
     let contract = frozen_openrpc();
-    let field =
-        &contract["components"]["schemas"]["ProbeIdentity"]["properties"]["connection_state"];
+    let field = &contract["components"]["schemas"]["ProbeIdentity"]["properties"]["access"];
     assert_eq!(field["enum"], Value::Array(names));
 }
 
@@ -1470,30 +1466,31 @@ fn worker_error_codes_match_the_contract() {
         WorkerErrorCode::InvalidWorkerState => 12,
         WorkerErrorCode::NoDebugInfo => 13,
         WorkerErrorCode::NotAttached => 14,
-        WorkerErrorCode::ProbeDisconnected => 15,
-        WorkerErrorCode::ProbeFailed => 16,
-        WorkerErrorCode::ProbeOpenFailed => 17,
-        WorkerErrorCode::ProbeSelectionRequired => 18,
-        WorkerErrorCode::ReadFailed => 19,
-        WorkerErrorCode::RttAmbiguous => 20,
-        WorkerErrorCode::RttChannelMissing => 21,
-        WorkerErrorCode::RttCorrupted => 22,
-        WorkerErrorCode::RttNotAttached => 23,
-        WorkerErrorCode::RttNotFound => 24,
-        WorkerErrorCode::TargetAttachFailed => 25,
-        WorkerErrorCode::TargetLocked => 26,
-        WorkerErrorCode::TargetLost => 27,
-        WorkerErrorCode::TargetNotDetected => 28,
-        WorkerErrorCode::TargetOperationFailed => 29,
-        WorkerErrorCode::TransportMismatch => 30,
-        WorkerErrorCode::TransportSelectFailed => 31,
-        WorkerErrorCode::TransportUnknown => 32,
-        WorkerErrorCode::UnsupportedAccessWidth => 33,
-        WorkerErrorCode::UnsupportedFlashRegion => 34,
-        WorkerErrorCode::UnsupportedOperation => 35,
-        WorkerErrorCode::UnsupportedSpeed => 36,
-        WorkerErrorCode::WatchpointCleanupFailed => 37,
-        WorkerErrorCode::WatchpointUnitsExhausted => 38,
+        WorkerErrorCode::ProbeBusy => 15,
+        WorkerErrorCode::ProbeDisconnected => 16,
+        WorkerErrorCode::ProbeFailed => 17,
+        WorkerErrorCode::ProbeOpenFailed => 18,
+        WorkerErrorCode::ProbeSelectionRequired => 19,
+        WorkerErrorCode::ReadFailed => 20,
+        WorkerErrorCode::RttAmbiguous => 21,
+        WorkerErrorCode::RttChannelMissing => 22,
+        WorkerErrorCode::RttCorrupted => 23,
+        WorkerErrorCode::RttNotAttached => 24,
+        WorkerErrorCode::RttNotFound => 25,
+        WorkerErrorCode::TargetAttachFailed => 26,
+        WorkerErrorCode::TargetLocked => 27,
+        WorkerErrorCode::TargetLost => 28,
+        WorkerErrorCode::TargetNotDetected => 29,
+        WorkerErrorCode::TargetOperationFailed => 30,
+        WorkerErrorCode::TransportMismatch => 31,
+        WorkerErrorCode::TransportSelectFailed => 32,
+        WorkerErrorCode::TransportUnknown => 33,
+        WorkerErrorCode::UnsupportedAccessWidth => 34,
+        WorkerErrorCode::UnsupportedFlashRegion => 35,
+        WorkerErrorCode::UnsupportedOperation => 36,
+        WorkerErrorCode::UnsupportedSpeed => 37,
+        WorkerErrorCode::WatchpointCleanupFailed => 38,
+        WorkerErrorCode::WatchpointUnitsExhausted => 39,
     };
     for (index, code) in WorkerErrorCode::ALL.iter().enumerate() {
         assert_eq!(position(*code), index, "{code:?}");
@@ -1582,12 +1579,13 @@ fn typed_error_replies_round_trip_and_reject_what_the_contract_does_not_list() {
 // Version must be exactly three numbers
 #[test]
 fn api_compatibility_follows_the_caret_rule() {
-    assert_eq!(RPC_API_VERSION, "0.3.0");
+    assert_eq!(RPC_API_VERSION, "0.4.0");
     for (version, compatible) in [
-        ("0.3.0", true),
-        ("0.3.7", true),
+        ("0.4.0", true),
+        ("0.4.7", true),
         ("1.0.0", false),
-        ("0.4.0", false),
+        ("0.5.0", false),
+        ("0.3.0", false),
         ("0.2.0", false),
         ("0.1.0", false),
         ("0.0.9", false),
@@ -2759,7 +2757,7 @@ fn an_output_enum_keeps_a_value_it_does_not_know() {
         Lenient: StopReason,
         DetachState,
         DetachResultReason,
-        ProbeConnectionState,
+        ProbeAccess,
         OwnerKind,
         SessionDetachedReason,
         FlashOutcome,
@@ -3641,11 +3639,11 @@ fn probe_identity_matches_the_frozen_schema() {
         selector: "dap:0".into(),
         serial: Some("DAP-0001".into()),
         firmware_version: Some("1.0.0".into()),
-        board_revision: Some("rev-b".into()),
         capabilities: vec!["swd".into()],
         kind: ProbeKind::CmsisDap,
-        connection_state: ProbeConnectionState::Available.into(),
-        target_voltage_mv: Some(3300),
+        session_id: Some(FIXTURE_SESSION),
+        attaching: false,
+        access: ProbeAccess::Allowed.into(),
     };
     let keys = encoded_keys(&probe);
     assert_eq!(keys, schema_properties(schema));
@@ -3664,7 +3662,7 @@ fn probe_identity_matches_the_frozen_schema() {
         ProbeKind::Jlink,
         ProbeKind::Other,
     ];
-    let schema_kinds = schema_strings(&schema["properties"]["kind"]["enum"]);
+    let schema_kinds = schema_strings(&contract["components"]["schemas"]["ProbeKind"]["enum"]);
     assert_eq!(kinds.len(), schema_kinds.len());
     assert_eq!(wire_names(&kinds), schema_kinds);
 
@@ -3672,7 +3670,9 @@ fn probe_identity_matches_the_frozen_schema() {
         "selector": "generic",
         "serial": null,
         "kind": "cmsis_dap",
-        "connection_state": "in_use",
+        "session_id": null,
+        "attaching": true,
+        "access": "not_checked",
     }))
     .unwrap();
     assert_eq!(
@@ -3681,13 +3681,34 @@ fn probe_identity_matches_the_frozen_schema() {
             selector: "generic".into(),
             serial: None,
             firmware_version: None,
-            board_revision: None,
             capabilities: Vec::new(),
             kind: ProbeKind::CmsisDap,
-            connection_state: ProbeConnectionState::InUse.into(),
-            target_voltage_mv: None,
+            session_id: None,
+            attaching: true,
+            access: ProbeAccess::NotChecked.into(),
         }
     );
+}
+
+// Free: unheld, and this user is not known to be refused
+#[test]
+fn a_probe_is_free_only_unheld_and_openable() {
+    let probe = |session_id, attaching, access| ProbeIdentity {
+        session_id,
+        attaching,
+        access,
+        ..listed_probe("p", None)
+    };
+    for (access, openable) in [
+        (Lenient::Known(ProbeAccess::Allowed), true),
+        (Lenient::Known(ProbeAccess::NotChecked), true),
+        (Lenient::Known(ProbeAccess::Denied), false),
+        (Lenient::Unknown("future".into()), false),
+    ] {
+        assert_eq!(probe(None, false, access.clone()).is_free(), openable);
+        assert!(!probe(None, true, access.clone()).is_free());
+        assert!(!probe(Some(FIXTURE_SESSION), false, access).is_free());
+    }
 }
 
 fn selectors_named<'a>(name: &str, probes: &'a [ProbeIdentity]) -> Vec<&'a str> {
@@ -3867,7 +3888,7 @@ fn probe_kinds_and_protocol_words_round_trip() {
     }
 
     let contract = frozen_openrpc();
-    let kind = &contract["components"]["schemas"]["ProbeIdentity"]["properties"]["kind"];
+    let kind = &contract["components"]["schemas"]["ProbeKind"];
     let description = kind["description"].as_str().unwrap();
     assert!(
         description.contains(
@@ -3887,11 +3908,11 @@ fn a_probe_listing_reads_a_kind_and_a_member_it_does_not_know() {
         "selector": "jlink:0",
         "serial": "J-1",
         "firmware_version": null,
-        "board_revision": null,
         "capabilities": [],
         "kind": "future_probe",
-        "connection_state": "available",
-        "target_voltage_mv": null,
+        "session_id": null,
+        "attaching": false,
+        "access": "allowed",
     });
     let listing = serde_json::json!({"probes": [probe.clone()]});
     let read: ProbeListResult = serde_json::from_value(listing.clone()).unwrap();
@@ -3937,7 +3958,7 @@ fn one_byte_region() -> crate::EraseRegion {
 }
 
 // Session results and nested types encode exactly schema properties
-// Session probe encodes required ProbeIdentity members
+// Session probe encodes exactly the SessionProbe members
 #[test]
 fn session_types_encode_the_contracts_properties() {
     let contract = frozen_openrpc();
@@ -3965,7 +3986,7 @@ fn session_types_encode_the_contracts_properties() {
     );
     assert_eq!(
         encoded_keys(status.probe.as_ref().unwrap()),
-        schema_strings(&schemas["ProbeIdentity"]["required"])
+        schema_properties(&schemas["SessionProbe"])
     );
     assert_eq!(
         encoded_keys(status.controller.as_ref().unwrap()),
@@ -6880,6 +6901,7 @@ fn a_segment_header_writes_the_frozen_member_order_and_reads_back() {
         identity_confidence: Some(IdentityConfidence::Resolved),
         identity_warning: Some(IdentityWarning::IdentityUnverified),
     };
+    // Files of 0.10.0 also have connection_state, which reads as nothing
     let probe: SessionProbe = serde_json::from_value(serde_json::json!({
         "selector": "0d28:0204:DAP-0001", "serial": "DAP-0001", "kind": "cmsis_dap",
         "connection_state": "in_use",

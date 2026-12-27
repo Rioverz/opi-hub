@@ -6,7 +6,7 @@ use opi_protocol::{
     StoppedSink,
 };
 
-use super::doctor_text::{self, Origin};
+use super::doctor_text;
 use super::*;
 use crate::ConnectionId;
 use crate::action_log::{ActionLine, Authority, Event, Outcome};
@@ -897,49 +897,36 @@ pub(super) fn doctor(state: &RpcState, id: RpcId, params: Option<&Value>) -> Rpc
     if params.is_some() {
         return invalid_params(id, "hub.doctor takes no params");
     }
-    let (held, _running) = start_unheld(state);
     let host = HostOs::current();
-    let listed_finding = |error| doctor_text::finding(&error, Origin::Listed, host);
-    let (kind, message) = match discover_timed(state, &held) {
+    let (kind, message) = match discover_timed(state) {
         Ok(probes) if probes.is_empty() => ("no_device", doctor_text::NO_DEVICE_ADVICE.to_owned()),
         Ok(probes) => {
-            let listed: Vec<ProbeConnectionState> = probes
+            let holds = state.lock().hub.probe_holds();
+            let probes = identities(probes, &holds, host);
+            let free: Vec<&str> = probes
                 .iter()
-                .map(|probe| listed_connection_state(probe, &held))
+                .filter(|probe| probe.is_free())
+                .map(|probe| probe.selector.as_str())
                 .collect();
-            let selectors: Vec<&str> = probes
-                .iter()
-                .zip(&listed)
-                .filter(|(_, listed)| **listed == ProbeConnectionState::Available)
-                .map(|(probe, _)| probe.selector.as_str())
-                .collect();
-            if selectors.is_empty() {
-                // None usable (first listed probe says why)
-                let selector = probes[0].selector.clone();
-                match listed[0] {
-                    ProbeConnectionState::InUse => {
-                        ("busy_device", doctor_text::HELD_ADVICE.to_owned())
-                    }
-                    ProbeConnectionState::PermissionDenied => {
-                        listed_finding(DiscoveryFailure::Permission(selector))
-                    }
-                    ProbeConnectionState::Busy => listed_finding(DiscoveryFailure::Busy(selector)),
-                    ProbeConnectionState::Available | ProbeConnectionState::Error => {
-                        listed_finding(DiscoveryFailure::Backend(selector))
-                    }
-                }
-            } else {
+            // None usable (first listed probe says why)
+            let first = &probes[0];
+            if !free.is_empty() {
                 (
                     "ok",
                     format!(
-                        "{} probe(s) available: {}",
-                        selectors.len(),
-                        selectors.join(", ")
+                        "{} probe(s) available: {}. A program that has claimed a probe's USB interface shows only when the hub opens that probe.",
+                        free.len(),
+                        free.join(", ")
                     ),
                 )
+            } else if first.session_id.is_some() || first.attaching {
+                ("busy_device", doctor_text::HELD_ADVICE.to_owned())
+            } else {
+                let denied = DiscoveryFailure::Permission(first.selector.clone());
+                doctor_text::finding(&denied, host)
             }
         }
-        Err(error) => doctor_text::finding(&error, Origin::Discovery, host),
+        Err(error) => doctor_text::finding(&error, host),
     };
     let mut result = json!({"findings": [{"kind": kind, "message": message}]});
     if let Some((path, unwritten, first)) = state.actions().doctor_view() {

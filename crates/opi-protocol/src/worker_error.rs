@@ -22,6 +22,10 @@ pub enum WorkerErrorCode {
     InvalidWorkerState,
     NoDebugInfo,
     NotAttached,
+    /// Another program holds the probe (worker IPC only)
+    ///
+    /// opi-hub answers it as its own `busy_device`, never sent to clients
+    ProbeBusy,
     ProbeDisconnected,
     ProbeFailed,
     ProbeOpenFailed,
@@ -53,7 +57,7 @@ pub enum WorkerErrorCode {
 
 impl WorkerErrorCode {
     /// Every code in wire-name order (schema list and tests iterate it)
-    pub const ALL: [WorkerErrorCode; 39] = [
+    pub const ALL: [WorkerErrorCode; 40] = [
         Self::AccessFault,
         Self::AlreadyAttached,
         Self::AmbiguousMainFlash,
@@ -69,6 +73,7 @@ impl WorkerErrorCode {
         Self::InvalidWorkerState,
         Self::NoDebugInfo,
         Self::NotAttached,
+        Self::ProbeBusy,
         Self::ProbeDisconnected,
         Self::ProbeFailed,
         Self::ProbeOpenFailed,
@@ -113,6 +118,7 @@ impl WorkerErrorCode {
             Self::InvalidWorkerState => "invalid_worker_state",
             Self::NoDebugInfo => "no_debug_info",
             Self::NotAttached => "not_attached",
+            Self::ProbeBusy => "probe_busy",
             Self::ProbeDisconnected => "probe_disconnected",
             Self::ProbeFailed => "probe_failed",
             Self::ProbeOpenFailed => "probe_open_failed",

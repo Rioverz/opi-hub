@@ -32,9 +32,9 @@ CONTRACTS = ROOT / "contracts"
 SCHEMAS = CONTRACTS / "schemas"
 FIXTURES = CONTRACTS / "fixtures"
 
-API_VERSION = "0.3.0"          # RPC_API_VERSION, pre-1.0 caret (docs/CONTRACTS.md section 2)
+API_VERSION = "0.4.0"          # RPC_API_VERSION, pre-1.0 caret (docs/CONTRACTS.md section 2)
 JSONRPC_VERSION = "2.0"
-WORKER_IPC_VERSION = 21
+WORKER_IPC_VERSION = 22
 # Largest kHz whose Hz fit 32 bits (MAX_SPEED_KHZ in opi-protocol)
 MAX_SPEED_KHZ = 4294967
 OPENRPC_SPEC = "1.3.2"
@@ -190,16 +190,16 @@ WORKER_ERROR_CODES = [
     "breakpoint_cleanup_failed", "core_not_halted", "core_state_unknown", "flash_erase_failed",
     "flash_failed", "flash_gate_rejected", "image_staging_failed", "invalid_debug_info",
     "invalid_image_encoding", "invalid_worker_state", "no_debug_info", "not_attached",
-    "probe_disconnected", "probe_failed", "probe_open_failed", "probe_selection_required",
-    "read_failed", "rtt_ambiguous", "rtt_channel_missing", "rtt_corrupted", "rtt_not_attached",
+    "probe_busy", "probe_disconnected", "probe_failed", "probe_open_failed",
+    "probe_selection_required", "read_failed", "rtt_ambiguous", "rtt_channel_missing", "rtt_corrupted", "rtt_not_attached",
     "rtt_not_found", "target_attach_failed", "target_locked", "target_lost", "target_not_detected",
     "target_operation_failed", "transport_mismatch", "transport_select_failed", "transport_unknown",
     "unsupported_access_width", "unsupported_flash_region", "unsupported_operation", "unsupported_speed",
     "watchpoint_cleanup_failed",
     "watchpoint_units_exhausted",
 ]
-# Worker code the hub always answers as its own not_detected, never sent
-HUB_ANSWERED_WORKER_CODES = ("target_not_detected",)
+# Worker codes never sent (hub answers its own reason)
+HUB_ANSWERED_WORKER_CODES = ("probe_busy", "probe_open_failed", "target_not_detected")
 
 
 # Next safe step a client takes after an error (closed list)
@@ -246,35 +246,52 @@ SCHEMAS_DEFS: dict[str, dict] = {
     "Transport": {"type": "string", "enum": ["swd", "jtag", "cjtag", "cjtag_short"]},
     "SessionId": SESSION_ID,
     # Identity and Discovery
+    "ProbeKind": {
+        "type": "string", "enum": ["cmsis_dap", "stlink", "jlink", "other"],
+        "description": "`other`: none of the kinds this contract version names; a "
+                       "later version may name it, so a probe may move from `other` "
+                       "to a named kind and a client must not treat `other` as a "
+                       "fixed identity."},
     "ProbeIdentity": {
         "type": "object",
         "description": "Stable probe identity fields. `serial` is nullable: "
                        "some CMSIS-DAP probes expose no USB serial, so identity "
                        "falls back to the opaque `selector`.",
         "additionalProperties": False,
-        "required": ["selector", "serial", "kind", "connection_state"],
+        "required": ["selector", "serial", "kind", "session_id", "attaching", "access"],
         "properties": {
             "selector": {"type": "string",
                          "description": "opaque stable probe selector"},
             "serial": {"type": ["string", "null"]},
-            "kind": {"type": "string", "enum": ["cmsis_dap", "stlink", "jlink", "other"],
-                     "description": "`other`: none of the kinds this contract version names; a "
-                                    "later version may name it, so a probe may move from `other` "
-                                    "to a named kind and a client must not treat `other` as a "
-                                    "fixed identity."},
+            "kind": sref("ProbeKind"),
             "firmware_version": {"type": ["string", "null"]},
-            "board_revision": {"type": ["string", "null"],
-                               "description": "The probe's hardware revision when the hub "
-                                              "knows it, else null; this version of the "
-                                              "hub reports null."},
             "capabilities": {"type": "array", "items": {"type": "string"}},
-            "target_voltage_mv": {"type": ["integer", "null"], "minimum": 0},
-            "connection_state": {"type": "string",
-                                 "enum": ["available", "in_use", "busy",
-                                          "permission_denied", "error"],
-                                 "description": "A probe whose session is a "
-                                                "detached record lists "
-                                                "available."},
+            "session_id": {"oneOf": [sref("SessionId"), {"type": "null"}],
+                           "description": "The session of this hub that holds the probe, "
+                                          "a closing one included until its worker stopped. "
+                                          "A detached session holds no probe."},
+            "attaching": {"type": "boolean",
+                          "description": "This hub holds the probe for an attach or a "
+                                         "target resolve that has no session yet."},
+            "access": {"type": "string", "enum": ["allowed", "denied", "not_checked"],
+                       "description": "Whether this user may open the probe, read without "
+                                      "opening it. `allowed`: the Linux check of the probe's "
+                                      "USB or serial device node passed. A missing node is "
+                                      "`denied`. The check does not cover a probe opened "
+                                      "over HID. `not_checked` (Windows and macOS) says "
+                                      "nothing about rights."},
+        },
+    },
+    "SessionProbe": {
+        "type": "object",
+        "description": "The probe of a session.",
+        "additionalProperties": False,
+        "required": ["selector", "serial", "kind"],
+        "properties": {
+            "selector": {"type": "string",
+                         "description": "opaque stable probe selector"},
+            "serial": {"type": ["string", "null"]},
+            "kind": sref("ProbeKind"),
         },
     },
     "TargetIdentity": {
@@ -445,7 +462,7 @@ SCHEMAS_DEFS: dict[str, dict] = {
                             "properties": {"identity_confidence": {
                                "enum": ["resolved", "explicit"]}}}]},
                 {"type": "null"}]},
-            "probe": {"oneOf": [sref("ProbeIdentity"), {"type": "null"}]},
+            "probe": {"oneOf": [sref("SessionProbe"), {"type": "null"}]},
             "target_epoch": {"allOf": [U64],
                              "description": "increments on every rebuild and on every "
                                             "reset opi-hub did not command"},
@@ -992,8 +1009,8 @@ WORKER_OWN_CODE = {"target_locked": -32029, "access_fault": -32030,
                    "watchpoint_units_exhausted": -32031}
 # Probe discovery faults the PC setup causes
 SETUP_FAULTS = ["permission", "driver", "busy_device", "no_device"]
-# Members of a setup fault row (a busy probe names its selector)
-SETUP_MEMBERS = {"busy_device": ("detail",)}
+# Members of a setup fault row (busy selector, driver cause)
+SETUP_MEMBERS = {"busy_device": ("detail",), "driver": ("detail",)}
 # -32012 reasons the hub raises itself
 HUB_STATE_REFUSALS = [
     "breakpoint_not_set", "flash_in_progress", "no_operation_in_flight",
@@ -2590,9 +2607,7 @@ _STATUS = {
                "identity_confidence": "resolved",
                "provenance": "builtin"},
     "probe": {"selector": "dap:0", "serial": "DAP-XXXX",
-              "kind": "cmsis_dap", "firmware_version": "fw5",
-              "capabilities": ["swd", "jtag"],
-              "target_voltage_mv": 3300, "connection_state": "in_use"}}
+              "kind": "cmsis_dap"}}
 _CAPS = {"debug": True, "flash": True, "hardware_breakpoints": True,
          "software_breakpoints": True, "watchpoints": False, "trace": False,
          "swd": True, "jtag": True, "attach_under_reset": True,
@@ -2616,7 +2631,7 @@ def _rpc_fixtures() -> dict[str, dict]:
     fx["req_hub_status"] = {"jsonrpc": "2.0", "id": 1, "method": "hub.status"}
     fx["res_hub_status"] = {
         "jsonrpc": "2.0", "id": 1,
-        "result": {"api_version": "0.3.0", "hub_version": "0.1.0",
+        "result": {"api_version": API_VERSION, "hub_version": "0.1.0",
                    "pid": 4242, "uptime_ms": 1500,
                    "endpoint": "wss://127.0.0.1:8391",
                    "discovery_path": "C:\\Users\\dev\\AppData\\Local\\OPI\\Hub\\endpoint.json",
@@ -2683,23 +2698,23 @@ def _rpc_fixtures() -> dict[str, dict]:
 
     fx["req_hub_negotiate"] = {
         "jsonrpc": "2.0", "id": 1, "method": "hub.negotiate",
-        "params": {"client_api_version": "0.3.0"}}
+        "params": {"client_api_version": API_VERSION}}
     fx["res_hub_negotiate"] = {
         "jsonrpc": "2.0", "id": 1,
-        "result": {"accepted": True, "api_version": "0.3.0",
-                   "min_client_api_version": "0.3.0"}}
+        "result": {"accepted": True, "api_version": API_VERSION,
+                   "min_client_api_version": API_VERSION}}
     # Incompatible negotiation records accepted false, does not raise
     # Version outside opi-hub caret range
     fx["res_hub_negotiate_budgets"] = {
         "jsonrpc": "2.0", "id": 1,
-        "result": {"accepted": True, "api_version": "0.3.0",
-                   "min_client_api_version": "0.3.0",
+        "result": {"accepted": True, "api_version": API_VERSION,
+                   "min_client_api_version": API_VERSION,
                    "budgets": negotiate_budgets(),
                    "start_within": True}}
     fx["res_hub_negotiate_incompatible"] = {
         "jsonrpc": "2.0", "id": 1,
-        "result": {"accepted": False, "api_version": "0.3.0",
-                   "min_client_api_version": "0.3.0"}}
+        "result": {"accepted": False, "api_version": API_VERSION,
+                   "min_client_api_version": API_VERSION}}
     # Versioned call refused before dispatch without compatible negotiation
     # See x-precondition-errors
     fx["err_protocol_mismatch"] = {

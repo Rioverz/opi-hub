@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Lenient, ProbeConnectionState};
+use crate::{Lenient, SessionId};
 
 /// `probe.list` result
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,19 +12,49 @@ pub struct ProbeListResult {
 
 /// One listed probe (contract `ProbeIdentity`)
 ///
-/// opi-hub writes all eight members (null where it has nothing)
+/// opi-hub writes every member (null where it has nothing)
 /// Reader also takes frames without the optional ones (None or empty)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProbeIdentity {
     pub selector: String,
     pub serial: Option<String>,
     pub firmware_version: Option<String>,
-    pub board_revision: Option<String>,
     #[serde(default)]
     pub capabilities: Vec<String>,
     pub kind: ProbeKind,
-    pub connection_state: Lenient<ProbeConnectionState>,
-    pub target_voltage_mv: Option<u64>,
+    /// Session of this hub that holds the probe
+    pub session_id: Option<SessionId>,
+    /// Held for an attach or a target resolve with no session yet
+    pub attaching: bool,
+    pub access: Lenient<ProbeAccess>,
+}
+
+impl ProbeIdentity {
+    /// Not held by this hub and not known to refuse this user
+    ///
+    /// Only the attach tells whether another program holds it
+    pub fn is_free(&self) -> bool {
+        let openable = match self.access {
+            Lenient::Known(ProbeAccess::Allowed | ProbeAccess::NotChecked) => true,
+            Lenient::Known(ProbeAccess::Denied) | Lenient::Unknown(_) => false,
+        };
+        self.session_id.is_none() && !self.attaching && openable
+    }
+}
+
+/// Whether this user may open the probe, read without opening it
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeAccess {
+    /// Device node rights passed (the attach still decides)
+    Allowed,
+    Denied,
+    /// Host where probe-rs checks no rights (Windows, macOS)
+    NotChecked,
+}
+
+impl ProbeAccess {
+    pub const ALL: [ProbeAccess; 3] = [Self::Allowed, Self::Denied, Self::NotChecked];
 }
 
 /// A listed probe as a name match reads it

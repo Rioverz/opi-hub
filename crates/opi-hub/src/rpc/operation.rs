@@ -227,16 +227,16 @@ pub(super) fn timing_line(
 }
 
 // Timing line per reserve that waited (OPI_HUB_TIMING=1)
-// None when no earlier discovery ran
+// None when no earlier voltage read ran
 pub(super) fn reserve_wait_line(
     at_unix_ms: u128,
     waited: std::time::Duration,
-    earlier: EarlierDiscoveries,
+    earlier: EarlierReads,
 ) -> Option<String> {
     let outcome = match earlier {
-        EarlierDiscoveries::NoneRunning => return None,
-        EarlierDiscoveries::Ended => "done",
-        EarlierDiscoveries::StillRunning => "timed_out",
+        EarlierReads::NoneRunning => return None,
+        EarlierReads::Ended => "done",
+        EarlierReads::StillRunning => "timed_out",
     };
     Some(format!(
         "TIMING hub-reserve-wait at_unix_ms={at_unix_ms} waited_us={} outcome={outcome}",
@@ -907,12 +907,12 @@ impl HubAccess<HubWorker> for &RpcState {
     }
 
     fn discover(&mut self) -> Result<Vec<ProbeRecord>, DiscoveryFailure> {
-        discover_unheld(self)
+        discover_timed(self)
     }
 
-    // Reserve, record its holder and mark discoveries in one lock hold
+    // Reserve, record its holder and mark voltage reads in one lock hold
     // A reserved refusal logs the holder on record (line after unlock)
-    // Then wait unlocked for earlier discoveries (one opener per probe)
+    // Then wait unlocked for earlier reads (one opener per probe)
     fn reserve(&mut self, probe: &ProbeRecord) -> Result<ProbeReservation, SessionError> {
         let (reservation, mark) = {
             let mut hub = self.lock();
@@ -931,16 +931,16 @@ impl HubAccess<HubWorker> for &RpcState {
                 since: now,
             };
             hub.claim_holders.insert(probe.selector.clone(), holder);
-            (reservation, self.discoveries.mark(&hub))
+            (reservation, self.voltage_reads.mark(&hub))
         };
-        // Bound is one discovery child deadline
-        // A later discovery skips the reserved probe
+        // Bound is one discovery child deadline (a read gets what is left of it)
+        // A later read skips the reserved probe
         let started = std::time::Instant::now();
-        let earlier = self.discoveries.wait_before(mark, self.discovery_wait);
-        if earlier == EarlierDiscoveries::StillRunning {
+        let earlier = self.voltage_reads.wait_before(mark, self.voltage_wait);
+        if earlier == EarlierReads::StillRunning {
             crate::lifecycle::hub_log(&format!(
-                "opi-hub: claim of {}: a discovery still running after {:?}; opening anyway",
-                probe.selector, self.discovery_wait
+                "opi-hub: claim of {}: a voltage read still running after {:?}; opening anyway",
+                probe.selector, self.voltage_wait
             ));
         }
         if opi_protocol::timing_enabled()

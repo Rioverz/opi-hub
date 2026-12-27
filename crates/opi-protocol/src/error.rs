@@ -789,9 +789,9 @@ impl ErrorReason {
                 ),
             )
             | Self::WorkerFlashGate
-            // The busy probe's selector
+            // Selector of a busy probe, cause of a driver fault
             | Self::Setup {
-                fault: SetupFault::BusyDevice,
+                fault: SetupFault::BusyDevice | SetupFault::Driver,
                 ..
             }
             | Self::CapabilityUnavailable(CapabilityWord::NoFlashStep) => DETAIL,

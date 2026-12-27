@@ -37,6 +37,9 @@ VERSION_RS = ROOT / "crates" / "opi-protocol" / "src" / "version.rs"
 VERSION_CONSTANTS = (("RPC_API_VERSION", "API_VERSION"),
                      ("JSONRPC_VERSION", "JSONRPC_VERSION"),
                      ("WORKER_IPC_VERSION", "WORKER_IPC_VERSION"))
+# (file, pattern of its hand-written copy of RPC_API_VERSION)
+API_VERSION_COPIES = ((ROOT / "tools" / "hub_ws.py", r'^CLIENT_API_VERSION = "([^"]*)"$'),
+                      (ROOT / "docs" / "CONTRACTS.md", r"^\| opi-hub API \|.*\| today `([^`]*)`"))
 
 REMOVED_VERBS = ["stream.", "swo.", "probe.transport_status",
                  "flash_page", "flash_write_word", "program_flash_flm"]
@@ -537,8 +540,9 @@ def _build_contract():
     return bc
 
 
-def check_version_constants(source: pathlib.Path = VERSION_RS) -> None:
+def check_version_constants(source: pathlib.Path = VERSION_RS, api_copies=API_VERSION_COPIES) -> None:
     # Generator protocol versions equal the Rust constants in source
+    # The generator's API version equals its other copies
     text = source.read_text(encoding="utf-8")
     bc = _build_contract()
     for rust_name, generator_name in VERSION_CONSTANTS:
@@ -551,6 +555,10 @@ def check_version_constants(source: pathlib.Path = VERSION_RS) -> None:
         if found[0] != want:
             raise Err(f"{rust_name} is '{found[0]}' in {source.name}, "
                       f"but build_contract.py {generator_name} is '{want}'")
+    for path, pattern in api_copies:
+        found = re.findall(pattern, path.read_text(encoding="utf-8"), re.MULTILINE)
+        if found != [bc.API_VERSION]:
+            raise Err(f"{path.name}: hub API version is {found}, want ['{bc.API_VERSION}']")
 
 
 def check_deterministic():

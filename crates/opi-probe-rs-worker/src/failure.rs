@@ -1,6 +1,6 @@
 //! Error classification and error replies
 use opi_protocol::TargetStateKnowledge::{Known, Uncertain};
-use opi_protocol::{TargetStateKnowledge, WorkerErrorCode, WorkerReply};
+use opi_protocol::{HostOs, ProbeProtocol, TargetStateKnowledge, WorkerErrorCode, WorkerReply};
 use probe_rs::probe::DebugProbeError;
 
 // Error message limit (whole source chain, in chars)
@@ -462,20 +462,89 @@ fn fold_lines(text: &str) -> String {
 
 // Cut to MESSAGE_MAX_CHARS with the cut mark at the end
 fn cut_message(message: String) -> String {
-    if message.chars().count() <= MESSAGE_MAX_CHARS {
+    cut_to(message, MESSAGE_MAX_CHARS)
+}
+
+// Cut to max_chars with the cut mark at the end
+fn cut_to(message: String, max_chars: usize) -> String {
+    if message.chars().count() <= max_chars {
         return message;
     }
     let mut cut: String = message
         .chars()
-        .take(MESSAGE_MAX_CHARS - MESSAGE_CUT_MARK.len())
+        .take(max_chars - MESSAGE_CUT_MARK.len())
         .collect();
     cut.push_str(MESSAGE_CUT_MARK);
     cut
 }
 
+const ZADIG_ADVICE: &str = "A probe is connected but its USB interface is probably not on the WinUSB driver: bind \
+                            it with Zadig (https://zadig.akeo.ie): Options, List All Devices, pick the probe's \
+                            debug interface, choose WinUSB, Install Driver. Rebinding can stop other debug tools \
+                            that use the vendor's driver.";
+const ZADIG_NEXT_STEP: &str = "Then reconnect the probe and attach again.";
+
 // Probe open failure reply (cause chain includes OS error)
-pub(crate) fn open_failure(failure: &DebugProbeError) -> WorkerReply {
-    error(WorkerErrorCode::ProbeOpenFailed, failure, Known)
+// Driver advice after it for a CMSIS-DAP interface not on WinUSB
+pub(crate) fn open_failure(
+    failure: &DebugProbeError,
+    protocol: Option<ProbeProtocol>,
+    host: HostOs,
+) -> WorkerReply {
+    let other_driver =
+        nusb_text(failure).is_some_and(|text| on_other_driver(&text, protocol, host));
+    open_refused(failure, failure.is_busy(), other_driver)
+}
+
+// Text of the nusb error an io error in the chain was made from
+// (io::Error::source skips it)
+pub(crate) fn nusb_text(failure: &DebugProbeError) -> Option<String> {
+    source_chain(failure)
+        .filter_map(|error| error.downcast_ref::<std::io::Error>())
+        .find_map(|error| error.get_ref()?.downcast_ref::<nusb::Error>())
+        .map(ToString::to_string)
+}
+
+// nusb 0.2.9 texts for an interface with another driver or none
+// (windows_winusb enumeration.rs:294, :302 and device.rs:220)
+const OTHER_DRIVER_TEXTS: [&str; 3] = [
+    "could not determine driver for interface",
+    "incompatible driver is installed for this interface",
+    "incompatible driver is installed for this device",
+];
+
+// Windows CMSIS-DAP claim refused because of the driver
+pub(crate) fn on_other_driver(
+    nusb_text: &str,
+    protocol: Option<ProbeProtocol>,
+    host: HostOs,
+) -> bool {
+    host == HostOs::Windows
+        && protocol == Some(ProbeProtocol::CmsisDap)
+        && OTHER_DRIVER_TEXTS
+            .iter()
+            .any(|text| nusb_text.starts_with(text))
+}
+
+// Open failure reply for a probe held elsewhere or on another driver
+pub(crate) fn open_refused(
+    failure: &DebugProbeError,
+    busy: bool,
+    other_driver: bool,
+) -> WorkerReply {
+    let code = if busy {
+        WorkerErrorCode::ProbeBusy
+    } else {
+        WorkerErrorCode::ProbeOpenFailed
+    };
+    if !other_driver {
+        return error(code, failure, Known);
+    }
+    // The chain is cut, so the advice is kept whole
+    let advice = format!("{ZADIG_ADVICE} {ZADIG_NEXT_STEP}");
+    let room = MESSAGE_MAX_CHARS - ": ".len() - advice.len();
+    let refusal = cut_to(chain_text(failure), room);
+    error_text(code, format!("{refusal}: {advice}"), Known)
 }
 
 // Locked-chip text ahead of the cause chain
