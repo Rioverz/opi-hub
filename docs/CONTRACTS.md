@@ -369,8 +369,14 @@ Each is a contract fact of 1.0.
     client's `debug.run`, `debug.reset` or a program with a run reset runs the core; the client sees no breakpoint
     halt. An attach to a running core counts as a run. A halt, step, reset halt, erase or program with a halt reset
     ends that until the next run, and the next run or step first answers the call the core stands on. A PC written
-    away from the call drops it; a PC written back to the same call still has it answered on the next run. A join
-    keeps the first attach's option and is refused -32602 when it asks for `true` in a session attached without it.
+    away from the call drops it; a PC written back to the same call still has it answered on the next run, or on the run
+    after it when a hardware breakpoint is on the call (below). A join keeps the first attach's option and is refused
+    -32602 when it asks for `true` in a session attached without it.
+  - A hardware breakpoint on a semihosting call stops the program there before the call is answered, reason
+    `breakpoint`; the next run or step answers it once and goes on. After a step or a PC write that leaves the program
+    on such a call, or a halt that stops it there before the call ran, the next run or step stops there at once
+    without answering it, and the run or step after that answers it. On an exit call the exit is reported as without
+    the breakpoint.
   - Served: `SYS_WRITE0` and `SYS_WRITEC` (to stdout), `SYS_OPEN` of `:tt` for writing (stdout) or appending (stderr),
     `SYS_WRITE` and `SYS_CLOSE` on those two, `SYS_TIME` (the host's time), `SYS_EXIT` and `SYS_EXIT_EXTENDED`.
     Also `SYS_OPEN` of `:semihosting-features` for reading, and `SYS_FLEN`, `SYS_READ`, `SYS_SEEK` and `SYS_CLOSE` on
@@ -396,17 +402,19 @@ Each is a contract fact of 1.0.
   - After a detach the firmware's next semihosting call faults, as no debugger answers it. After a new attach, reset
     the core.
   - Limits of the debug engine:
-    - After a step at a call, the next run can give that call's text twice.
-    - After a step that ends on a call, the next run can lose that call. A lost open of `:tt` loses the rest of that
-      stream until the next open.
     - After an exit and the board's reset button, the core halts at the next call, reported as `reset` (or
       `breakpoint` when a status poll saw it running first). The next `debug.run` serves that call and the rest.
     - A core that restarts on its own (the reset button, a watchdog or a firmware reset) and halts at the same
       call within one status poll is reported with the kept call, so a new exit there can show the old exit status.
-    - A halt sent at the moment a call arrives can lose that call.
     - With the core halted on a call, calling a function from GDB (`call f(x)`) works, but the firmware's call is then
       lost: the next run does not answer it, and `unsupported` goes up by one. After a lost open of `:tt`, reset and run
       again to get that stream back.
+    - At a stop on a breakpoint on a semihosting call, r0 already reads -1 for a call that returns a status, such as
+      SYS_WRITE, and writing r0 or r1 there does not change the call that the next run or step answers.
+    - If the PC cannot be read when the program reaches such a call, the call is answered and the program runs on past
+      the breakpoint.
+    - If the worker is restarted while the program stands on such a stop, a call whose r0 already reads -1 (above) is
+      lost: the program gets -1 for it, and `unsupported` goes up by one.
   - The option slows a halt, run or step by one status read. Use a probe clock of 500 kHz or more, so that the largest
     write fits in one status poll.
   - Firmware built for semihosting is for debug sessions only: with no debugger its first call faults.
@@ -466,6 +474,9 @@ Each is a contract fact of 1.0.
   classification: the JSON-RPC code from ERRORS.md that the call's reply carries. It is not a CLI exit code and never
   a raw debug engine, OS or platform number. A client maps it through its own table; an event without it, or with a code
   the client does not know, gives no classification.
+- **`watchpoint_address`:** an optional integer on `session.status`, on `session.state_changed` and on the
+  `session.operation` summary of a halt or step. `watchpoint_address` is the address of the watchpoint that stopped the
+  core, when the stop reason is `watchpoint` and the chip says which one matched.
 - **`SessionId`:**
   - Its Rust representation is private, and its wire form is unchanged.
   - This is internal hardening, not a published-crate compatibility blocker.

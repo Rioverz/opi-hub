@@ -302,16 +302,16 @@ fn progress_is_read_past_for_a_flash_and_malformed_for_anything_else() {
     assert_eq!(final_reply(&erase, result.clone()).unwrap(), Some(result));
 }
 
-// Hello at IPC 24 refused
+// Hello at IPC 23 refused
 #[test]
-fn a_hello_answered_at_the_previous_ipc_version_24_is_refused() {
-    assert_eq!(WORKER_IPC_VERSION, 23);
+fn a_hello_answered_at_the_previous_ipc_version_23_is_refused() {
+    assert_eq!(WORKER_IPC_VERSION, 24);
     let mut ready: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../contracts/fixtures/worker_reply_ready.json"
     ))
     .unwrap();
     assert!(reply_envelope(&ready.to_string()).is_ok(), "{ready}");
-    ready["version"] = 24.into();
+    ready["version"] = 23.into();
     assert!(
         matches!(
             reply_envelope(&ready.to_string()),
@@ -435,7 +435,10 @@ fn timing_lines_carry_every_field_and_the_outcome() {
             deadline: FROZEN.core,
         },
         &WorkerCommand::Run,
-        &Ok(WorkerReply::Ack { stop_reason: None }),
+        &Ok(WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new(),
+        }),
     );
     assert_eq!(
         ok,
@@ -593,6 +596,7 @@ fn status_timing_lines_end_with_the_core_state() {
             stop_reason: None,
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         }));
         assert!(
             status.starts_with(
@@ -1096,7 +1100,10 @@ fn no_cancel_line_is_written_without_the_watchs_yes() {
         warnings: Vec::new(),
     };
     let halt = WorkerCommand::Halt { timeout_ms: 100 };
-    let acked = WorkerReply::Ack { stop_reason: None };
+    let acked = WorkerReply::Ack {
+        stop_reason: None,
+        watchpoints: Vec::new(),
+    };
     for (command, answer, watched) in [(erase_command(), flashed, true), (halt, acked, false)] {
         let (lines, input) = mpsc::channel();
         let sent = envelope(1, command);

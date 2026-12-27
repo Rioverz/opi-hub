@@ -221,6 +221,11 @@ pub struct SessionStatus {
     pub probe: Option<SessionProbe>,
     pub target_epoch: u64,
     pub stop_reason: Option<Lenient<StopReason>>,
+    /// Watchpoint that stopped the core, when the chip said which matched
+    ///
+    /// Absent from older hub and with any other stop reason
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watchpoint_address: Option<u64>,
     pub detached_reason: Option<Lenient<SessionDetachedReason>>,
     /// Session GDB door `127.0.0.1:<port>` (null while none)
     ///
@@ -603,6 +608,9 @@ pub struct OperationSummary {
     /// Core stop reason, when command answer says
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<Lenient<StopReason>>,
+    /// Watchpoint that stopped the core, when the chip said which matched
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watchpoint_address: Option<u64>,
 }
 
 // Optional bytes on wire (base64 string when present)

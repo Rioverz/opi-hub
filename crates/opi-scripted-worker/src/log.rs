@@ -135,6 +135,10 @@ fn of_poll_tick(command: &WorkerCommand) -> bool {
 }
 
 // Log tag plus args of attach, halt, memory, comparator and flash
+#[allow(
+    clippy::too_many_lines,
+    reason = "one arm per worker command, each a log line a test reads"
+)]
 pub(crate) fn log_command(path: Option<&Path>, command: &WorkerCommand) -> io::Result<()> {
     let tag = command_tag(command)?;
     if of_poll_tick(command) {
@@ -188,10 +192,11 @@ pub(crate) fn log_command(path: Option<&Path>, command: &WorkerCommand) -> io::R
         WorkerCommand::BreakpointSet { address, .. } => {
             log(path, &format!("breakpoint_set {address}"))?;
         }
-        WorkerCommand::WatchpointSet { address, access } => log(
-            path,
-            &format!("watchpoint_set {address} {}", access_text(*access)),
-        )?,
+        WorkerCommand::WatchpointSet {
+            address,
+            length,
+            access,
+        } => log(path, &watch_text(*address, *length, *access))?,
         WorkerCommand::FlashProgram {
             image_path,
             runs,
@@ -337,6 +342,10 @@ fn log_flash(
         offset = end;
     }
     Ok(())
+}
+
+fn watch_text(address: u64, length: u32, access: WatchAccess) -> String {
+    format!("watchpoint_set {address} {} {length}", access_text(access))
 }
 
 fn access_text(access: WatchAccess) -> &'static str {

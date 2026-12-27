@@ -130,6 +130,7 @@ pub fn run_main() -> Result<(), Box<dyn std::error::Error>> {
         selector,
         registry,
         watchpoint_units: Some(0),
+        wipe_owed: false,
         rtt: None,
         rtt_last: None,
         rtt_previous: None,

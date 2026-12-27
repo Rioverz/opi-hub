@@ -90,6 +90,7 @@ pub(crate) fn every_worker_command() -> Vec<WorkerCommand> {
         WorkerCommand::WatchpointSet {
             address: 0x2000_0000,
             access: opi_protocol::WatchAccess::Write,
+            length: 4,
         },
         WorkerCommand::WatchpointClear {
             address: 0x2000_0000,

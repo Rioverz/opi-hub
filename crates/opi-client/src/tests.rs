@@ -1570,6 +1570,36 @@ async fn restore_unwritten_is_sent_only_when_given() {
     );
 }
 
+// set_watchpoint_with_length sends length only when given, set_watchpoint never
+#[tokio::test]
+async fn a_watchpoint_length_is_sent_only_when_given() {
+    let (client, requests) = hub(Hub::rest).await;
+    let session = attached(&client).await;
+    for length in [Some(1), Some(8), None] {
+        session
+            .set_watchpoint_with_length(0x2000_0000, length, WatchAccess::Write)
+            .await
+            .unwrap();
+    }
+    session
+        .set_watchpoint(0x2000_0000, WatchAccess::Write)
+        .await
+        .unwrap();
+    client.close().await;
+
+    let mut sent = Vec::new();
+    let mut requests = requests;
+    while let Some(request) = requests.recv().await {
+        sent.push(request);
+    }
+    let lengths: Vec<Option<&Value>> = sent
+        .iter()
+        .filter(|request| request["method"] == "debug.set_watchpoint")
+        .map(|request| request["params"].get("length"))
+        .collect();
+    assert_eq!(lengths, [Some(&json!(1)), Some(&json!(8)), None, None]);
+}
+
 // Memory calls send access width only when given
 #[tokio::test]
 async fn the_memory_calls_send_the_access_width_only_when_given() {

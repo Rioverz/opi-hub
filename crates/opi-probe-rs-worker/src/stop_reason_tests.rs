@@ -72,38 +72,41 @@ fn status_reply_follows_the_frozen_status_vocabulary() {
         let status = CoreStatus::Halted(reason);
         assert_eq!(stop_reason(status), expected, "{status:?}");
         assert_eq!(
-            status_reply(status),
+            status_reply(status, Vec::new()),
             WorkerReply::Status {
                 run_state: WorkerRunState::Halted,
                 stop_reason: Some(expected),
                 reset_seen: false,
                 semihosting: None,
+                watchpoints: Vec::new(),
             },
             "{status:?}"
         );
     }
     for status in [CoreStatus::Running, CoreStatus::Sleeping] {
         assert_eq!(
-            status_reply(status),
+            status_reply(status, Vec::new()),
             WorkerReply::Status {
                 run_state: WorkerRunState::Running,
                 stop_reason: None,
                 reset_seen: false,
                 semihosting: None,
+                watchpoints: Vec::new(),
             },
             "{status:?}"
         );
     }
     assert_eq!(
-        status_reply(CoreStatus::LockedUp),
+        status_reply(CoreStatus::LockedUp, Vec::new()),
         WorkerReply::Status {
             run_state: WorkerRunState::LockedUp,
             stop_reason: None,
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         }
     );
-    match status_reply(CoreStatus::Unknown) {
+    match status_reply(CoreStatus::Unknown, Vec::new()) {
         WorkerReply::Error {
             code,
             message,
@@ -161,39 +164,42 @@ fn status_reports_halts_with_their_reason_and_refuses_an_unknown_core() {
     ] {
         let status = CoreStatus::Halted(reason);
         assert_eq!(
-            status_reply(status),
+            status_reply(status, Vec::new()),
             WorkerReply::Status {
                 run_state: WorkerRunState::Halted,
                 stop_reason: Some(stop_reason(status)),
                 reset_seen: false,
                 semihosting: None,
+                watchpoints: Vec::new(),
             },
             "{status:?}"
         );
     }
     for status in [CoreStatus::Running, CoreStatus::Sleeping] {
         assert_eq!(
-            status_reply(status),
+            status_reply(status, Vec::new()),
             WorkerReply::Status {
                 run_state: WorkerRunState::Running,
                 stop_reason: None,
                 reset_seen: false,
                 semihosting: None,
+                watchpoints: Vec::new(),
             },
             "{status:?}"
         );
     }
     assert_eq!(
-        status_reply(CoreStatus::LockedUp),
+        status_reply(CoreStatus::LockedUp, Vec::new()),
         WorkerReply::Status {
             run_state: WorkerRunState::LockedUp,
             stop_reason: None,
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         }
     );
     assert!(matches!(
-        status_reply(CoreStatus::Unknown),
+        status_reply(CoreStatus::Unknown, Vec::new()),
         WorkerReply::Error {
             code: WorkerErrorCode::CoreStateUnknown,
             target_state_uncertain: TargetStateKnowledge::Known,

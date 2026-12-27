@@ -157,6 +157,7 @@ impl<W: SessionWorker> SessionHub<W> {
             waited: false,
             cancel_asked,
             flash_step,
+            acked: Vec::new(),
         })
     }
 
@@ -300,7 +301,7 @@ impl<W: SessionWorker> SessionHub<W> {
                     ));
                 }
                 let owned = runtime.watchpoints.contains_key(address);
-                let WorkerCommand::WatchpointSet { access, .. } = command else {
+                let WorkerCommand::WatchpointSet { access, length, .. } = command else {
                     if !owned {
                         return Err(SessionError::WatchpointRefused(
                             WatchpointRefusal::WatchpointNotSet,
@@ -316,7 +317,7 @@ impl<W: SessionWorker> SessionHub<W> {
                         WatchpointRefusal::WatchpointUnitsExhausted { limit },
                     ));
                 }
-                Ok(Some(OwnedChange::WatchpointSet(*address, *access)))
+                Ok(Some(OwnedChange::WatchpointSet(*address, *access, *length)))
             }
             WorkerCommand::BreakpointSet { address, .. } => {
                 // Unknown count passes (probe-rs answers)
@@ -356,6 +357,34 @@ impl<W: SessionWorker> SessionHub<W> {
         Ok(self.runtime(session)?.watchpoints.keys().copied().collect())
     }
 
+    /// Watchpoints that matched at the last halt, in the order they were
+    /// set, each with its access (one the session no longer has is left out)
+    pub(crate) fn matched_watchpoints(
+        &self,
+        session: SessionId,
+    ) -> Result<Vec<(u64, WatchAccess)>, SessionError> {
+        let runtime = self.runtime(session)?;
+        Ok(runtime
+            .matched_watchpoints
+            .iter()
+            .filter_map(|address| {
+                let (access, _) = runtime.watchpoints.get(address)?;
+                Some((*address, *access))
+            })
+            .collect())
+    }
+
+    /// Keep the watchpoints a status, halt or step reply says matched
+    pub(crate) fn note_matched_watchpoints(
+        &mut self,
+        session: SessionId,
+        matched: Vec<u64>,
+    ) -> Result<(), SessionError> {
+        let runtime = self.runtime_mut(session)?;
+        runtime.matched_watchpoints = runtime.still_set(matched);
+        Ok(())
+    }
+
     /// End command
     ///
     /// Changed core execution on success emits one state event after result
@@ -365,7 +394,7 @@ impl<W: SessionWorker> SessionHub<W> {
         pending: PendingCommand<W>,
         outcome: CommandOutcome,
     ) -> Result<(), SessionError> {
-        self.complete_command_with(session, pending, outcome, None)
+        self.complete_command_with(session, pending, outcome, None, None)
     }
 
     /// End command with worker answer in the success result
@@ -379,6 +408,7 @@ impl<W: SessionWorker> SessionHub<W> {
         pending: PendingCommand<W>,
         mut outcome: CommandOutcome,
         mut answer: Option<OperationSummary>,
+        matched: Option<Vec<u64>>,
     ) -> Result<(), SessionError> {
         if pending.is_halt
             && let CommandOutcome::Succeeded(Some(execution)) = &mut outcome
@@ -388,6 +418,18 @@ impl<W: SessionWorker> SessionHub<W> {
             {
                 answer.stop_reason = Some(stop_reason.into());
             }
+        }
+        // The summary names the first match the session still has
+        if let Some(answer) = &mut answer
+            && matches!(
+                answer.stop_reason,
+                Some(Lenient::Known(opi_protocol::StopReason::Watchpoint))
+            )
+        {
+            let runtime = self.runtime(session)?;
+            answer.watchpoint_address = matched
+                .as_ref()
+                .and_then(|matched| runtime.still_set(matched.clone()).first().copied());
         }
         // Use opi-hub generation (replacement supervisor restarts count at 1)
         self.complete_in_flight_with(session, pending.generation, &outcome, answer)?;
@@ -405,8 +447,8 @@ impl<W: SessionWorker> SessionHub<W> {
                 OwnedChange::BreakpointClear(address) => {
                     runtime.breakpoints.remove(&address);
                 }
-                OwnedChange::WatchpointSet(address, access) => {
-                    runtime.watchpoints.insert(address, access);
+                OwnedChange::WatchpointSet(address, access, length) => {
+                    runtime.watchpoints.insert(address, (access, length));
                 }
                 OwnedChange::WatchpointClear(address) => {
                     runtime.watchpoints.remove(&address);
@@ -418,7 +460,19 @@ impl<W: SessionWorker> SessionHub<W> {
             }
         }
         if let Some(execution) = execution {
+            // The core moved, as OpenOCD keeps a halt reason until it does
+            // New matches first, so the state event names them
+            let runtime = self.runtime_mut(session)?;
+            let named = runtime.named_watchpoint();
+            runtime.matched_watchpoints = runtime.still_set(matched.unwrap_or_default());
+            // A halt at another watchpoint is a change, as the event names it
+            let renamed = runtime.execution == execution && runtime.named_watchpoint() != named;
             self.set_execution(session, execution)?;
+            if renamed {
+                self.emit_state_change(session)?;
+            }
+        } else if let Some(matched) = matched {
+            self.note_matched_watchpoints(session, matched)?;
         }
         Ok(())
     }
@@ -702,6 +756,7 @@ impl<W: SessionWorker> SessionHub<W> {
             execution.map(|execution| StatusReport {
                 execution,
                 reset_seen: false,
+                watchpoints: Vec::new(),
             })
         });
         self.finish_status_report(session, pending, reported, &Rearmed::default())
@@ -727,11 +782,14 @@ impl<W: SessionWorker> SessionHub<W> {
             return Ok(Some(loss));
         }
         match reported {
+            // Matches first, so the state change they go with names them
             Ok(Some(report)) if report.reset_seen => {
+                self.note_matched_watchpoints(session, report.watchpoints)?;
                 self.apply_reset(session, report.execution, &rearmed.refused)?;
                 Ok(None)
             }
             Ok(Some(report)) => {
+                self.note_matched_watchpoints(session, report.watchpoints)?;
                 self.apply_status(session, report.execution)?;
                 Ok(None)
             }
@@ -822,10 +880,17 @@ impl<W: SessionWorker> SessionHub<W> {
             };
             (Comparator::Breakpoint, address, command)
         });
-        let watchpoints = runtime.watchpoints.iter().map(|(&address, &access)| {
-            let command = WorkerCommand::WatchpointSet { address, access };
-            (Comparator::Watchpoint, address, command)
-        });
+        let watchpoints = runtime
+            .watchpoints
+            .iter()
+            .map(|(&address, &(access, length))| {
+                let command = WorkerCommand::WatchpointSet {
+                    address,
+                    length,
+                    access,
+                };
+                (Comparator::Watchpoint, address, command)
+            });
         Ok(breakpoints.chain(watchpoints).collect())
     }
 
@@ -1086,7 +1151,9 @@ fn issued_summary(command: &WorkerCommand, image_bytes: Option<u64>) -> Option<O
             breakpoint_kind: Some((*kind).into()),
             ..OperationSummary::default()
         }),
-        WorkerCommand::WatchpointSet { address, access } => Some(OperationSummary {
+        WorkerCommand::WatchpointSet {
+            address, access, ..
+        } => Some(OperationSummary {
             address: Some(*address),
             access: Some((*access).into()),
             ..OperationSummary::default()

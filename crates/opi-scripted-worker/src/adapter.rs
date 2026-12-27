@@ -139,6 +139,10 @@ pub(crate) struct ScriptedAdapter {
     pub(crate) settle_delay: Option<Duration>,
     // Delay before a halt reply (--halt-delay-ms)
     pub(crate) halt_delay: Option<Duration>,
+    // Set watchpoint addresses in set order (watchpoint-hit)
+    pub(crate) watched: Vec<u64>,
+    // A set since the last hit, the next stop matches
+    pub(crate) watch_armed: bool,
 }
 
 impl ScriptedAdapter {
@@ -196,9 +200,7 @@ fn exit_when_released(release: PathBuf, command_log: Option<PathBuf>) {
 impl ScriptedAdapter {
     pub(crate) fn halt(&mut self, reason: StopReason) -> WorkerReply {
         self.halted = Some(reason);
-        WorkerReply::Ack {
-            stop_reason: Some(reason),
-        }
+        WorkerReply::ack(Some(reason))
     }
 }
 
@@ -372,6 +374,7 @@ impl ScriptedAdapter {
             | Scenario::WriteFault
             | Scenario::WriteFaultOnRead
             | Scenario::WrongImageOnProgram
+            | Scenario::WatchpointHit
             | Scenario::ZeroMemoryBlocks => {}
         }
     }
@@ -689,7 +692,7 @@ impl WorkerAdapter for ScriptedAdapter {
                     version: WORKER_IPC_VERSION,
                     generation: header.generation.saturating_sub(1),
                     request_id: header.request_id,
-                    body: WorkerReply::Ack { stop_reason: None },
+                    body: WorkerReply::ack(None),
                 };
                 let stale = serde_json::to_string(&stale).expect("a reply envelope is JSON");
                 Some(Answer::RawThen(vec![stale], self.execute(command.clone())))
@@ -805,6 +808,7 @@ impl WorkerAdapter for ScriptedAdapter {
             | Scenario::WriteFault
             | Scenario::WriteFaultOnRead
             | Scenario::WrongImageOnProgram
+            | Scenario::WatchpointHit
             | Scenario::ZeroMemoryBlocks => None,
         }
     }
@@ -934,6 +938,8 @@ pub(crate) fn adapter(scenario: Scenario, args: &[String]) -> ScriptedAdapter {
         halt_delay: option(args, "--halt-delay-ms").map(|ms| {
             Duration::from_millis(ms.parse().expect("--halt-delay-ms takes milliseconds"))
         }),
+        watched: Vec::new(),
+        watch_armed: false,
     }
 }
 

@@ -337,6 +337,7 @@ pub(crate) fn code_class(code: WorkerErrorCode) -> CodeClass {
         | WorkerErrorCode::UnsupportedOperation
         | WorkerErrorCode::UnsupportedSpeed
         | WorkerErrorCode::WatchpointCleanupFailed
+        | WorkerErrorCode::WatchpointRefused
         | WorkerErrorCode::WatchpointUnitsExhausted => CodeClass::Refusal,
     }
 }

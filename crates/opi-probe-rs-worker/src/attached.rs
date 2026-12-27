@@ -270,7 +270,7 @@ pub(crate) fn target_status(
         note_core_reset(&mut core, latch)?;
         let status = core.status()?;
         seen = Some(status);
-        Ok(status_reply(status))
+        Ok(status_reply(status, core.matched_hw_watchpoints()))
     });
     if latch.is_set() {
         console.restarted();
@@ -278,7 +278,8 @@ pub(crate) fn target_status(
     // Answers and resumes, so it runs as a write
     let read = match seen {
         Some(status) if console.serves(status) => with_core(session, |mut core| {
-            Ok(status_reply(console.serve(&mut core, status)?))
+            let served = console.serve(&mut core, status)?;
+            Ok(status_reply(served, core.matched_hw_watchpoints()))
         }),
         _ => read,
     };
@@ -288,6 +289,11 @@ pub(crate) fn target_status(
     // Writes on target, so a failure leaves its state unknown
     let read = with_core(session, |mut core| {
         let seen = restore_after_reset(&mut core, latch)?;
+        // Before the hub's re-arm, whether the core runs or not
+        // A watchpoint not written is logged and set again by the re-arm
+        if seen {
+            core.write_back_hw_watchpoints();
+        }
         Ok(with_reset_seen(read, seen))
     });
     // Last, so a failed restore keeps the text for the next status
@@ -301,12 +307,14 @@ fn with_reset_seen(reply: WorkerReply, seen: bool) -> WorkerReply {
             run_state,
             stop_reason,
             semihosting,
+            watchpoints,
             ..
         } => WorkerReply::Status {
             run_state,
             stop_reason,
             reset_seen: seen,
             semihosting,
+            watchpoints,
         },
         other => other,
     }
@@ -332,7 +340,11 @@ pub(crate) const STEP_NOT_HALTED: &str = "Core must be halted before stepping.";
 pub(crate) fn step_instruction(
     core: &mut probe_rs::Core<'_>,
 ) -> Result<WorkerReply, probe_rs::Error> {
-    step_reply(SteppingMode::StepInstruction.step(core, None))
+    let mut reply = step_reply(SteppingMode::StepInstruction.step(core, None))?;
+    if let WorkerReply::Ack { watchpoints, .. } = &mut reply {
+        *watchpoints = core.matched_hw_watchpoints();
+    }
+    Ok(reply)
 }
 
 // Debugger step answer as a worker reply
@@ -341,9 +353,7 @@ pub(crate) fn step_reply(
     stepped: Result<(CoreStatus, u64), DebugError>,
 ) -> Result<WorkerReply, probe_rs::Error> {
     match stepped {
-        Ok((status, _)) => Ok(WorkerReply::Ack {
-            stop_reason: Some(stop_reason(status)),
-        }),
+        Ok((status, _)) => Ok(WorkerReply::ack(Some(stop_reason(status)))),
         Err(DebugError::Other(text)) if text == STEP_NOT_HALTED => Ok(error_text(
             WorkerErrorCode::CoreNotHalted,
             "core is not halted, not stepped; halt it first",
@@ -426,7 +436,7 @@ pub(crate) fn write_register(
         if id == core.program_counter().id() {
             console.pc_written();
         }
-        Ok(WorkerReply::Ack { stop_reason: None })
+        Ok(WorkerReply::ack(None))
     })
 }
 

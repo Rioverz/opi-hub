@@ -310,6 +310,15 @@ pub(super) fn wire_status(status: &crate::SessionStatus) -> SessionStatus {
             }
             _ => None,
         },
+        watchpoint_address: match (status.state, status.execution) {
+            (
+                crate::SessionState::Connected,
+                crate::CoreExecution::Halted {
+                    stop_reason: opi_protocol::StopReason::Watchpoint,
+                },
+            ) => status.watchpoint_address,
+            _ => None,
+        },
         detached_reason: status.detached_reason.map(Into::into),
         gdb_address: status.gdb_address.map(|address| address.to_string()),
         gdb_port_fallback: status.gdb_port_fallback,

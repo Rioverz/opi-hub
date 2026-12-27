@@ -876,6 +876,10 @@
           "value": {
             "minimum": 0,
             "type": "integer"
+          },
+          "watchpoint_address": {
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "type": "object"
@@ -1457,6 +1461,10 @@
               }
             ],
             "description": "increments on every rebuild and on every reset opi-hub did not command"
+          },
+          "watchpoint_address": {
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -3893,6 +3901,12 @@
                   "null"
                 ]
               },
+              "length": {
+                "default": 4,
+                "maximum": 4294967295,
+                "minimum": 1,
+                "type": "integer"
+              },
               "session_id": {
                 "$ref": "#/components/schemas/SessionId"
               }
@@ -3912,7 +3926,7 @@
           "$ref": "#/components/schemas/Ack"
         }
       },
-      "summary": "Set a hardware watchpoint on one aligned 4-byte word: address must be a multiple of 4."
+      "summary": "Set a hardware watchpoint on the length bytes at address (length 4 when left out). length is 1, 2, 4 or a power of two up to the largest the target takes, at most 32768, and address a multiple of it."
     },
     {
       "errors": [
@@ -4010,7 +4024,7 @@
           "$ref": "#/components/schemas/Ack"
         }
       },
-      "summary": "Clear a watchpoint this session set on one aligned 4-byte word."
+      "summary": "Clear the watchpoint this session set at address."
     },
     {
       "errors": [
@@ -12716,5 +12730,5 @@
       "message": "Internal JSON-RPC error."
     }
   ],
-  "x-worker-ipc-version": 23
+  "x-worker-ipc-version": 24
 }

@@ -1477,7 +1477,7 @@ pub(crate) fn write_in_chunks(
         }
         completed += length;
     }
-    Ok(WorkerReply::Ack { stop_reason: None })
+    Ok(WorkerReply::ack(None))
 }
 
 /// Read chunks within [`WRITE_CHUNK_BYTES`] bounds (each once, in order)

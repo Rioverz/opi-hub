@@ -58,25 +58,29 @@ pub(crate) fn stop_reason(status: CoreStatus) -> StopReason {
 
 // Status reply from probe-rs core status (sleeping reads as running)
 // Unknown state refused (so opi-hub keeps its last state)
-pub(crate) fn status_reply(status: CoreStatus) -> WorkerReply {
+// Watchpoints: the matched addresses probe-rs kept at the halt
+pub(crate) fn status_reply(status: CoreStatus, watchpoints: Vec<u64>) -> WorkerReply {
     match status {
         CoreStatus::Halted(_) => WorkerReply::Status {
             run_state: WorkerRunState::Halted,
             stop_reason: Some(stop_reason(status)),
             reset_seen: false,
             semihosting: None,
+            watchpoints,
         },
         CoreStatus::Running | CoreStatus::Sleeping => WorkerReply::Status {
             run_state: WorkerRunState::Running,
             stop_reason: None,
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         },
         CoreStatus::LockedUp => WorkerReply::Status {
             run_state: WorkerRunState::LockedUp,
             stop_reason: None,
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         },
         CoreStatus::Unknown => error_text(
             WorkerErrorCode::CoreStateUnknown,
@@ -250,6 +254,21 @@ pub(crate) fn clear_left_watchpoints<E: std::error::Error + 'static>(
             chain_message(&failure)
         ),
     ])
+}
+
+/// Wipe watchpoints before a set or clear while the attach wipe is owed
+///
+///   owed: cleared once a wipe works, kept when it fails
+///   return: the wipe failure, which answers the command
+pub(crate) fn wipe_if_owed(
+    core: &mut probe_rs::Core<'_>,
+    owed: &mut bool,
+) -> Result<(), probe_rs::Error> {
+    if *owed {
+        core.wipe_hw_watchpoints()?;
+        *owed = false;
+    }
+    Ok(())
 }
 
 pub(crate) fn watch_access(access: WatchAccess) -> probe_rs::WatchpointAccess {

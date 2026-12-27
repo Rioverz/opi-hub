@@ -211,8 +211,10 @@ impl HubFacts {
 /// Exit code after an internal failure (`EX_SOFTWARE`)
 pub const INTERNAL_FAILURE_EXIT_CODE: i32 = 70;
 
-// Watchpoint covers one aligned word (contract has no size param)
+// Watchpoint length when debug.set_watchpoint names none (one word)
 pub(crate) const WATCHPOINT_WORD_BYTES: u64 = 4;
+// Largest address a watched byte may have, plus one (32-bit cores)
+const WATCHPOINT_ADDRESS_END: u64 = 1 << 32;
 
 // Internal failure handler, state untrusted (log once, flush, exit)
 // Never panic here (runs while a thread unwinds)

@@ -34,7 +34,7 @@ FIXTURES = CONTRACTS / "fixtures"
 
 API_VERSION = "0.4.0"          # RPC_API_VERSION, pre-1.0 caret (docs/CONTRACTS.md section 2)
 JSONRPC_VERSION = "2.0"
-WORKER_IPC_VERSION = 23
+WORKER_IPC_VERSION = 24
 # Largest kHz whose Hz fit 32 bits (MAX_SPEED_KHZ in opi-protocol)
 MAX_SPEED_KHZ = 4294967
 OPENRPC_SPEC = "1.3.2"
@@ -195,7 +195,7 @@ WORKER_ERROR_CODES = [
     "rtt_not_found", "target_attach_failed", "target_locked", "target_lost", "target_not_detected",
     "target_operation_failed", "transport_mismatch", "transport_select_failed", "transport_unknown",
     "unsupported_access_width", "unsupported_flash_region", "unsupported_operation", "unsupported_speed",
-    "watchpoint_cleanup_failed",
+    "watchpoint_cleanup_failed", "watchpoint_refused",
     "watchpoint_units_exhausted",
 ]
 # Worker codes never sent (hub answers its own reason)
@@ -456,6 +456,8 @@ SCHEMAS_DEFS: dict[str, dict] = {
             "session_id": sref("SessionId"),
             "run_state": sref("RunState"),
             "stop_reason": {"oneOf": [sref("StopReason"), {"type": "null"}]},
+            # Watchpoint that stopped the core (stop_reason watchpoint)
+            "watchpoint_address": U64,
             # Non-null only while run_state is detached
             "detached_reason": {"oneOf": [sref("SessionDetachedReason"), {"type": "null"}]},
             "controller": {"oneOf": [sref("ControlOwner"), {"type": "null"}]},
@@ -809,6 +811,7 @@ SCHEMAS_DEFS: dict[str, dict] = {
             "breakpoint_kind": {"type": "string", "enum": BREAKPOINT_KINDS},
             "access": {"type": "string", "enum": WATCH_ACCESSES},
             "stop_reason": sref("StopReason"),
+            "watchpoint_address": U64,
         },
     },
     # Errors on the Wire
@@ -1016,7 +1019,11 @@ WORKER_CODE_CLASS = {
 }
 # Worker codes with their own code wherever they occur, attach included
 WORKER_OWN_CODE = {"target_locked": -32029, "access_fault": -32030,
-                   "watchpoint_units_exhausted": -32031}
+                   "watchpoint_units_exhausted": -32031,
+                   "watchpoint_refused": -32602}
+# Worker codes the user gets as plain invalid_params, in no other row
+PLAIN_PARAMS_WORKER_CODES = [c for c, code in WORKER_OWN_CODE.items()
+                             if code == -32602]
 # Probe discovery faults the PC setup causes
 SETUP_FAULTS = ["permission", "driver", "busy_device", "no_device"]
 # Members of a setup fault row (busy selector, driver cause)
@@ -1072,7 +1079,8 @@ def _row(reason, action, uncertainty, members=(), condition=None,
 def _worker_words(*classes, without=()):
     return [c for c in WORKER_ERROR_CODES
             if WORKER_CODE_CLASS[c] in classes and c not in without
-            and c not in HUB_ANSWERED_WORKER_CODES]
+            and c not in HUB_ANSWERED_WORKER_CODES
+            and c not in PLAIN_PARAMS_WORKER_CODES]
 
 
 # Worker reply members (text, and the failing chunk of a read or write)
@@ -1087,7 +1095,8 @@ def _error_rows() -> dict[int, list[dict]]:
                                      "flash_gate_rejected"])
     state_words = sorted(set(HUB_STATE_REFUSALS) | set(refused))
     # Every worker word (an uncertain locked chip at attach stays -32015)
-    worker_detection = set(WORKER_ERROR_CODES) - set(HUB_ANSWERED_WORKER_CODES)
+    worker_detection = (set(WORKER_ERROR_CODES) - set(HUB_ANSWERED_WORKER_CODES)
+                        - set(PLAIN_PARAMS_WORKER_CODES))
     detection = sorted(set(DETECTION_REASONS) | worker_detection)
     stopped = ("stop", *FLASH_MEMBERS)
     return {
@@ -1740,14 +1749,17 @@ METHODS: list[tuple] = [
      "given.",
      _sess({"address": HEX_ADDR}, ["address"]), sref("Ack"), MUTATE_ERRS),
     ("debug.set_watchpoint",
-     "Set a hardware watchpoint on one aligned 4-byte word: address must be a "
-     "multiple of 4.",
+     "Set a hardware watchpoint on the length bytes at address (length 4 "
+     "when left out). length is 1, 2, 4 or a power of two up to the largest "
+     "the target takes, at most 32768, and address a multiple of it.",
      _sess({"address": HEX_ADDR,
+            "length": {"type": "integer", "minimum": 1,
+                       "maximum": 4294967295, "default": 4},
             "access": {"type": "string", "enum": WATCH_ACCESSES}},
            ["address", "access"]),
      sref("Ack"), CAPABILITY_ERRS),
     ("debug.clear_watchpoint",
-     "Clear a watchpoint this session set on one aligned 4-byte word.",
+     "Clear the watchpoint this session set at address.",
      _sess({"address": HEX_ADDR}, ["address"]), sref("Ack"), CAPABILITY_ERRS),
 
     # Debug info (held by the session worker, no target access)
@@ -2096,6 +2108,10 @@ def _variant(tag_key, tag, props=None, required=None):
             "required": req, "properties": p}
 
 
+# Addresses of the watchpoints that matched (left out when none)
+WORKER_MATCHED = {"type": "array", "items": U64}
+
+
 def _cmd(tag, props=None, required=None):
     return _variant("command", tag, props, required)
 
@@ -2166,10 +2182,11 @@ WORKER_COMMANDS = [
                                      "enum": BREAKPOINT_KINDS}},
          ["address", "kind"]),
     _cmd("breakpoint_clear", {"address": U64}, ["address"]),
-    _cmd("watchpoint_set", {"address": U64,
+    # length since IPC version 24
+    _cmd("watchpoint_set", {"address": U64, "length": U32,
                             "access": {"type": "string",
                                        "enum": WATCH_ACCESSES}},
-         ["address", "access"]),
+         ["address", "length", "access"]),
     _cmd("watchpoint_clear", {"address": U64}, ["address"]),
     # Image is a file the hub wrote (absolute path, never deleted by worker)
     # A GDB load names its runs (back to back in the file, format raw)
@@ -2264,7 +2281,7 @@ WORKER_REPLIES = [
                       # (since IPC version 21)
                       "core_mismatch": {"type": "string"},
                       # Optional, clear of old watchpoints failed
-                      # (since IPC version 25)
+                      # (since IPC version 23)
                       "watchpoints_may_stay": {"type": "boolean"}},
          ["target", "transport", "cortex_m"]),
     # Core state before and after release, and why unless left running
@@ -2277,7 +2294,9 @@ WORKER_REPLIES = [
          ["initial_state", "resulting_state", "target_state_uncertain"]),
     _rep("shutdown"),
     # Generic success (stop_reason only when core stopped)
-    _rep("ack", {"stop_reason": WORKER_STOP_REASON}),
+    # watchpoints: matched at a halt or step, in set order (IPC version 24)
+    _rep("ack", {"stop_reason": WORKER_STOP_REASON,
+                 "watchpoints": WORKER_MATCHED}),
     _rep("memory", {"address": U64, "data": BYTES_B64}, ["address", "data"]),
     _rep("register", {"name": {"type": "string"}, "value": U64,
                       "available": {"type": "boolean"}},
@@ -2326,10 +2345,12 @@ WORKER_REPLIES = [
     # status reply (stop_reason present exactly when run_state halted)
     # reset_seen: reset since last status (DHCSR S_RESET_ST)
     # semihosting: console calls answered since last status (IPC version 20)
+    # watchpoints: matched at this halt, in set order (IPC version 24)
     _rep("status", {"run_state": WORKER_RUN_STATE,
                     "stop_reason": WORKER_STOP_REASON,
                     "reset_seen": {"type": "boolean"},
-                    "semihosting": WORKER_SEMIHOSTING},
+                    "semihosting": WORKER_SEMIHOSTING,
+                    "watchpoints": WORKER_MATCHED},
          ["run_state", "reset_seen"]),
     # write_memory faulted part way (error fields, address, completed_bytes)
     # Failing chunk start, bytes accepted before it as lower bound
@@ -3402,7 +3423,7 @@ _WORKER_CMD_BODIES: dict[str, dict] = {
     "list_registers": {},
     "breakpoint_set": {"address": 134217984, "kind": "hardware"},
     "breakpoint_clear": {"address": 134217984},
-    "watchpoint_set": {"address": 536870912, "access": "write"},
+    "watchpoint_set": {"address": 536870912, "length": 4, "access": "write"},
     "watchpoint_clear": {"address": 536870912},
     "flash_program": {"format": "raw", "image_path": "/srv/opi/state/images/.tmpK3n9Qx",
                       "base_address": 134217728, "verify": True, "reset": "run"},

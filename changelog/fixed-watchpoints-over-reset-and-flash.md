@@ -1,0 +1,1 @@
+On Armv6-M and Armv7-M, `debug.reset` and `debug.reset_halt` now keep the watchpoints of the session on a chip whose reset clears the watchpoint units. Before, they were lost there with nothing said. A flash no longer fails when a watchpoint covers RAM that the flash routine uses, because the watchpoints are off while the routine runs.

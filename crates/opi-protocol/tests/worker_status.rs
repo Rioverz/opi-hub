@@ -19,6 +19,7 @@ fn worker_status_replies_round_trip_and_refuse_values_outside_the_vocabulary() {
         stop_reason: None,
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     };
     let body = json!({"reply": "status", "run_state": "running", "reset_seen": false});
     assert_eq!(serde_json::to_value(&running).unwrap(), body);
@@ -28,6 +29,7 @@ fn worker_status_replies_round_trip_and_refuse_values_outside_the_vocabulary() {
         stop_reason: None,
         reset_seen: false,
         semihosting: None,
+        watchpoints: Vec::new(),
     };
     let body = json!({"reply": "status", "run_state": "locked_up", "reset_seen": false});
     assert_eq!(serde_json::to_value(&locked_up).unwrap(), body);
@@ -47,6 +49,7 @@ fn worker_status_replies_round_trip_and_refuse_values_outside_the_vocabulary() {
             stop_reason: Some(reason),
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         };
         let body = json!({"reply": "status", "run_state": "halted", "stop_reason": wire, "reset_seen": false});
         assert_eq!(serde_json::to_value(&halted).unwrap(), body, "{wire}");
@@ -89,6 +92,7 @@ fn worker_status_replies_round_trip_and_refuse_values_outside_the_vocabulary() {
             stop_reason: Some(StopReason::Breakpoint),
             reset_seen: false,
             semihosting: None,
+            watchpoints: Vec::new(),
         }
     );
     assert_eq!(serde_json::to_value(&decoded).unwrap(), positive);
@@ -103,7 +107,10 @@ fn worker_ack_replies_carry_a_frozen_stop_reason_or_none_and_refuse_any_other() 
     let reply = |body: &Value| serde_json::from_value::<WorkerReply>(body.clone());
     assert_eq!(
         reply(&json!({"reply": "ack"})).unwrap(),
-        WorkerReply::Ack { stop_reason: None }
+        WorkerReply::Ack {
+            stop_reason: None,
+            watchpoints: Vec::new()
+        }
     );
     let reasons = [
         (StopReason::UserHalt, "user_halt"),
@@ -119,7 +126,8 @@ fn worker_ack_replies_carry_a_frozen_stop_reason_or_none_and_refuse_any_other() 
         assert_eq!(
             reply(&body).unwrap(),
             WorkerReply::Ack {
-                stop_reason: Some(reason)
+                stop_reason: Some(reason),
+                watchpoints: Vec::new(),
             },
             "{wire}"
         );
@@ -146,6 +154,7 @@ fn a_status_reply_carries_reset_seen_and_is_refused_without_it() {
         stop_reason: None,
         reset_seen: true,
         semihosting: None,
+        watchpoints: Vec::new(),
     };
     let body = json!({"reply": "status", "run_state": "running", "reset_seen": true});
     assert_eq!(serde_json::to_value(&reset).unwrap(), body);
@@ -155,6 +164,7 @@ fn a_status_reply_carries_reset_seen_and_is_refused_without_it() {
         stop_reason: Some(StopReason::Reset),
         reset_seen: true,
         semihosting: None,
+        watchpoints: Vec::new(),
     };
     let body = json!({"reply": "status", "run_state": "halted", "stop_reason": "reset", "reset_seen": true});
     assert_eq!(serde_json::to_value(&halted).unwrap(), body);
@@ -167,6 +177,6 @@ fn a_status_reply_carries_reset_seen_and_is_refused_without_it() {
     ] {
         assert!(reply(&refused).is_err(), "{refused}");
     }
-    // IPC version that carries watchpoints_may_stay
-    assert_eq!(opi_protocol::WORKER_IPC_VERSION, 23);
+    // IPC version that carries the watchpoint length and matched list
+    assert_eq!(opi_protocol::WORKER_IPC_VERSION, 24);
 }

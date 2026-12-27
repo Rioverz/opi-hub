@@ -307,8 +307,13 @@ pub(super) fn worker_error(error: &WorkerError, phase: Phase, method: Method) ->
             HubError::new(ErrorReason::StateRefusal(HubStateReason::ProbeMismatch))
                 .detail(message.as_str())
         }
-        // opi-hub refused the line before sending
-        WorkerError::LineTooLong { .. } => HubError::new(ErrorReason::InvalidParams),
+        // opi-hub refused the line before sending, or a refused
+        // watchpoint whose words are the message (no detail)
+        WorkerError::LineTooLong { .. }
+        | WorkerError::Typed {
+            code: WorkerErrorCode::WatchpointRefused,
+            ..
+        } => HubError::new(ErrorReason::InvalidParams),
         // Start cutoff passed before the send (never started, both phases)
         WorkerError::Expired => state_error(StateRefusal::OperationInFlight),
         // Never made outside an attach
@@ -404,6 +409,7 @@ pub(super) fn own_code_reason(code: WorkerErrorCode) -> Option<ErrorReason> {
             under: SetupCode::TransportLoss,
             fault: SetupFault::Driver,
         }),
+        WorkerErrorCode::WatchpointRefused => Some(ErrorReason::InvalidParams),
         WorkerErrorCode::AlreadyAttached
         | WorkerErrorCode::AmbiguousMainFlash
         | WorkerErrorCode::BreakpointCleanupFailed

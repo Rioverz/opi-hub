@@ -24,6 +24,9 @@ use probe_rs::{MemoryInterface, Permissions};
 use crate::ProbeRsAdapter;
 
 // Debug registers the simulated core answers
+const BP_CTRL: u32 = 0xE000_2000;
+const BP_COMP0: u32 = 0xE000_2008;
+const BP_COMP1: u32 = 0xE000_200C;
 const AIRCR: u32 = 0xE000_ED0C;
 const DFSR: u32 = 0xE000_ED30;
 const DHCSR: u32 = 0xE000_EDF0;
@@ -46,6 +49,10 @@ const SYSRESETREQ: u32 = 1 << 2;
 const VC_CORERESET: u32 = 1 << 0;
 const REGISTER_WRITE: u32 = 1 << 16;
 const REGISTER_SELECT: u32 = 0xFF;
+// Four breakpoint units, a read-only field
+const BP_NUM_CODE: u32 = 4 << 4;
+// Enabled unit that matches neither halfword, which the engine cannot decode
+const BP_UNDECODABLE: u32 = 1;
 
 const LR: usize = 14;
 const PC: usize = 15;
@@ -124,6 +131,9 @@ pub(crate) struct Board {
     dfsr: u32,
     demcr: u32,
     transfer: u32,
+    pc_reads: u32,
+    // Which of them fails, counted from 1
+    failed_pc_read: Option<u32>,
     stops: Vec<Stop>,
     // Stop the core is on or next to reach
     next: usize,
@@ -149,6 +159,8 @@ impl Board {
             dfsr: 0,
             demcr: 0,
             transfer: 0,
+            pc_reads: 0,
+            failed_pc_read: None,
             stops: Vec::new(),
             next: 0,
             answers: Vec::new(),
@@ -266,6 +278,13 @@ impl Board {
         self.next += 1;
     }
 
+    // Firmware comes round to its first stop again
+    fn round(&mut self) {
+        self.next = 0;
+        self.left = 0;
+        self.go();
+    }
+
     // Arguments the firmware has in r0 and r1 at this stop
     fn load(&mut self, stop: Stop) {
         if let Stop::Call {
@@ -372,6 +391,11 @@ impl Board {
         let register = usize::try_from(word & REGISTER_SELECT).unwrap();
         if word & REGISTER_WRITE == 0 {
             self.transfer = self.registers[register];
+            self.pc_reads += u32::from(register == PC);
+            if self.failed_pc_read.is_some() {
+                let fails = register == PC && self.failed_pc_read == Some(self.pc_reads);
+                self.fails_at = fails.then_some(DCRDR);
+            }
         } else {
             self.registers[register] = self.transfer;
         }
@@ -388,6 +412,7 @@ impl Board {
             DFSR => self.dfsr,
             DCRDR => self.transfer,
             DEMCR => self.demcr,
+            BP_CTRL => self.word(address) | BP_NUM_CODE,
             _ => self.word(address),
         }
     }
@@ -1229,6 +1254,283 @@ fn a_client_halt_at_a_user_breakpoint_keeps_its_reason() {
     }
 }
 
+fn breakpoint(adapter: &mut ProbeRsAdapter, index: usize) {
+    let command = WorkerCommand::BreakpointSet {
+        address: Board::stop_address(index).into(),
+        kind: opi_protocol::BreakpointKind::Hardware,
+    };
+    acked(adapter, command);
+}
+
+// Status of a core stopped at a breakpoint, with no call answered
+fn stopped_unanswered(adapter: &mut ProbeRsAdapter, bench: &Bench, index: usize) {
+    let (state, reason, report) = status(adapter);
+    assert_eq!(
+        (state, reason),
+        (WorkerRunState::Halted, Some(StopReason::Breakpoint))
+    );
+    assert!(report.is_none_or(|report| report.pieces.is_empty() && report.calls == 0));
+    assert_eq!(bench.board().registers[PC], Board::stop_address(index));
+}
+
+// One run or step answers the call the core stopped at, once
+fn answered_once(adapter: &mut ProbeRsAdapter, ended: (WorkerRunState, Option<StopReason>)) {
+    let (state, reason, told) = drained(adapter);
+    assert_eq!((state, reason), ended);
+    assert_eq!(told.text, [stdout(b"text")]);
+    assert_eq!(told.calls, 1);
+}
+
+// Core stopped at a breakpoint on its only call, a write of "text"
+fn stopped_at_a_call() -> (ProbeRsAdapter, Bench) {
+    let (mut adapter, bench) = loaded(|board| board.write0("text"));
+    breakpoint(&mut adapter, 0);
+    acked(&mut adapter, WorkerCommand::Run);
+    stopped_unanswered(&mut adapter, &bench, 0);
+    (adapter, bench)
+}
+
+const RUNNING: (WorkerRunState, Option<StopReason>) = (WorkerRunState::Running, None);
+
+// Breakpoint on a call in a loop: each pass stops before the answer, and the
+// next run answers it
+#[test]
+fn a_breakpoint_on_a_call_stops_each_pass_and_the_next_run_answers_it() {
+    let (mut adapter, bench) = stopped_at_a_call();
+    for _ in 0..3 {
+        acked(&mut adapter, WorkerCommand::Run);
+        answered_once(&mut adapter, RUNNING);
+        bench.board().round();
+        stopped_unanswered(&mut adapter, &bench, 0);
+    }
+}
+
+// Client that sends the Thumb address of the call gets the same stop
+#[test]
+fn a_breakpoint_at_the_thumb_address_of_a_call_stops_there() {
+    let (mut adapter, bench) = loaded(|board| board.write0("text"));
+    let command = WorkerCommand::BreakpointSet {
+        address: (Board::stop_address(0) | 1).into(),
+        kind: opi_protocol::BreakpointKind::Hardware,
+    };
+    acked(&mut adapter, command);
+    acked(&mut adapter, WorkerCommand::Run);
+    stopped_unanswered(&mut adapter, &bench, 0);
+}
+
+// Step from a breakpoint on a call answers it and passes it
+#[test]
+fn a_step_from_a_breakpoint_on_a_call_answers_it() {
+    let (mut adapter, bench) = stopped_at_a_call();
+    acked(&mut adapter, WorkerCommand::Step);
+    answered_once(
+        &mut adapter,
+        (WorkerRunState::Halted, Some(StopReason::Step)),
+    );
+    let pc = bench.board().registers[PC];
+    assert_eq!(pc, Board::stop_address(0) + THUMB_BYTES);
+}
+
+// Breakpoint cleared while the core is stopped there: no status answers the
+// call, the next run does
+#[test]
+fn a_breakpoint_cleared_at_a_call_leaves_the_core_stopped() {
+    let (mut adapter, bench) = stopped_at_a_call();
+    let address = Board::stop_address(0).into();
+    acked(&mut adapter, WorkerCommand::BreakpointClear { address });
+    for _ in 0..3 {
+        stopped_unanswered(&mut adapter, &bench, 0);
+    }
+    acked(&mut adapter, WorkerCommand::Run);
+    answered_once(&mut adapter, RUNNING);
+}
+
+// Run from a PC the client wrote onto the call stops there first, the next
+// run or step answers it
+#[test]
+fn a_run_from_a_pc_written_onto_a_call_stops_at_its_breakpoint() {
+    let stepped = (WorkerRunState::Halted, Some(StopReason::Step));
+    for (next, ended) in [
+        (WorkerCommand::Run, RUNNING),
+        (WorkerCommand::Step, stepped),
+    ] {
+        let (mut adapter, bench) = stopped_at_a_call();
+        written(&mut adapter, "PC", Board::stop_address(0));
+        acked(&mut adapter, WorkerCommand::Run);
+        stopped_unanswered(&mut adapter, &bench, 0);
+        acked(&mut adapter, next);
+        answered_once(&mut adapter, ended);
+    }
+}
+
+// A clear the engine refuses keeps the stop, a clear of a unit the firmware
+// already turned off ends it
+#[test]
+fn only_a_successful_clear_ends_the_stop_at_a_call() {
+    for (unit, value, cleared) in [(BP_COMP1, BP_UNDECODABLE, false), (BP_COMP0, 0, true)] {
+        let (mut adapter, bench) = loaded(|board| board.write0("text"));
+        breakpoint(&mut adapter, 0);
+        bench.board().poke_words(unit, &[value]);
+        let address = Board::stop_address(0).into();
+        let reply = adapter.execute(WorkerCommand::BreakpointClear { address });
+        assert_eq!(
+            matches!(reply, WorkerReply::Ack { .. }),
+            cleared,
+            "{reply:?}"
+        );
+        bench.board().poke_words(BP_COMP1, &[0]);
+        acked(&mut adapter, WorkerCommand::Run);
+        if cleared {
+            answered_once(&mut adapter, RUNNING);
+        } else {
+            stopped_unanswered(&mut adapter, &bench, 0);
+        }
+    }
+}
+
+// Refused set of an address already set: its unit may be off, so the next run
+// answers the call and goes on
+#[test]
+fn a_refused_set_of_a_breakpoint_on_a_call_ends_its_stop() {
+    let (mut adapter, bench) = loaded(|board| board.write0("text"));
+    breakpoint(&mut adapter, 0);
+    // Firmware turned the unit off, and one the engine cannot decode refuses the set
+    bench.board().poke_words(BP_COMP0, &[0, BP_UNDECODABLE]);
+    let reply = adapter.execute(WorkerCommand::BreakpointSet {
+        address: Board::stop_address(0).into(),
+        kind: opi_protocol::BreakpointKind::Hardware,
+    });
+    assert!(!matches!(reply, WorkerReply::Ack { .. }), "{reply:?}");
+    bench.board().poke_words(BP_COMP1, &[0]);
+    acked(&mut adapter, WorkerCommand::Run);
+    answered_once(&mut adapter, RUNNING);
+}
+
+// Step or halt that leaves the core on a call with a breakpoint: the next run
+// stops there at once, the one after it answers the call
+#[test]
+fn a_run_from_a_call_a_step_or_halt_ended_on_stops_at_its_breakpoint() {
+    let halt = WorkerCommand::Halt { timeout_ms: 100 };
+    for (command, before, reason) in [
+        (WorkerCommand::Step, THUMB_BYTES, StopReason::Step),
+        (halt, 0, StopReason::UserHalt),
+    ] {
+        let (mut adapter, bench) = loaded(|board| board.write0("text"));
+        breakpoint(&mut adapter, 0);
+        bench.board().registers[PC] = Board::stop_address(0) - before;
+        // The halt finds the core running, just before the call runs
+        bench.board().halted = before != 0;
+        acked(&mut adapter, command);
+        let (state, seen, report) = status(&mut adapter);
+        assert_eq!((state, seen), (WorkerRunState::Halted, Some(reason)));
+        assert!(report.is_none_or(|report| report.calls == 0));
+        assert_eq!(bench.board().registers[PC], Board::stop_address(0));
+        acked(&mut adapter, WorkerCommand::Run);
+        stopped_unanswered(&mut adapter, &bench, 0);
+        acked(&mut adapter, WorkerCommand::Run);
+        answered_once(&mut adapter, RUNNING);
+    }
+}
+
+// Breakpoint on an exit call: still the exit with its status
+#[test]
+fn a_breakpoint_on_an_exit_call_reports_the_exit() {
+    let (mut adapter, _bench) = loaded(|board| board.call(SYS_EXIT, RUN_TIME_ERROR));
+    breakpoint(&mut adapter, 0);
+    acked(&mut adapter, WorkerCommand::Run);
+    let (state, reason, told) = drained(&mut adapter);
+    assert_eq!(
+        (state, reason),
+        (WorkerRunState::Halted, Some(StopReason::SemihostingExit))
+    );
+    let [exit] = told.exits[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!((exit.success, exit.reason), (false, Some(RUN_TIME_ERROR)));
+    acked(&mut adapter, WorkerCommand::Run);
+    let (state, reason, _) = drained(&mut adapter);
+    assert_eq!((state, reason), RUNNING);
+}
+
+// Breakpoint on the call after a full poll: that same poll reports the stop
+#[test]
+fn a_breakpoint_on_the_call_after_a_full_poll_is_reported_by_it() {
+    let (mut adapter, _bench) = loaded(|board| {
+        for _ in 0..=CALLS_PER_POLL {
+            board.write0("x");
+        }
+    });
+    breakpoint(&mut adapter, usize::try_from(CALLS_PER_POLL).unwrap());
+    acked(&mut adapter, WorkerCommand::Run);
+    let (state, reason, report) = status(&mut adapter);
+    assert_eq!(
+        (state, reason),
+        (WorkerRunState::Halted, Some(StopReason::Breakpoint))
+    );
+    assert_eq!(report.expect("a report").calls, CALLS_PER_POLL);
+}
+
+// Failed PC read of the check serves the call: with a breakpoint set, one more
+// of the PC reads of a status can fail with no error in its reply
+#[test]
+fn a_call_is_answered_when_the_pc_read_of_the_check_fails() {
+    const MOST_READS: u32 = 16;
+    let [without, with] = [false, true].map(|set| {
+        let served = |failed: Option<u32>| {
+            let (mut adapter, bench) = loaded(|board| board.write0("text"));
+            if set {
+                breakpoint(&mut adapter, 0);
+            }
+            acked(&mut adapter, WorkerCommand::Run);
+            bench.board().pc_reads = 0;
+            bench.board().failed_pc_read = failed;
+            let reply = adapter.execute(WorkerCommand::Status);
+            let answered = matches!(
+                reply,
+                WorkerReply::Status { semihosting: Some(report), .. } if report.calls == 1
+            );
+            let reads = bench.board().pc_reads;
+            (answered, reads)
+        };
+        (1..=MOST_READS)
+            .filter(|read| {
+                let (answered, reads) = served(Some(*read));
+                answered && reads >= *read
+            })
+            .count()
+    });
+    assert_eq!(with, without + 1);
+}
+
+// PC is read for the check once per call, and only while a breakpoint is set
+#[test]
+fn calls_cost_no_pc_read_without_a_breakpoint() {
+    const CALLS: usize = 3;
+    let [never, cleared, set] = [(false, false), (true, false), (true, true)].map(|(set, kept)| {
+        let (mut adapter, bench) = loaded(|board| {
+            for _ in 0..CALLS {
+                board.write0("x");
+            }
+        });
+        // Past the last call, where the core never comes
+        if set {
+            breakpoint(&mut adapter, CALLS);
+        }
+        if !kept && set {
+            let address = Board::stop_address(CALLS).into();
+            acked(&mut adapter, WorkerCommand::BreakpointClear { address });
+        }
+        acked(&mut adapter, WorkerCommand::Run);
+        let before = bench.board().pc_reads;
+        let (state, reason, told) = drained(&mut adapter);
+        assert_eq!((state, reason), RUNNING);
+        assert_eq!(told.calls, 3);
+        bench.board().pc_reads - before
+    });
+    assert_eq!(cleared, never);
+    assert_eq!(set, never + 3);
+}
+
 // Status answers calls only while the last client command ran the core
 #[test]
 fn a_call_reached_without_a_client_run_stays_halted() {
@@ -1294,7 +1596,7 @@ fn halted_on_a_call(adapter: &mut ProbeRsAdapter, bench: &Bench) {
     let asked = bench.board().halt_requests;
     let answered = bench.board().answers.len();
     let reply = adapter.execute(WorkerCommand::Halt { timeout_ms: 100 });
-    let WorkerReply::Ack { stop_reason } = reply else {
+    let WorkerReply::Ack { stop_reason, .. } = reply else {
         panic!("{reply:?}");
     };
     assert_eq!(stop_reason, Some(StopReason::Breakpoint));
@@ -1463,7 +1765,8 @@ fn an_exit_halts_with_its_status_until_the_next_run() {
         assert_eq!(
             reply,
             WorkerReply::Ack {
-                stop_reason: Some(StopReason::SemihostingExit)
+                stop_reason: Some(StopReason::SemihostingExit),
+                watchpoints: Vec::new(),
             }
         );
         let (state, reason, _) = status(&mut adapter);

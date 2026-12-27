@@ -786,9 +786,7 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
     let expired = matches!(result, Err(WorkerError::Expired));
     // Flash sets or clears the ELF RTT block (also when worker is lost)
     if pending.reads_status && !expired {
-        // A program that missed its run reset cleared no old header
-        let cleared = flashed.1 && restart != FlashRestart::RunMissed;
-        let _ = hub.with(|h| h.rtt_flashed(session, FlashedBlock(flashed.0, cleared)));
+        note_flashed(hub, session, restart, flashed);
     }
     let outcome = match result {
         Ok(execution) => match raised {
@@ -811,10 +809,14 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
     // Read status on held slot after flash (nothing runs between)
     // Reply stands regardless (status loss recovered after, as for poll)
     let mut console = None;
-    let reported = (pending.reads_status && !expired).then(|| {
+    // A halt or step reply names the matched ones, a status read again
+    let acked = std::mem::take(&mut pending.acked);
+    let mut matched = (!acked.is_empty()).then_some(acked);
+    let read_status = pending.reads_status && !expired;
+    let reported = read_status.then(|| {
         let mut reply = pending.worker.execute(WorkerCommand::Status);
         console = take_semihosting(&mut reply);
-        status_of(reply)
+        status_noting_matched(reply, &mut matched)
     });
     let status_loss = status_loss(session, &pending, reported.as_ref());
     // One RTT drain on held slot after halt that ran (owed if it waited)
@@ -845,7 +847,7 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
         if let Some(error) = &refused {
             h.rtt_refused(session, generation, error);
         }
-        h.complete_command_with(session, pending, outcome, answer)?;
+        h.complete_command_with(session, pending, outcome, answer, matched)?;
         if let Some(report) = console {
             h.push_semihosting(session, &report);
         }
@@ -915,6 +917,17 @@ fn free_taking<W: SessionWorker, R>(
         }
         std::thread::sleep(STATUS_WAIT_POLL);
     }
+}
+
+// A program that missed its run reset cleared no old header
+fn note_flashed<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    restart: FlashRestart,
+    flashed: FlashedBlock,
+) {
+    let cleared = flashed.1 && restart != FlashRestart::RunMissed;
+    let _ = hub.with(|h| h.rtt_flashed(session, FlashedBlock(flashed.0, cleared)));
 }
 
 // Loss of the post-flash status read and its loss line

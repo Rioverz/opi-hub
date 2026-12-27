@@ -180,13 +180,29 @@ pub(super) fn watchpoint_set(id: &RpcId, params: Option<&Value>) -> Parsed {
     let access =
         required_enum::<WatchAccess>(id, params, "access", "\"read\", \"write\" or \"access\"")?;
     let address = required_u64(id, params, "address")?;
-    if address % WATCHPOINT_WORD_BYTES != 0 {
+    // Length rule checked by the worker, which knows the largest
+    let length = match params.and_then(|params| params.get("length")) {
+        None => WATCHPOINT_WORD_BYTES,
+        Some(value) => value.as_u64().filter(|&length| length > 0).ok_or_else(|| {
+            Box::new(invalid_params(
+                id.clone(),
+                "length must be a positive integer",
+            ))
+        })?,
+    };
+    if address.saturating_add(length) > WATCHPOINT_ADDRESS_END {
         return Err(Box::new(invalid_params(
             id.clone(),
-            format!("address must be a multiple of {WATCHPOINT_WORD_BYTES}"),
+            "the watched bytes must end below 2^32",
         )));
     }
-    Ok(WorkerCommand::WatchpointSet { address, access })
+    // Only 2^32 at address 0 is left, which the worker refuses
+    let length = u32::try_from(length).unwrap_or(u32::MAX);
+    Ok(WorkerCommand::WatchpointSet {
+        address,
+        length,
+        access,
+    })
 }
 
 pub(super) fn watchpoint_clear(id: &RpcId, params: Option<&Value>) -> Parsed {

@@ -145,6 +145,9 @@ pub struct DebugSetWatchpointParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
     pub address: u64,
+    /// Bytes watched (absent reads as 4, None not written)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<u32>,
     pub access: WatchAccess,
 }
 

@@ -118,8 +118,11 @@ pub(super) struct Runtime<W> {
     // Hardware breakpoints and watchpoints set by session (not by lease)
     // Kept on takeover, none after rebuild (attach clears comparators)
     pub(super) breakpoints: BTreeSet<u64>,
-    // Access kept so a reset can set each again
-    pub(super) watchpoints: BTreeMap<u64, WatchAccess>,
+    // Access and length kept so a reset can set each again
+    pub(super) watchpoints: BTreeMap<u64, (WatchAccess, u32)>,
+    // Watchpoints that matched at the last halt (a command that moved
+    // the core empties it)
+    pub(super) matched_watchpoints: Vec<u64>,
     pub(super) observers: HashSet<ConnectionId>,
     pub(super) slot: WorkerSlot,
     // Waiting controller commands (block new status and observer reads)
@@ -224,6 +227,24 @@ impl<W> PendingStatus<W> {
 }
 
 impl<W> Runtime<W> {
+    /// First watchpoint that matched at the last halt and is still set
+    ///
+    /// Status, the state event and the halt or step summary name this one
+    pub(super) fn named_watchpoint(&self) -> Option<u64> {
+        self.matched_watchpoints
+            .iter()
+            .find(|address| self.watchpoints.contains_key(address))
+            .copied()
+    }
+
+    /// Matched watchpoints the session still has, in the order given
+    pub(super) fn still_set(&self, matched: Vec<u64>) -> Vec<u64> {
+        matched
+            .into_iter()
+            .filter(|address| self.watchpoints.contains_key(address))
+            .collect()
+    }
+
     /// Target epoch (rebuilds plus resets the hub did not command)
     pub(super) fn target_epoch(&self) -> u64 {
         self.generation.saturating_add(self.external_resets)
@@ -339,9 +360,18 @@ pub(crate) struct PendingCommand<W> {
     pub(super) cancel_asked: Arc<AtomicBool>,
     // Non-alias NVM flash step from attach (flash idle adds a margin)
     pub(super) flash_step: Option<Duration>,
+    // Watchpoints a halt or step reply says matched
+    pub(super) acked: Vec<u64>,
 }
 
 impl<W> PendingCommand<W> {
+    /// Keep the watchpoints a halt or step reply says matched
+    pub(crate) fn keep_acked(&mut self, replied: &Result<WorkerReply, WorkerError>) {
+        if let Ok(WorkerReply::Ack { watchpoints, .. }) = replied {
+            self.acked.clone_from(watchpoints);
+        }
+    }
+
     /// Worker generation command was sent on
     pub(crate) fn generation(&self) -> u64 {
         self.generation

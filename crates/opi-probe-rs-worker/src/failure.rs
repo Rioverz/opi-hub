@@ -93,22 +93,57 @@ pub(crate) fn classify(
             (WorkerErrorCode::TargetOperationFailed, Known)
         }
         // Refused by fork before comparator write
-        // Unaligned never arrives (opi-hub refuses it first)
         // Clear of missing comparator never arrives (gone_comparator_cleared)
-        probe_rs::Error::WatchpointOperation(refused) => match refused {
-            probe_rs::WatchpointError::NoFreeUnit => {
+        probe_rs::Error::WatchpointOperation(refused) => match refused_words(refused) {
+            Some((code, _)) => (code, Known),
+            None if matches!(refused, probe_rs::WatchpointError::NoFreeUnit) => {
                 (WorkerErrorCode::WatchpointUnitsExhausted, Known)
             }
-            probe_rs::WatchpointError::NotFound(_)
-            | probe_rs::WatchpointError::NotWordAligned(_) => {
-                (WorkerErrorCode::TargetOperationFailed, Known)
-            }
+            None => (WorkerErrorCode::TargetOperationFailed, Known),
         },
         // From<ArmError> lifts the alignment refusal to the top level
         probe_rs::Error::MemoryNotAligned(_) => (WorkerErrorCode::AccessFault, Known),
         _ if refusal_in_chain(failure) => (WorkerErrorCode::AccessFault, Known),
         _ => unknown,
     }
+}
+
+// Watchpoint refusal in the user's words (no comparator written)
+// None for any other failure
+pub(crate) fn watchpoint_refusal(failure: &probe_rs::Error) -> Option<WorkerReply> {
+    let probe_rs::Error::WatchpointOperation(refused) = failure else {
+        return None;
+    };
+    let (code, words) = refused_words(refused)?;
+    Some(error_text(code, words, Known))
+}
+
+// Code and words of a refusal the user can act on, the only mapping
+fn refused_words(refused: &probe_rs::WatchpointError) -> Option<(WorkerErrorCode, String)> {
+    use probe_rs::WatchpointError;
+    let refusal = match refused {
+        WatchpointError::WatchpointLength { max, .. } => (
+            WorkerErrorCode::WatchpointRefused,
+            format!(
+                "length must be 1, 2, 4 or a power of two up to {max}, and the address a multiple of the length"
+            ),
+        ),
+        WatchpointError::WatchpointLengthUnread { .. } => (
+            WorkerErrorCode::WatchpointRefused,
+            "the largest watchpoint length could not be read at attach, so length must be 1, 2 or 4, and the address a multiple of the length"
+                .to_owned(),
+        ),
+        WatchpointError::WatchpointConflict { address } => (
+            WorkerErrorCode::WatchpointRefused,
+            format!("a different watchpoint is already set at {address:#010x}; clear it first"),
+        ),
+        WatchpointError::WatchpointUnitsHeldByFirmware => (
+            WorkerErrorCode::WatchpointUnitsExhausted,
+            "all free watchpoint units are used by the firmware".to_owned(),
+        ),
+        WatchpointError::NoFreeUnit | WatchpointError::NotFound(_) => return None,
+    };
+    Some(refusal)
 }
 
 // Clear of gone comparator succeeds (as OpenOCD and probe-rs debugger)
@@ -126,7 +161,7 @@ pub(crate) fn gone_comparator_cleared(
         {
             Ok(())
         }
-        // Watchpoint address word aligned (opi-hub refuses others)
+        // A watchpoint the engine no longer has is cleared already
         Err(probe_rs::Error::WatchpointOperation(WatchpointError::NotFound(_))) => Ok(()),
         other => other,
     }

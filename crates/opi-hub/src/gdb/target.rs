@@ -1,6 +1,6 @@
 //! gdbstub target (core calls as RPC requests on GDB client connection)
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::ops::Range;
 
@@ -29,13 +29,13 @@ use gdbstub::target::ext::target_description_xml_override::{
 use gdbstub::target::{Target, TargetError, TargetResult};
 use opi_protocol::{
     GdbRegister, GdbRegisterSource, Method, MutationRefusal, RpcError, StopReason,
-    UserFileAcceptance, UserFileCheck, WorkerErrorCode,
+    UserFileAcceptance, UserFileCheck, WatchAccess, WorkerErrorCode,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::arch::{RuntimeArch, RuntimeRegId, RuntimeRegisters};
-use super::errno::{EINVAL, EIO, refused};
+use super::errno::{EFAULT, EINVAL, EIO, refused};
 use super::load::{FlashImage, flash_ranges, inside, within};
 use crate::rpc::user_file_last_check;
 use crate::sessions::{UserFileRefusal, wire_word};
@@ -230,6 +230,24 @@ impl Link {
         self.read(method, params)
     }
 
+    /// Removes every watchpoint of the session. Returns how many went, and
+    /// each address that stayed with its error
+    pub(super) fn remove_watchpoints(&self) -> (usize, Vec<(u64, RpcError)>) {
+        let addresses = self
+            .state
+            .with_hub(|hub| hub.watchpoints(self.session))
+            .unwrap_or_default();
+        let mut removed = 0;
+        let mut kept = Vec::new();
+        for address in addresses {
+            match self.command(Method::DebugClearWatchpoint, json!({"address": address})) {
+                Ok(_) => removed += 1,
+                Err(error) => kept.push((address, error)),
+            }
+        }
+        (removed, kept)
+    }
+
     /// Worker core description (session list registers operation)
     pub(super) fn describe(&self) -> Result<Description, RpcError> {
         let described = self.state.describe_for(&self.credential, self.session)?;
@@ -245,8 +263,6 @@ pub(super) struct HubTarget {
     link: Link,
     // None if worker could not describe core (packets needing it error)
     description: Option<Description>,
-    // Watch kind per address set here (session keeps addresses only)
-    watch_kinds: BTreeMap<u64, WatchKind>,
     // Memory map flash regions for load blocks (none without description)
     flash_ranges: Vec<Range<u64>>,
     // Load blocks kept until vFlashDone (None once an erase was refused)
@@ -289,7 +305,6 @@ impl HubTarget {
         Self {
             link,
             description,
-            watch_kinds: BTreeMap::new(),
             flash_ranges,
             load: Some(FlashImage::default()),
             armed: None,
@@ -311,28 +326,30 @@ impl HubTarget {
     /// PC to its own breakpoints, and drops a `hwbreak` stop at a PC it set
     /// nothing at, so a `BKPT` in the firmware would never stop GDB
     ///
-    /// Watchpoint named only if exactly one armed and set by this client
+    /// Watchpoint names the first that matched, as `OpenOCD` does, with the
+    /// kind it was set with. None matched (a firmware unit) gives `SIGTRAP`
     pub(super) fn stop_reply(&self, reason: StopReason) -> SingleThreadStopReason<u64> {
         match reason {
             StopReason::Step => SingleThreadStopReason::DoneStep,
             StopReason::UserHalt => SingleThreadStopReason::Signal(Signal::SIGINT),
             StopReason::Watchpoint => {
-                let armed = self
+                let matched = self
                     .link
                     .state
-                    .with_hub(|hub| hub.watchpoints(self.link.session))
+                    .with_hub(|hub| hub.matched_watchpoints(self.link.session))
                     .unwrap_or_default();
-                match armed.as_slice() {
-                    [addr] => self.watch_kinds.get(addr).map_or(
-                        SingleThreadStopReason::Signal(Signal::SIGTRAP),
-                        |kind| SingleThreadStopReason::Watch {
-                            tid: (),
-                            kind: *kind,
-                            addr: *addr,
+                let named = matched
+                    .first()
+                    .map(|&(addr, access)| SingleThreadStopReason::Watch {
+                        tid: (),
+                        kind: match access {
+                            WatchAccess::Write => WatchKind::Write,
+                            WatchAccess::Read => WatchKind::Read,
+                            WatchAccess::Access => WatchKind::ReadWrite,
                         },
-                    ),
-                    _ => SingleThreadStopReason::Signal(Signal::SIGTRAP),
-                }
+                        addr,
+                    });
+                named.unwrap_or(SingleThreadStopReason::Signal(Signal::SIGTRAP))
             }
             StopReason::Breakpoint
             | StopReason::Fault
@@ -700,7 +717,8 @@ impl HwBreakpoint for HubTarget {
     }
 }
 
-// One word as debug.set_watchpoint takes (alignment checked there)
+// GDB's length goes to debug.set_watchpoint (length rule checked there)
+// Every refusal is EFAULT, the hub log line says why
 impl HwWatchpoint for HubTarget {
     fn add_hw_watchpoint(
         &mut self,
@@ -708,9 +726,6 @@ impl HwWatchpoint for HubTarget {
         len: u64,
         kind: WatchKind,
     ) -> TargetResult<bool, Self> {
-        if len != crate::rpc::WATCHPOINT_WORD_BYTES {
-            return Err(TargetError::Errno(EINVAL));
-        }
         let access = match kind {
             WatchKind::Write => "write",
             WatchKind::Read => "read",
@@ -719,10 +734,9 @@ impl HwWatchpoint for HubTarget {
         self.link
             .command(
                 Method::DebugSetWatchpoint,
-                json!({"address": addr, "access": access}),
+                json!({"address": addr, "length": len, "access": access}),
             )
-            .map_err(|error| refused(&error))?;
-        self.watch_kinds.insert(addr, kind);
+            .map_err(|_| TargetError::Errno(EFAULT))?;
         Ok(true)
     }
 
@@ -734,8 +748,7 @@ impl HwWatchpoint for HubTarget {
     ) -> TargetResult<bool, Self> {
         self.link
             .command(Method::DebugClearWatchpoint, json!({"address": addr}))
-            .map_err(|error| refused(&error))?;
-        self.watch_kinds.remove(&addr);
+            .map_err(|_| TargetError::Errno(EFAULT))?;
         Ok(true)
     }
 }

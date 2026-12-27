@@ -601,18 +601,19 @@ opi-cli picks the exit for a hub error in this order:
 ### 4.3 GDB
 
 GDB is a **lossy projection**. The remote serial protocol cannot carry the JSON shape, so the GDB
-server keeps its three error replies and writes the method, code and message to the opi-hub log:
+server keeps four error replies and writes the method, code and message to the opi-hub log:
 
 | Reply | Errno | When |
 |---|---|---|
+| `E0e` | 14, `EFAULT` | a watchpoint was refused or not removed (`Z2`-`Z4`, `z2`-`z4`), whatever the reason |
 | `E16` | 22, `EINVAL` | the hub refused the arguments (`InvalidParams` -32602) |
-| `E1c` | 28, `ENOSPC` | no free breakpoint or watchpoint unit |
+| `E1c` | 28, `ENOSPC` | no free breakpoint unit |
 | `E05` | 5, `EIO` | any other session refusal or failure |
 
 - GDB does not claim to be identical to JSON-RPC.
+- `E0e` is what GDB reads for a refused watchpoint, as OpenOCD answers. The reason is only in the opi-hub log line.
 - `E1c` is chosen from the shape of the error data, not the numeric code, so it keeps working for the hub's own
-  exhausted-unit refusals under -32031. A worker-sent `watchpoint_units_exhausted` carries no `limit` member, so GDB
-  answers `E05` for it.
+  exhausted-unit refusals under -32031.
 - The GDB server sends no text with a session error reply, and the log line carries no correlation id.
 - The GDB `load` never receives -32028: it asks a halt reset, and a failed reset halt after a load still answers `OK`
   (frozen). `monitor load-warnings` prints the last load's warning lines, those of its erase first; a failed reset halt

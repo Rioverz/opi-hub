@@ -456,6 +456,63 @@ fn a_second_connection_cannot_take_held_control() {
     );
 }
 
+// Watched address of the tape watchpoint rows
+const WATCHED: u64 = 0x2000_0010;
+
+// Negotiate then attach to a target with two watchpoint units
+fn watching_tape_session() -> Vec<String> {
+    let mut attached = attached();
+    attached["watchpoint_count"] = json!(2);
+    vec![
+        format!(">{}", negotiate()),
+        format!(">{}", attach()),
+        worker(&attached),
+        "<-".to_owned(),
+        worker(&json!({"reply": "status", "run_state": "running", "reset_seen": false})),
+    ]
+}
+
+// A halt reply that names the matched watchpoint, then one refused status
+// read: session.status still names it
+#[test]
+fn a_refused_status_read_after_a_watchpoint_halt_keeps_the_watchpoint_in_the_status() {
+    let refused = json!({"reply": "error", "code": "core_state_unknown",
+        "message": "status refused", "target_state_uncertain": false});
+    let mut lines = watching_tape_session();
+    lines.extend([
+        send(
+            3,
+            "debug.set_watchpoint",
+            &json!({"session_id": FIRST_SESSION, "address": WATCHED, "access": "write"}),
+        ),
+        worker(&json!({"reply": "ack"})),
+        send(4, "debug.halt", &json!({"session_id": FIRST_SESSION})),
+        worker(&json!({"reply": "ack", "stop_reason": "watchpoint", "watchpoints": [WATCHED]})),
+        send(5, "session.status", &json!({"session_id": FIRST_SESSION})),
+        worker(&refused),
+    ]);
+    let (replies, written) = FuzzHub::new().unwrap().run_tape(&tape(&lines));
+    let (replies, written) = (parsed(&replies), parsed(&written));
+    assert_eq!(replies.len(), 5, "{replies:?}");
+    for set_or_halt in &replies[2..4] {
+        assert_eq!(set_or_halt["result"]["ok"], true, "{set_or_halt}");
+    }
+    // The status request did read the worker after the halt
+    let commands: Vec<&Value> = written
+        .iter()
+        .map(|line| &line["body"]["command"])
+        .collect();
+    let halt = commands.iter().position(|command| *command == "halt");
+    assert!(
+        halt.is_some_and(|halt| commands[halt..].iter().any(|command| *command == "status")),
+        "{commands:?}"
+    );
+    let status = &replies[4]["result"];
+    assert_eq!(status["run_state"], "halted", "{status}");
+    assert_eq!(status["stop_reason"], "watchpoint", "{status}");
+    assert_eq!(status["watchpoint_address"], WATCHED, "{status}");
+}
+
 #[test]
 fn a_tape_input_answers_the_same_twice() {
     let hub = FuzzHub::new().unwrap();

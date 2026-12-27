@@ -609,7 +609,7 @@ pub(super) fn execute_worker_inner(
         timing,
         cutoff,
     );
-    let pending = match prepared {
+    let mut pending = match prepared {
         Ok(pending) => pending,
         Err(error) => {
             let reply = session_reply(id, &error, method);
@@ -660,6 +660,7 @@ pub(super) fn execute_worker_inner(
     let restart = FlashRestart::of(method, run_reset, &replied);
     let flashed = FlashedBlock::of(&replied);
     let raised = reset_failure(run_reset, &replied);
+    pending.keep_acked(&replied);
     let (rendered, execution) = render_replied(
         &pending.worker,
         method,
@@ -862,7 +863,8 @@ fn answer_of(reply: &WorkerReply) -> Option<OperationSummary> {
                 ..OperationSummary::default()
             })
         }
-        WorkerReply::Ack { stop_reason } => stop_reason.map(|reason| OperationSummary {
+        // The session names the matched watchpoint when it completes
+        WorkerReply::Ack { stop_reason, .. } => stop_reason.map(|reason| OperationSummary {
             stop_reason: Some(reason.into()),
             ..OperationSummary::default()
         }),

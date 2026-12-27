@@ -1786,12 +1786,7 @@ async fn ctrl_c_while_running_halts_and_gives_sigint() {
 // Watchpoint stop names kind and address (one armed, this connection)
 #[tokio::test]
 async fn a_watch_stop_names_this_connections_watchpoint() {
-    let mut bench = Bench::polled(
-        "pinned-comparators",
-        &["--self-halt", "watchpoint"],
-        "watch",
-    )
-    .await;
+    let mut bench = Bench::polled("watchpoint-hit", &[], "watch").await;
     let address = bench.open().await;
     let (mut client, _) = seized(&mut bench, &address).await;
     assert_eq!(ask(&mut client, &packet("Z2,20000000,4")).await, "+$OK#9a");
@@ -1801,6 +1796,101 @@ async fn a_watch_stop_names_this_connections_watchpoint() {
         stop.split(';').any(|field| field == "watch:20000000"),
         "{stop}"
     );
+    bench.finish().await;
+}
+
+// Stop reply of a c on a watchpoint-hit core after the given packets
+async fn watch_stop_after(sets: &[&str], label: &str) -> String {
+    let mut bench = Bench::polled("watchpoint-hit", &[], label).await;
+    let address = bench.open().await;
+    let (mut client, _) = seized(&mut bench, &address).await;
+    for set in sets {
+        assert_eq!(ask(&mut client, &packet(set)).await, "+$OK#9a", "{set}");
+    }
+    let stop = body(&ask(&mut client, &packet("c")).await);
+    bench.finish().await;
+    stop
+}
+
+// Fields of a stop reply named as GDB reads them (kind:address)
+fn watch_fields(stop: &str) -> Vec<&str> {
+    stop.split(';')
+        .filter(|field| {
+            ["watch:", "rwatch:", "awatch:"]
+                .iter()
+                .any(|kind| field.starts_with(kind))
+        })
+        .collect()
+}
+
+// Two armed, both reported matched: the hub names the one set first
+// (the hub's pick among matched ones, not which one hit)
+// A cleared one drops out of the order (set A, B, clear A, set C: B)
+#[tokio::test]
+async fn with_two_watchpoints_hit_the_stop_names_the_one_set_first() {
+    let stop = watch_stop_after(&["Z2,20000000,4", "Z2,20000010,4"], "watch-two").await;
+    assert!(stop.starts_with("T05"), "{stop}");
+    assert_eq!(watch_fields(&stop), ["watch:20000000"], "{stop}");
+    let stop = watch_stop_after(
+        &[
+            "Z2,20000000,4",
+            "Z2,20000010,4",
+            "z2,20000000,4",
+            "Z2,20000020,4",
+        ],
+        "watch-cleared",
+    )
+    .await;
+    assert_eq!(watch_fields(&stop), ["watch:20000010"], "{stop}");
+}
+
+// Z3 stop is rwatch, Z4 stop is awatch (the kind stored with the watchpoint)
+#[tokio::test]
+async fn read_and_access_watchpoint_stops_name_rwatch_and_awatch() {
+    for (set, field) in [
+        ("Z3,20000000,4", "rwatch:20000000"),
+        ("Z4,20000000,4", "awatch:20000000"),
+    ] {
+        let stop = watch_stop_after(&[set], "watch-kind").await;
+        assert!(stop.starts_with("T05"), "{set}: {stop}");
+        assert_eq!(watch_fields(&stop), [field], "{set}: {stop}");
+    }
+}
+
+// Step that halts on a watchpoint names it; another client's read keeps it
+#[tokio::test]
+async fn a_step_onto_a_watchpoint_names_it_and_a_read_keeps_it() {
+    let mut bench = Bench::start("watchpoint-hit", "watch-step").await;
+    let address = bench.open().await;
+    let (mut client, _) = seized(&mut bench, &address).await;
+    assert_eq!(ask(&mut client, &packet("Z2,20000000,4")).await, "+$OK#9a");
+    let stop = body(&ask(&mut client, &packet("s")).await);
+    assert!(stop.starts_with("T05"), "{stop}");
+    assert_eq!(watch_fields(&stop), ["watch:20000000"], "{stop}");
+    let mut read = bench.named();
+    read["address"] = 0x2000_0000_u32.into();
+    read["length"] = 4.into();
+    let answer = rpc(&mut bench.owner, "debug.read_memory", read).await;
+    assert!(answer.result.is_some(), "{answer:?}");
+    // GDB's ? is a fixed T05 (gdbstub), so the kept stop shows in status
+    let status = bench.status().await;
+    assert_eq!(status["stop_reason"], "watchpoint", "{status}");
+    assert_eq!(status["watchpoint_address"], 0x2000_0000_u32, "{status}");
+    bench.finish().await;
+}
+
+// Ctrl-C halt that halts on a watchpoint names it in the stop reply
+#[tokio::test]
+async fn a_halt_onto_a_watchpoint_names_it() {
+    let (bench, mut client) = attended("watchpoint-hit", "watch-halt").await;
+    assert_eq!(ask(&mut client, &packet("Z2,20000000,4")).await, "+$OK#9a");
+    client.write_all(&packet("c")).await.unwrap();
+    sent(&bench.log, "run").await;
+    let halts = count(&bench.log, "halt 1000");
+    let stop = body(&ask(&mut client, &[0x03]).await);
+    assert_eq!(count(&bench.log, "halt 1000"), halts + 1);
+    assert!(stop.starts_with("T05"), "{stop}");
+    assert_eq!(watch_fields(&stop), ["watch:20000000"], "{stop}");
     bench.finish().await;
 }
 
@@ -1865,18 +1955,21 @@ async fn z1_at_an_odd_address_sets_and_clears_the_half_word() {
     bench.finish().await;
 }
 
-// One-word Z2, Z3, Z4 set matching watchpoint
-// Any other length answers E16 before any request
+// Z2, Z3, Z4 send GDB's length; bytes ending past 2^32 answer E0e (EFAULT)
+// before any request
 #[tokio::test]
 async fn watchpoints_take_one_word_and_other_lengths_are_refused() {
     let (bench, mut client) = attended("pinned-comparators", "watchpoints").await;
     assert_eq!(ask(&mut client, &packet("Z2,20000000,4")).await, "+$OK#9a");
     assert_eq!(count(&bench.log, "watchpoint_set"), 1);
     assert_eq!(
-        body(&ask(&mut client, &packet("Z4,20000004,1")).await),
-        "E16"
+        body(&ask(&mut client, &packet("Z4,fffffffc,8")).await),
+        "E0e"
     );
     assert_eq!(count(&bench.log, "watchpoint_set"), 1);
+    // A one-byte length reaches the worker
+    assert_eq!(ask(&mut client, &packet("Z4,20000004,1")).await, "+$OK#9a");
+    assert_eq!(count(&bench.log, "watchpoint_set"), 2);
     assert_eq!(ask(&mut client, &packet("z2,20000000,4")).await, "+$OK#9a");
     assert_eq!(count(&bench.log, "watchpoint_clear"), 1);
     bench.finish().await;
@@ -3064,7 +3157,7 @@ async fn a_load_whose_reset_halt_failed_reads_reset_when_its_status_reports_a_br
 
 // Packets outside matrix as GDB sends them (and vCont with signal)
 // qRcmd,696e666f is monitor info
-const OUTSIDE_THE_MATRIX: [&str; 24] = [
+const OUTSIDE_THE_MATRIX: [&str; 23] = [
     "!",
     "R00",
     "vRun;",
@@ -3086,20 +3179,12 @@ const OUTSIDE_THE_MATRIX: [&str; 24] = [
     "vCont;r0,4",
     "vCont;c;s",
     "vCont;C1e",
-    "Z4,20000001,4",
-    "Z2,20000000,8",
+    "Z2,fffffffc,8",
     "qRcmd,696e666f",
 ];
 
 // Served-family packets past limits answer E16, never empty reply
-const OUTSIDE_THE_LIMITS: [&str; 6] = [
-    "vCont;t",
-    "vCont;r0,4",
-    "vCont;c;s",
-    "vCont;C1e",
-    "Z4,20000001,4",
-    "Z2,20000000,8",
-];
+const OUTSIDE_THE_LIMITS: [&str; 4] = ["vCont;t", "vCont;r0,4", "vCont;c;s", "vCont;C1e"];
 
 // Error reply with non-zero errno (E and two hex digits, not 00)
 fn is_errno(body: &str) -> bool {
@@ -3126,7 +3211,10 @@ async fn packets_outside_the_matrix_answer_empty_or_an_errno_and_change_nothing(
             ask(&mut client, &packet(sent)).await
         };
         let answered = body(&answer);
-        if OUTSIDE_THE_LIMITS.contains(&sent) || sent.starts_with("qRcmd,") {
+        if sent.starts_with('Z') {
+            // Refused watchpoint is EFAULT (hub refuses bytes past 2^32)
+            assert_eq!(answered, "E0e", "{sent}: {answer}");
+        } else if OUTSIDE_THE_LIMITS.contains(&sent) || sent.starts_with("qRcmd,") {
             assert_eq!(answered, "E16", "{sent}: {answer}");
         } else {
             assert!(
@@ -3156,7 +3244,8 @@ async fn packets_outside_the_matrix_answer_empty_or_an_errno_and_change_nothing(
 }
 
 // Error names its errno (outside limits E16)
-// No free comparator E1c, session refusal E05
+// No free breakpoint comparator E1c, session refusal E05,
+// watchpoint refused or not removed E0e
 #[tokio::test]
 async fn refusals_answer_their_errno() {
     let (bench, mut client) = attended("pinned-comparators", "errno").await;
@@ -3165,8 +3254,8 @@ async fn refusals_answer_their_errno() {
         "E16"
     );
     assert_eq!(
-        body(&ask(&mut client, &packet("Z2,20000000,8")).await),
-        "E16"
+        body(&ask(&mut client, &packet("Z2,fffffffc,8")).await),
+        "E0e"
     );
     for set in [
         "Z1,8000000,2",
@@ -3186,7 +3275,7 @@ async fn refusals_answer_their_errno() {
     );
     assert_eq!(
         body(&ask(&mut client, &packet("z2,20000040,4")).await),
-        "E05"
+        "E0e"
     );
     bench.finish().await;
 
