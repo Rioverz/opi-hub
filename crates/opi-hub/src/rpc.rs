@@ -840,6 +840,23 @@ fn start_cutoff(
         .and_then(|ms| read.checked_add(std::time::Duration::from_millis(ms)))
 }
 
+// Parse one request (JSON that is no request keeps an id that reads)
+fn read_request(text: &str) -> Result<RpcRequest, (RpcId, &'static str, ErrorReason)> {
+    // An array would fill the request fields in order
+    let request = if text.trim_start().starts_with('[') {
+        None
+    } else {
+        serde_json::from_str(text).ok()
+    };
+    request.ok_or_else(|| match serde_json::from_str::<Value>(text) {
+        Ok(json) => {
+            let id = serde_json::from_value(json["id"].clone()).unwrap_or(RpcId::Null);
+            (id, "invalid request", ErrorReason::InvalidRequest)
+        }
+        Err(_) => (RpcId::Null, "parse error", ErrorReason::ParseError),
+    })
+}
+
 // RPC-to-worker mapping as one auditable table
 //   read: when the transport read the frame
 #[deny(clippy::wildcard_enum_match_arm)]
@@ -853,9 +870,9 @@ fn dispatch_at(
     let refuse = |id, message: &str, reason| -> Dispatched {
         error_reply(id, message, HubError::new(reason)).into()
     };
-    let request: RpcRequest = match serde_json::from_str(text) {
+    let request = match read_request(text) {
         Ok(request) => request,
-        Err(_) => return refuse(RpcId::Null, "parse error", ErrorReason::ParseError),
+        Err((id, message, reason)) => return refuse(id, message, reason),
     };
     if request.jsonrpc != "2.0" {
         let reason = ErrorReason::InvalidRequest;

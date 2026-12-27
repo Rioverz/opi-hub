@@ -88,13 +88,14 @@ pub(crate) const STOP_RECORD_WRITE_WAIT: Duration = Duration::from_secs(1);
 
 /// Longest time a subscribe tries the ELF RTT block before a RAM scan
 ///
-/// Counted from the first try entering the queue, never restarted
+/// Counted from the first try entering the queue, a flash restarts it
 /// 1.5x the latest ELF block seen ready after the program reply
 pub(crate) const RTT_EXACT_WAIT: Duration = Duration::from_millis(3929);
 
 /// Longest time a subscribe with no known block steps through RAM
 ///
 /// Counted from the first try entering the queue, holds the exact wait
+/// (a flash starts that wait again, so its tries can go on past this)
 /// No step starts after it (a step started before it runs to its end)
 /// Long enough for a one-call RAM scan on a slow probe, x1.5
 pub(crate) const RTT_SCAN_BUDGET: Duration = Duration::from_mins(1);

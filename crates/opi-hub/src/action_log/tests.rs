@@ -415,6 +415,72 @@ fn a_failed_write_is_logged_once_counted_and_followed_by_a_gap_line() {
     assert_eq!(unwritten(&log), 2);
 }
 
+// Append writer with room for a few bytes, then a full disk
+struct Full {
+    file: File,
+    room: usize,
+}
+
+impl Write for Full {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.room == 0 {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        let taken = self.file.write(&bytes[..bytes.len().min(self.room)])?;
+        self.room -= taken;
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+// A line torn after a few bytes is cut off before the next write
+// Also when that cut fails first (a folder has the log's name)
+#[test]
+fn a_torn_write_is_cut_back_and_the_gap_line_parses() {
+    for (room, cut_fails) in [(1, false), (40, false), (40, true)] {
+        let (dir, folder) = state_folder();
+        let (_other, off_disk) = state_folder();
+        let log = ActionLog::start_with(off_disk, Settings::default());
+        let shared = log.0.as_ref().unwrap();
+        let live = log_file(&dir);
+        let (mut failing, mut torn) = (None, None);
+        let write = |session, failing: &mut _, torn: &mut _| {
+            let batch = VecDeque::from([(unix_time_ms(), attach(session))]);
+            write_batch(shared, &folder, u64::MAX, 1, batch, failing, torn);
+        };
+        write(1, &mut failing, &mut torn);
+        let whole = fs::metadata(&live).unwrap().len();
+        let mut full = Full {
+            file: File::options().append(true).open(&live).unwrap(),
+            room,
+        };
+        let entry = attach(2).rendered(unix_time_ms());
+        assert!(append(&mut full, whole, &entry, &mut torn).is_err());
+        drop(full);
+        assert_eq!(fs::metadata(&live).unwrap().len(), whole + room as u64);
+        failing = Some(Failing {
+            from_ms: unix_time_ms(),
+            count: 1,
+        });
+        if cut_fails {
+            let aside = live.with_extension("aside");
+            fs::rename(&live, &aside).unwrap();
+            fs::create_dir(&live).unwrap();
+            write(3, &mut failing, &mut torn);
+            fs::remove_dir(&live).unwrap();
+            fs::rename(&aside, &live).unwrap();
+        }
+        write(4, &mut failing, &mut torn);
+        let lines = lines_of(&live);
+        assert_eq!(events(&lines), ["attach", "gap", "attach"], "{lines:?}");
+        assert_eq!(lines[1]["count"], 1 + u64::from(cut_fails));
+        assert_eq!(lines[2]["session_id"], "4");
+    }
+}
+
 // Byte length of one attach line, as the writer renders it
 fn one_attach_len() -> u64 {
     let (dir, folder) = state_folder();

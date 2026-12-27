@@ -41,7 +41,7 @@ pub(crate) const RTT_LOG_SUMMARY_INTERVAL: Duration = Duration::from_secs(1);
 pub(crate) enum RttDrainPlan {
     /// Attach (a scan step answers to its pass id)
     Attach { scan: RttScan, pass: u64 },
-    /// Tick drain (each subscribed channel lowest first)
+    /// Tick drain (each subscribed channel once, the first one moves on)
     Poll {
         epoch: u64,
         feeds: Vec<(u32, Arc<RttFeed>)>,
@@ -209,6 +209,8 @@ pub(crate) struct RttSession {
     run: bool,
     /// Tick or back-to-back drain ran since the last tick
     pub(super) drain_finished: bool,
+    /// First channel of the last tick drain (next one starts after it)
+    last_first: Option<u32>,
     /// Channel of last one-poll drain (next one rotates)
     last_one: Option<u32>,
     subscribers: BTreeMap<u32, HashSet<ConnectionId>>,
@@ -478,6 +480,7 @@ impl RttSession {
     /// Hold the ELF RTT block a flash command left (none clears it)
     pub(super) fn flashed(&mut self, block: Option<u64>) {
         self.elf_block = block;
+        self.exact = RttExact::Unstarted;
     }
 
     /// Next attach of this session (pure, nothing changes)
@@ -910,6 +913,7 @@ impl RttSession {
         if last && self.attaching.is_empty() {
             self.block = None;
             self.drop_handle();
+            self.exact = RttExact::Unstarted;
         }
         (removed, last.then(|| self.summary_now(Instant::now())))
     }
@@ -984,8 +988,10 @@ impl RttSession {
                 pass: self.pass.id,
             });
         }
-        let feeds: Vec<(u32, Arc<RttFeed>)> = self
-            .polled(generation)
+        // A busy channel spends the budget, so each drain starts at the next
+        let polled = self.polled_after(generation, self.last_first);
+        self.last_first = polled.first().copied();
+        let feeds: Vec<(u32, Arc<RttFeed>)> = polled
             .into_iter()
             .filter_map(|channel| Some((channel, self.feed(channel)?)))
             .collect();
@@ -1001,12 +1007,7 @@ impl RttSession {
         if !self.attached(generation) {
             return None;
         }
-        let polled = self.polled(generation);
-        let channel = polled
-            .iter()
-            .copied()
-            .find(|channel| self.last_one.is_some_and(|last| *channel > last))
-            .or_else(|| polled.first().copied())?;
+        let channel = *self.polled_after(generation, self.last_one).first()?;
         self.last_one = Some(channel);
         Some(RttDrainPlan::One {
             epoch: self.epoch,
@@ -1031,13 +1032,20 @@ impl RttSession {
         self.handle.as_ref()?.block
     }
 
-    // Subscribed channels the handle lists (lowest first)
-    fn polled(&self, generation: u64) -> Vec<u32> {
-        self.subscribers
+    // Subscribed channels the handle lists, the one after last first
+    // Then in order and round (lowest first without last)
+    fn polled_after(&self, generation: u64, last: Option<u32>) -> Vec<u32> {
+        let mut polled: Vec<u32> = self
+            .subscribers
             .keys()
             .copied()
             .filter(|channel| self.lists(generation, *channel))
-            .collect()
+            .collect();
+        let next = polled
+            .iter()
+            .position(|channel| last.is_some_and(|last| *channel > last));
+        polled.rotate_left(next.unwrap_or(0));
+        polled
     }
 
     /// Apply a drain outcome

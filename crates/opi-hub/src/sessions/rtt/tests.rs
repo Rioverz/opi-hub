@@ -576,9 +576,9 @@ fn a_later_client_subscribe_after_a_not_found_gets_its_own_wait() {
     exact_sent_and_missed(&mut session, edge + RTT_REATTACH_INTERVAL);
 }
 
-// A flash between tries moves the next try, never the edge
+// A flash between tries moves the next try and starts the wait anew
 #[test]
-fn a_new_elf_block_between_tries_moves_the_next_try_not_the_edge() {
+fn a_new_elf_block_between_tries_gets_its_own_wait() {
     let wait = HubBounds::rtt_exact_wait();
     let mut session = elf_subscribe(Some(ELF_BLOCK));
     let start = Instant::now();
@@ -590,9 +590,45 @@ fn a_new_elf_block_between_tries_moves_the_next_try_not_the_edge() {
         exact_at(NEW_BLOCK)
     );
     exact_sent_and_missed(&mut session, next);
+    for (at, expected) in [
+        (just_before(next + wait), exact_at(NEW_BLOCK)),
+        (next + wait, RttNextAttach::Send(first_step())),
+    ] {
+        assert_eq!(session.next_attach(at, RAM, Some(run_edge())), expected);
+    }
+}
+
+// Exact tries used up, then a flash or the last unsubscribe: the next
+// attach tries the held ELF block again
+#[test]
+fn a_subscribe_after_the_last_unsubscribe_gets_the_exact_wait() {
+    let wait = HubBounds::rtt_exact_wait();
+    let start = Instant::now();
+    let later = start + wait;
+    let spent = || {
+        let mut session = RttSession::default();
+        session.flashed(Some(ELF_BLOCK));
+        let reader = poll_subscriber(&mut session, 0);
+        session.attach_sent(RttScan::Exact { address: ELF_BLOCK }, start, RAM);
+        session.attach_sent(first_step(), later, RAM);
+        assert_ne!(
+            session.first_attach(later, RAM, Some(run_edge())),
+            exact_at(ELF_BLOCK)
+        );
+        (session, reader)
+    };
+    let (mut left, reader) = spent();
+    assert!(left.unsubscribe(reader, 0).0);
+    run_leader(&mut left, 0);
     assert_eq!(
-        session.next_attach(start + wait, RAM, Some(run_edge())),
-        RttNextAttach::Send(first_step())
+        left.first_attach(later, RAM, Some(run_edge())),
+        exact_at(ELF_BLOCK)
+    );
+    let (mut flashed, _) = spent();
+    flashed.flashed(Some(NEW_BLOCK));
+    assert_eq!(
+        flashed.first_attach(later, RAM, Some(run_edge())),
+        exact_at(NEW_BLOCK)
     );
 }
 
@@ -1317,7 +1353,7 @@ fn a_new_block_inside_the_exact_wait_is_tried_and_never_after_it() {
         exact_at(NEW_BLOCK)
     );
     exact_sent_and_missed(&mut session, next);
-    let after = start + wait;
+    let after = next + wait;
     for expected in two_steps() {
         assert_eq!(
             step_answered(&mut session, after, edge, Err(not_found())),
@@ -1437,11 +1473,11 @@ fn an_answer_missing_one_subscribed_channel_drains_the_rest_and_is_tried_again()
     assert_eq!(polled_channels(&mut session, before), [0]);
     let later = start + RTT_REATTACH_INTERVAL;
     retry_answered(&mut session, later, &[0, 1]);
-    assert_eq!(polled_channels(&mut session, later), [0, 1]);
+    assert_eq!(polled_channels(&mut session, later), [1, 0]);
     assert_eq!(session.epoch, epoch);
-    for intervals in 1..=3 {
+    for (intervals, polled) in [(1, [0, 1]), (2, [1, 0]), (3, [0, 1])] {
         let at = later + RTT_REATTACH_INTERVAL * intervals;
-        assert_eq!(polled_channels(&mut session, at), [0, 1], "{intervals}");
+        assert_eq!(polled_channels(&mut session, at), polled, "{intervals}");
     }
     // A subscriber of the missing channel that leaves stops the retry
     let mut session = held_at_block(&[0, 1], &[0], start);

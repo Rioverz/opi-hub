@@ -1625,9 +1625,9 @@ fn every_honouring_method_refuses_a_zero_start_deadline() {
     assert_eq!(workers.script().commands().len(), sent);
 }
 
-// A start deadline that is not a whole ms count is a parse error
+// A start deadline that is not a whole ms count is no valid request
 #[test]
-fn a_malformed_start_deadline_is_a_parse_error() {
+fn a_malformed_start_deadline_is_an_invalid_request() {
     let state = rpc_state(Arc::new(StaticTargetCatalog::default()));
     for within in [json!(-1), json!(1.5), json!("2000"), json!(true), json!({})] {
         let text = json!({
@@ -1639,8 +1639,55 @@ fn a_malformed_start_deadline_is_a_parse_error() {
         .to_string();
         let reply: Value =
             serde_json::from_str(&dispatch_for_fuzzing(&state, true, &text).unwrap()).unwrap();
-        assert_eq!(reply["error"]["code"], -32700, "{within}: {reply}");
-        assert_eq!(reply["id"], Value::Null, "{within}: {reply}");
+        assert_eq!(reply["error"]["code"], -32600, "{within}: {reply}");
+        assert_eq!(
+            reply["error"]["message"], "invalid request",
+            "{within}: {reply}"
+        );
+        assert_eq!(reply["id"], 4, "{within}: {reply}");
+    }
+}
+
+// JSON that is no request keeps an id that reads, else id null
+// Text that is not JSON stays a parse error with id null
+#[test]
+fn json_that_is_no_request_is_an_invalid_request_and_keeps_an_id_that_reads() {
+    let state = rpc_state(Arc::new(StaticTargetCatalog::default()));
+    let bad = |id: &str| {
+        format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"hub.status","start_within_ms":-1}}"#)
+    };
+    let one = r#"{"jsonrpc":"2.0","id":4,"method":"hub.status"}"#;
+    let invalid = (-32600, "invalid_request");
+    for (text, (code, reason), id) in [
+        (bad(r#""seven""#), invalid, json!("seven")),
+        (bad("-3"), invalid, json!(-3)),
+        (bad("1.5"), invalid, Value::Null),
+        (bad("9223372036854775808"), invalid, Value::Null),
+        (bad("true"), invalid, Value::Null),
+        (bad("{}"), invalid, Value::Null),
+        (one.replace(r#""id":4,"#, ""), invalid, Value::Null),
+        (one.replace(r#""2.0""#, "2"), invalid, json!(4)),
+        (
+            one.replace(r#","method":"hub.status""#, ""),
+            invalid,
+            json!(4),
+        ),
+        (format!("[{one}]"), invalid, Value::Null),
+        (r#"["2.0",4,"hub.status"]"#.to_owned(), invalid, Value::Null),
+        (
+            r#" ["2.0",4,"hub.status"]"#.to_owned(),
+            invalid,
+            Value::Null,
+        ),
+        ("[1,".to_owned(), (-32700, "parse_error"), Value::Null),
+        ("7".to_owned(), invalid, Value::Null),
+        (one.replace('}', ""), (-32700, "parse_error"), Value::Null),
+    ] {
+        let reply: Value =
+            serde_json::from_str(&dispatch_for_fuzzing(&state, true, &text).unwrap()).unwrap();
+        assert_eq!(reply["error"]["code"], code, "{text}: {reply}");
+        assert_eq!(reply["error"]["data"]["code"], reason, "{text}: {reply}");
+        assert_eq!(reply["id"], id, "{text}: {reply}");
     }
 }
 

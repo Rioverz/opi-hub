@@ -15,7 +15,7 @@ On Windows the binary is `.\target\debug\opi-hub.exe`.
 
 ## Stop
 
-The hub runs until a stop signal or a client's `hub.stop`: SIGINT (Ctrl+C) or SIGTERM on Unix, Ctrl+C or Ctrl+Break in a terminal on Windows. A hub that opi-cli starts on Windows has no console; stop it with `opi hub stop`.
+The hub runs until a stop signal or a client's `hub.stop`: SIGINT (Ctrl+C) or SIGTERM on Unix, SIGHUP (the terminal closes) on Linux, Ctrl+C or Ctrl+Break in a terminal on Windows. A hub that opi-cli starts on Windows has no console; stop it with `opi hub stop`. A hub started with `nohup` or by opi-cli keeps running when the terminal closes.
 
 A stop waits for a flash to pass its safe point. SIGKILL, a container stop after its wait, and a console close after about 5 s end the hub before its stop is done. The target state is then uncertain, and the next hub reports the unsettled flash. A container stop ends the flash too. After a console close, or a kill of the hub alone, the worker lets a running flash go on until it ends or makes no more progress. The probe stays in use until then.
 

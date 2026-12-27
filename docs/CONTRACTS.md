@@ -502,7 +502,9 @@ opi-hub appends one line per board change to `actions.jsonl` in its state folder
   the file reaches the roll size it is renamed to `actions.jsonl.1`, and the new file starts with a `rotated`
   line; older previous files move up one number, and the oldest past the kept count is deleted. Once the file
   has rolled, `actions.jsonl.1` is the newest previous file. The roll size and the number of previous files are
-  not contract. Readers ignore fields and events they do not know; new fields and events may be added without a
+  not contract. After a write that failed partway, for example on a full disk, opi-hub cuts the file back to its
+  last whole line, so the file can get shorter. If that was the `rotated` line, the new file starts with a `gap`
+  line instead. Readers ignore fields and events they do not know; new fields and events may be added without a
   new `format`.
 - **Line:** one JSON object per line, UTF-8, ending in `\n`. Every line has `format` (format number, 2), `time_ms` (Unix ms
   when queued, or when written for a `gap` or `rotated` line), `event` and `outcome`, then the event's fields below, in
