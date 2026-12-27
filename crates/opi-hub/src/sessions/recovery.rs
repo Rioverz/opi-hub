@@ -485,7 +485,10 @@ impl<W: SessionWorker> SessionHub<W> {
                     }
                     runtime.crash_rebuilds += 1;
                 }
-                self.runtime_mut(session)?.phase = SessionPhase::Recovering;
+                let runtime = self.runtime_mut(session)?;
+                runtime.phase = SessionPhase::Recovering;
+                // Lost worker may have run the core
+                runtime.rtt.forget_halt();
                 self.emit(session, SessionEventKind::Recovery { cause })?;
                 self.emit_state_change(session)?;
                 let runtime = self.runtime(session)?;

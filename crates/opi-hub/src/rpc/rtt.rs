@@ -236,6 +236,8 @@ impl RttWait {
             if self.feed.has_ended() {
                 return self.ended();
             }
+            // Asked before the text, so the text holds all it promises
+            let read_halt = self.read_halt();
             let (window, full) = self
                 .feed
                 .with_ring(|ring| text_window(ring, self.from, self.max));
@@ -257,11 +259,19 @@ impl RttWait {
                 None
             };
             if let Some(stopped) = stopped {
-                return self.reply(&window, stopped);
+                return self.reply(&window, stopped, read_halt);
             }
             let until = idle_at.map_or(deadline, |at| at.min(deadline));
             // Timeout or closed wake both loop to a stop rule
             let _ = tokio::time::timeout_at(until, woken.changed()).await;
+        }
+    }
+
+    // Halt whose RTT text the hub has all read (never for the console)
+    fn read_halt(&self) -> Option<u64> {
+        match self.source {
+            FeedSource::Rtt { .. } => self.state.lock().hub.rtt_read_halt(self.session),
+            FeedSource::Semihosting => None,
         }
     }
 
@@ -290,7 +300,12 @@ impl RttWait {
     }
 
     // Reply with what the source adds, read under opi-hub lock now
-    fn reply(&self, window: &RttWindow, stopped: RttStopped) -> RpcResponse {
+    fn reply(
+        &self,
+        window: &RttWindow,
+        stopped: RttStopped,
+        read_halt: Option<u64>,
+    ) -> RpcResponse {
         let text = String::from_utf8_lossy(&window.bytes).into_owned();
         let next = window.start + window.bytes.len() as u64;
         match self.source {
@@ -318,6 +333,7 @@ impl RttWait {
                     epoch,
                     stopped: stopped.into(),
                     attached,
+                    read_halt_seq: read_halt,
                 };
                 RpcResponse::success(self.id.clone(), encoded(&text))
             }

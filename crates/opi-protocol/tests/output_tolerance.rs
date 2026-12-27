@@ -58,7 +58,7 @@ const OUTPUTS: &[(&str, Check, &[&str])] = &[
     ]),
     ("probe.temperature", result::<ProbeTemperature>, &["res_probe_temperature"]),
     ("probe.vtref", result::<ProbeVtref>, &["res_probe_vtref"]),
-    ("rtt.read", result::<RttRead>, &["res_rtt_read"]),
+    ("rtt.read", result::<RttRead>, &["res_rtt_read", "res_rtt_read_halt_read"]),
     ("rtt.subscribe", result::<RttSubscribe>, &["res_rtt_subscribe"]),
     ("rtt.unsubscribe", result::<RttUnsubscribe>, &["res_rtt_unsubscribe"]),
     ("rtt.write", result::<RttWrite>, &["res_rtt_write"]),
@@ -424,4 +424,16 @@ fn an_unread_count_and_core_state_read_back_as_sent() {
         read.run_state,
         opi_protocol::RunState::Unknown("synthetic".into())
     );
+}
+
+// Halt whose text was all read: number kept, member absent without one
+#[test]
+fn a_read_halt_is_kept_and_left_out_when_absent() {
+    let all = fixtures("res_");
+    for (name, halt) in [("res_rtt_read", None), ("res_rtt_read_halt_read", Some(42))] {
+        let sent = &all[name]["result"];
+        let read: <RttRead as Call>::Result = serde_json::from_value(sent.clone()).unwrap();
+        assert_eq!(read.read_halt_seq, halt, "{name}");
+        assert_eq!(serde_json::to_value(&read).unwrap(), *sent, "{name}");
+    }
 }

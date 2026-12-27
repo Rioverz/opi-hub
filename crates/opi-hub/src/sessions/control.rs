@@ -736,6 +736,11 @@ impl<W: SessionWorker> SessionHub<W> {
         ))
     }
 
+    /// Event of the halt whose RTT text was all read (None until then)
+    pub(crate) fn rtt_read_halt(&self, session: SessionId) -> Option<u64> {
+        self.runtime(session).ok()?.rtt.read_halt()
+    }
+
     /// Any client subscribes to an RTT channel of session
     #[cfg(test)]
     pub(crate) fn rtt_subscribed(&self, session: SessionId) -> bool {

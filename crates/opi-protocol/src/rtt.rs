@@ -263,6 +263,9 @@ pub struct RttText {
     pub epoch: u64,
     pub stopped: Lenient<RttStopped>,
     pub attached: bool,
+    /// `event_seq` of the halt whose text was all read (absent until then)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_halt_seq: Option<u64>,
 }
 
 /// `rtt.write` params (channel 0 when absent)

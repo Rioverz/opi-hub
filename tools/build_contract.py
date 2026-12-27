@@ -1929,7 +1929,8 @@ METHODS: list[tuple] = [
      "Text never spans an epoch start or a gap. An unfinished UTF-8 "
      "character at the newest byte is held back. wait_ms waits for bytes; "
      "the wait holds this connection's next request, so read on its own "
-     "connection. stopped tells why it returned.",
+     "connection. stopped tells why it returned. read_halt_seq can come "
+     "without new text, so wait for it with a short wait_ms.",
      _sess({"channel": U32,
             "from": {"oneOf": [U64, {"type": "string",
                                      "enum": ["oldest", "latest"]}]},
@@ -1947,7 +1948,22 @@ METHODS: list[tuple] = [
                      "epoch": U64,
                      "stopped": {"type": "string",
                                  "enum": ["bytes", "epoch", "idle", "timeout"]},
-                     "attached": {"type": "boolean"}}},
+                     "attached": {"type": "boolean"},
+                     "read_halt_seq": dict(U64, description=(
+                         "read_halt_seq is the event_seq of the latest halt after "
+                         "which opi-hub has read all RTT text on the subscribed up "
+                         "channels; it is absent until then, while the core runs and "
+                         "without RTT. "
+                         "It can stay absent on a halted core, for example after an "
+                         "attach to a core already halted, a reset halt, a second "
+                         "step with the same stop reason, a refused command, a "
+                         "failed read or a recovery, so keep a time limit. After an "
+                         "attach to a halted core it comes with a later halt, for "
+                         "example after debug.step. A later event of the same halt "
+                         "can raise it, but not every one does, so wait until it is "
+                         "at least the event_seq of the event in which run_state "
+                         "became halted. On a target with more than one core, "
+                         "another core may still write."))}},
      ["InvalidParams", "InvalidState"]),
     ("rtt.write", "Write bytes to an RTT down channel of the target "
      "(controller only). channel defaults to 0. One write is one "
@@ -3300,6 +3316,9 @@ def _rpc_fixtures() -> dict[str, dict]:
         "jsonrpc": "2.0", "id": 31,
         "result": {"text": "boot ok\n", "next": 8, "lost": 0, "epoch": 1,
                    "stopped": "idle", "attached": True}}
+    fx["res_rtt_read_halt_read"] = {
+        "jsonrpc": "2.0", "id": 31,
+        "result": {**fx["res_rtt_read"]["result"], "read_halt_seq": 42}}
     fx["err_rtt_read_not_subscribed"] = {
         "jsonrpc": "2.0", "id": 31,
         "error": {"code": -32012,
