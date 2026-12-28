@@ -17,9 +17,10 @@ use crate::core_state::{
 use crate::failure::{CoreCall, chain_message, classify_call, error, error_text};
 use crate::flash::{
     FullErase, LoadedImage, OutsideMain, ProgramFlags, ProgramImage, RESTORE_NEEDS_SECTOR_ERASE,
-    chip_erase_lines, chunk_warnings, erase_all_kept, erase_kept, erase_range_of, erase_ranges,
-    erases_sectors, host_algorithm_refusal, image_loader, image_loader_for, no_algorithm_refusal,
-    outside_main, program_reply, sectors_of, skips_erase, verify_reply, with_verify_effect,
+    SkipContext, chip_erase_lines, chunk_warnings, erase_all_kept, erase_kept, erase_range_of,
+    erase_ranges, erases_sectors, host_algorithm_refusal, image_loader, image_loader_for,
+    no_algorithm_refusal, outside_main, program_reply, sectors_of, skip_line, skips_erase,
+    verify_reply, with_verify_effect,
 };
 use crate::gdb_description::{build_target_description, gdb_memory_map};
 use crate::probe_time::probed;
@@ -65,7 +66,6 @@ pub(crate) fn flash_program(
         return refused;
     }
     let mut lines = chunk_warnings(&chunks, &target.memory_map);
-    lines.extend(skipped);
     // Chunks are the bytes the commit writes
     // A chip erase clears more than an erase before it did, so it still runs
     if !flags.chip_erase {
@@ -101,7 +101,12 @@ pub(crate) fn flash_program(
         ),
         failed => program_reply(failed, &effects, verify, written, None),
     };
-    // Chip erase lines say what probe-rs reports the download did
+    // Skip and chip erase lines say what probe-rs reports it did
+    let context = SkipContext::Program {
+        restore_unwritten: flags.restore_unwritten,
+        chip_erased: effects.erase_sequence_ran || !effects.chip_erased_algorithms.is_empty(),
+    };
+    lines.extend(skipped.iter().map(|section| skip_line(section, context)));
     lines.extend(chip_erase_lines(
         flags.chip_erase,
         &effects,
@@ -182,7 +187,11 @@ pub(crate) fn flash_verify(
         return untouched(refused);
     }
     let mut lines = chunk_warnings(&chunks, &target.memory_map);
-    lines.extend(skipped);
+    lines.extend(
+        skipped
+            .iter()
+            .map(|section| skip_line(section, SkipContext::Verify)),
+    );
     // Safe point (nothing run on the target before it)
     if let Some(stopped) = running.safe_point() {
         return stopped;
