@@ -2,8 +2,8 @@
 
 use opi_protocol::{
     CutFlash, ForceRefusal, HostOs, HubStatusResult, HubStopCause, HubStopResult,
-    HubStoppingParams, Lenient, LogHealth, LogSink, SinkStopReason, StopAuthority, StopCaller,
-    StoppedSink,
+    HubStoppingParams, Lenient, LogHealth, LogSink, ProbeAccess, ProbeIdentity, SinkStopReason,
+    StopAuthority, StopCaller, StoppedSink,
 };
 
 use super::doctor_text;
@@ -893,43 +893,62 @@ pub(super) fn negotiate(
     RpcResponse::success(request.id, encoded(&reply)).into()
 }
 
-// hub.doctor findings (available probes or one actionable reason)
+// Findings of listed probes: free ones or a held first one, then each denied one
+fn probe_findings(probes: &[ProbeIdentity], host: HostOs) -> Vec<(&'static str, String)> {
+    let held = |probe: &ProbeIdentity| probe.session_id.is_some() || probe.attaching;
+    let free: Vec<&str> = probes
+        .iter()
+        .filter(|probe| probe.is_free())
+        .map(|probe| probe.selector.as_str())
+        .collect();
+    let mut findings = Vec::new();
+    if !free.is_empty() {
+        findings.push((
+            "ok",
+            format!(
+                "{} probe(s) available: {}. A program that has claimed a probe's USB interface shows only when the hub opens that probe.",
+                free.len(),
+                free.join(", ")
+            ),
+        ));
+    } else if probes.first().is_some_and(held) {
+        findings.push(("busy_device", doctor_text::HELD_ADVICE.to_owned()));
+    }
+    // One finding per selector, none if a free or held probe shares it
+    let denied = |probe: &ProbeIdentity| !held(probe) && probe.access == ProbeAccess::Denied.into();
+    let mut named: Vec<&str> = Vec::new();
+    for probe in probes {
+        let selector = probe.selector.as_str();
+        let mut twins = probes.iter().filter(|twin| twin.selector == selector);
+        if !named.contains(&selector) && twins.all(denied) {
+            named.push(selector);
+        }
+    }
+    findings.extend(doctor_text::denied(named.into_iter(), host));
+    findings
+}
+
+// hub.doctor findings (first one decides, denied probes follow)
 pub(super) fn doctor(state: &RpcState, id: RpcId, params: Option<&Value>) -> RpcResponse {
     if params.is_some() {
         return invalid_params(id, "hub.doctor takes no params");
     }
     let host = HostOs::current();
-    let (kind, message) = match discover_timed(state) {
-        Ok(probes) if probes.is_empty() => ("no_device", doctor_text::NO_DEVICE_ADVICE.to_owned()),
+    let findings = match discover_timed(state) {
+        Ok(probes) if probes.is_empty() => {
+            vec![("no_device", doctor_text::NO_DEVICE_ADVICE.to_owned())]
+        }
         Ok(probes) => {
             let holds = state.lock().hub.probe_holds();
-            let probes = identities(probes, &holds, host);
-            let free: Vec<&str> = probes
-                .iter()
-                .filter(|probe| probe.is_free())
-                .map(|probe| probe.selector.as_str())
-                .collect();
-            // None usable (first listed probe says why)
-            let first = &probes[0];
-            if !free.is_empty() {
-                (
-                    "ok",
-                    format!(
-                        "{} probe(s) available: {}. A program that has claimed a probe's USB interface shows only when the hub opens that probe.",
-                        free.len(),
-                        free.join(", ")
-                    ),
-                )
-            } else if first.session_id.is_some() || first.attaching {
-                ("busy_device", doctor_text::HELD_ADVICE.to_owned())
-            } else {
-                let denied = DiscoveryFailure::Permission(first.selector.clone());
-                doctor_text::finding(&denied, host)
-            }
+            probe_findings(&identities(probes, &holds, host), host)
         }
-        Err(error) => doctor_text::finding(&error, host),
+        Err(error) => vec![doctor_text::finding(&error, host)],
     };
-    let mut result = json!({"findings": [{"kind": kind, "message": message}]});
+    let findings: Vec<Value> = findings
+        .into_iter()
+        .map(|(kind, message)| json!({"kind": kind, "message": message}))
+        .collect();
+    let mut result = json!({"findings": findings});
     if let Some((path, unwritten, first)) = state.actions().doctor_view() {
         result["action_log"] = json!({
             "path": path.to_string_lossy(),

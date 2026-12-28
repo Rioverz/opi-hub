@@ -65,10 +65,43 @@ fn only_linux_permission_text_carries_the_rule() {
     for host in [HostOs::Windows, HostOs::Unsupported] {
         let (kind, message) = finding(&DiscoveryFailure::Permission(DETAIL.into()), host);
         assert_eq!(kind, "permission");
-        assert_eq!(message, PERMISSION_ADVICE);
+        assert_eq!(
+            message,
+            "A probe is connected but cannot be opened: check the udev rules or driver permissions, then reconnect it."
+        );
         for udev_line in ["SUBSYSTEM==", "sudo tee", "udevadm"] {
             assert!(!message.contains(udev_line), "{udev_line}: {message}");
         }
+    }
+}
+
+// Same advice as for an unnamed probe, given once
+#[test]
+fn denied_probes_are_named_and_only_the_first_gets_the_advice() {
+    for host in HOSTS {
+        let advice = finding(&DiscoveryFailure::Permission(DETAIL.into()), host).1;
+        let opening = match host {
+            HostOs::Linux => {
+                "Probe p is connected but this user cannot open it: it needs a udev rule.\n"
+            }
+            HostOs::Windows | HostOs::Unsupported => {
+                "Probe p is connected but cannot be opened: check the udev rules or driver permissions, then reconnect it."
+            }
+        };
+        let later = |selector| {
+            format!(
+                "Probe {selector} is connected but this user cannot open it either: the fix above applies."
+            )
+        };
+        let findings: Vec<_> = denied(["p", "q", "r"].into_iter(), host).collect();
+        assert!(findings[0].1.starts_with(opening), "{findings:?}");
+        let expected = [
+            advice.replacen("A probe", "Probe p", 1),
+            later("q"),
+            later("r"),
+        ];
+        assert_eq!(findings, expected.map(|message| ("permission", message)));
+        assert_eq!(denied(std::iter::empty(), host).count(), 0);
     }
 }
 
