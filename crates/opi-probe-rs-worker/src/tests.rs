@@ -2110,7 +2110,7 @@ fn a_target_with_a_cortex_a_or_r_core_checks_only_machine_and_class() {
         |class, encoding, machine| main_flash_header_elf(header(class, encoding, machine), None);
     let mut damaged = aeabi(10, Some(PROFILE_R));
     damaged.truncate(damaged.len() - 4);
-    let passes: [(&str, &[probe_rs::CoreType], Vec<u8>); 7] = [
+    let passes: [(&str, &[probe_rs::CoreType], Vec<u8>); 8] = [
         (
             "v7-R",
             &[Armv7r],
@@ -2123,6 +2123,7 @@ fn a_target_with_a_cortex_a_or_r_core_checks_only_machine_and_class() {
         ),
         ("damaged", &[Armv7r], main_flash_elf(Some(&damaged))),
         ("big-endian", &[Armv7r], plain(1, 2, ARM.machine)),
+        ("big-endian", &[Armv8a], plain(1, 2, ARM.machine)),
         ("big-endian", &[Armv7em, Armv7a], plain(1, 2, ARM.machine)),
         ("Arm", &[Armv8a], plain(1, 1, ARM.machine)),
         ("AArch64", &[Armv8a], plain(2, 1, AARCH64)),
@@ -4405,6 +4406,32 @@ fn watch_write_at(address: u64) -> WorkerCommand {
     }
 }
 
+// A watchpoint count the attach cannot read is not a count of 0: it tries
+// the clear, whose failure is told and leaves the wipe owed
+#[test]
+fn an_attach_that_cannot_read_the_watchpoint_count_owes_the_wipe() {
+    const DWT_CTRL: u64 = 0xE000_1000;
+    let (probe, handles) = FakeProbe::with_mocked_core_observable();
+    handles.failing_reads.lock().unwrap().insert(DWT_CTRL);
+    let opened = crate::adapter::Opened {
+        probe: probe.into_probe(),
+        serial: None,
+        before: Some(probe_rs::probe::WireProtocol::Swd),
+    };
+    let mut adapter = ProbeRsAdapter::default();
+    let reply = adapter.attach_opened(Some("STM32F072RB"), opened, None, false, None);
+    let WorkerReply::Attached {
+        watchpoints_may_stay,
+        ..
+    } = reply
+    else {
+        panic!("expected Attached, got {reply:?}");
+    };
+    assert!(watchpoints_may_stay);
+    assert_eq!(adapter.watchpoint_units, None);
+    assert!(adapter.wipe_owed);
+}
+
 // While the attach wipe is owed, a set wipes first and answers only after
 // it; the wipe that works clears the debt, so the next set wipes nothing
 #[test]
@@ -6024,6 +6051,23 @@ fn a_named_core_of_another_class_than_the_chips_cpuid_part_gives_a_mismatch_text
         core_mismatch(Some(CoreType::Armv6m), || Some(arm(0x132))),
         None
     );
+}
+
+// Every class of the part table is compared, Cortex-M0 and v8-M parts too
+#[test]
+fn a_named_core_on_a_cortex_m0_or_v8m_part_of_another_class_gives_a_mismatch_text() {
+    use crate::core_state::core_mismatch;
+    use probe_rs::CoreType;
+    // Arm implementer, variant 0, part, revision 1
+    let arm = |part: u32| 0x4100_0001 | (part << 4);
+    for (named, part) in [
+        (CoreType::Armv7em, 0xC20),
+        (CoreType::Armv7em, 0xC60),
+        (CoreType::Armv7em, 0xD21),
+    ] {
+        let text = core_mismatch(Some(named), || Some(arm(part)));
+        assert!(text.is_some(), "{named:?} on part {part:#X} gave no text");
+    }
 }
 
 // No warning when the chip cannot be compared: another implementer,

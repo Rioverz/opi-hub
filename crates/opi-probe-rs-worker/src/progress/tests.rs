@@ -78,6 +78,17 @@ fn the_verify_stage_reports_its_running_total() {
     );
 }
 
+// Verify command's progress reaches its reports
+#[test]
+fn a_verify_carries_its_progress() {
+    let mut sent = Vec::new();
+    let mut flash = verify_reporting(|report| sent.push(report));
+    flash.emit(bar(ProgressOperation::Verify, Some(8)));
+    flash.emit(progress(ProgressOperation::Verify, 8));
+    drop(flash);
+    assert_eq!(sent, [report(FlashStage::Verify, 8, 8)]);
+}
+
 // Read-back of kept unwritten bytes reported as fill
 #[test]
 fn the_read_back_of_kept_bytes_is_reported_as_fill() {
@@ -286,6 +297,36 @@ fn an_erase_reports_its_range_index_on_failure_and_no_last_report() {
     assert_eq!(failed, Err((0, "bank 1 failed")));
     assert_eq!(erased, [RANGE_A]);
     assert_eq!(sent, summed_run()[..1]);
+}
+
+// Full erase reports one run of its total, a probe-rs bar left out,
+// and on a failure the number of algorithms that finished
+#[test]
+fn a_full_erase_reports_its_total_despite_a_bar_and_counts_the_algorithms_done() {
+    let mut sent = Vec::new();
+    let result: Result<(), (usize, ())> = erase_all_reporting(
+        RANGES_TOTAL,
+        |report| sent.push(report),
+        |flash| {
+            flash.emit(bar(ProgressOperation::Erase, Some(16)));
+            erase_sectors(flash, &RANGE_A);
+            erase_sectors(flash, &RANGE_B);
+            Ok(())
+        },
+    );
+    assert_eq!(result, Ok(()));
+    assert_eq!(sent, summed_run());
+
+    let failed = erase_all_reporting(
+        RANGES_TOTAL,
+        |_| {},
+        |flash| {
+            erase_sectors(flash, &RANGE_A);
+            erase_sectors(flash, &RANGE_B);
+            Err("third algorithm failed")
+        },
+    );
+    assert_eq!(failed, Err((2, "third algorithm failed")));
 }
 
 // Writer read back after runtime takes a clone

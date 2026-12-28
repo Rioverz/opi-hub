@@ -1716,10 +1716,27 @@ fn calls_cost_no_pc_read_without_a_breakpoint() {
 fn a_call_reached_without_a_client_run_stays_halted() {
     let halt = WorkerCommand::Halt { timeout_ms: 100 };
     let reset_halt = WorkerCommand::ResetHalt { timeout_ms: 100 };
+    let path = image_file(&[0; 0x800]);
+    let program = WorkerCommand::FlashProgram {
+        chip_erase: false,
+        image_path: path.to_str().unwrap().into(),
+        format: ImageFormat::Raw,
+        base_address: Some(FLASH),
+        verify: false,
+        runs: Vec::new(),
+        reset: ResetAfterProgram::Run,
+        skip_erase: false,
+        restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
+    };
     for (command, served) in [
         (halt, false),
         (WorkerCommand::Step, false),
         (reset_halt, false),
+        (erase(true), false),
+        (program, true),
         (WorkerCommand::Reset, true),
         (WorkerCommand::Run, true),
     ] {
@@ -1730,7 +1747,18 @@ fn a_call_reached_without_a_client_run_stays_halted() {
             acked(&mut adapter, WorkerCommand::Run);
             bench.board().halted = matches!(command, WorkerCommand::Step);
         }
-        acked(&mut adapter, command);
+        if matches!(
+            command,
+            WorkerCommand::FlashErase { .. } | WorkerCommand::FlashProgram { .. }
+        ) {
+            let reply = adapter.execute(command);
+            assert!(
+                matches!(reply, WorkerReply::FlashResult { .. }),
+                "{reply:?}"
+            );
+        } else {
+            acked(&mut adapter, command);
+        }
         {
             let mut board = bench.board();
             board.write0("text");
@@ -1745,6 +1773,7 @@ fn a_call_reached_without_a_client_run_stays_halted() {
         assert_eq!((state, reason), expected, "{name}");
         assert_eq!(told.calls, u32::from(served), "{name}");
     }
+    let _ = std::fs::remove_file(&path);
 }
 
 // Client halt reaching the core on a call keeps it halted
@@ -2353,11 +2382,17 @@ fn a_reset_seen_before_a_read_back_verify_is_reported_by_the_next_status() {
 enum Untouched {
     OnlyRead,
     Refused,
+    NotLoaded,
     Cancelled,
 }
 
 impl Untouched {
-    const ALL: [Self; 3] = [Self::OnlyRead, Self::Refused, Self::Cancelled];
+    const ALL: [Self; 4] = [
+        Self::OnlyRead,
+        Self::Refused,
+        Self::NotLoaded,
+        Self::Cancelled,
+    ];
 
     fn run(self, adapter: &mut ProbeRsAdapter) {
         const RAM: u64 = 0x2000_0000;
@@ -2369,6 +2404,11 @@ impl Untouched {
             }
             Self::Refused => {
                 let reply = verify_at(adapter, &Running::unwatched(), image, Some(RAM));
+                assert!(matches!(reply, WorkerReply::Error { .. }), "{reply:?}");
+            }
+            Self::NotLoaded => {
+                let no_elf = (&[0; 4][..], ImageFormat::Elf);
+                let reply = verify_at(adapter, &Running::unwatched(), no_elf, None);
                 assert!(matches!(reply, WorkerReply::Error { .. }), "{reply:?}");
             }
             Self::Cancelled => {
@@ -2665,10 +2705,10 @@ fn a_program_that_never_started_leaves_a_halted_core_on_its_call() {
 fn a_flash_that_never_started_keeps_the_reset_seen_before_it() {
     const RAM: u64 = 0x2000_0000;
     for started in ["program refused", "erase refused", "erase cancelled"] {
-        let (mut adapter, bench) = loaded(|board| board.call(SYS_EXIT, APPLICATION_EXIT));
+        let (mut adapter, _bench) = loaded(|board| board.call(SYS_EXIT, APPLICATION_EXIT));
         acked(&mut adapter, WorkerCommand::Run);
         drained(&mut adapter);
-        bench.board().was_reset = true;
+        adapter.reset_latch.note(S_RESET_ST);
         let reply = match started {
             "program refused" => flash(&mut adapter, &[0; 8], ImageFormat::Raw, Some(RAM)),
             "erase refused" => adapter.execute(erase(false)),

@@ -9,7 +9,9 @@ use opi_protocol::{
 };
 
 use opi_worker_runtime::WorkerAdapter;
-use probe_rs::architecture::arm::sequences::{ArmDebugSequence, DebugEraseSequence};
+use probe_rs::architecture::arm::sequences::{
+    ArmDebugSequence, DebugEraseSequence, DefaultArmSequence,
+};
 use probe_rs::architecture::arm::{ArmDebugInterface, ArmError};
 use probe_rs::config::{DebugSequence, Registry};
 use probe_rs::flashing::DebugFlashSequence;
@@ -28,6 +30,7 @@ const MAIN_FLASH: u32 = 0x0800_0000;
 // On no memory region of the F072
 const EXTERNAL_FLASH: u32 = 0x9000_0000;
 const RAM_START: u64 = 0x2000_0000;
+const DHCSR_RESET: u32 = 1 << 25;
 const BYTES: [u8; 16] = [0x5A; 16];
 
 // Name, address and bytes of one ELF section
@@ -588,14 +591,17 @@ fn a_program_that_changes_nothing_and_a_chip_that_erases_itself_name_the_skipped
     let (outcome, lines) = section_lines(host_flashed(no_write, same));
     assert_eq!(outcome, FlashOutcome::Programmed);
     assert_eq!(lines, [SECTOR_CAVEAT]);
-    let mut whole = program();
-    if let WorkerCommand::FlashProgram { chip_erase, .. } = &mut whole {
-        *chip_erase = true;
+    let by_itself: Arc<dyn ArmDebugSequence> = Arc::new(ErasesItself);
+    for chip in [by_itself, DefaultArmSequence::create()] {
+        let mut whole = program();
+        if let WorkerCommand::FlashProgram { chip_erase, .. } = &mut whole {
+            *chip_erase = true;
+        }
+        let (runs_code, ..) = FakeProbe::with_mocked_core_running_routines();
+        let (outcome, lines) = section_lines(flashed_by(runs_code, chip.clone(), whole));
+        assert_eq!(outcome, FlashOutcome::Programmed);
+        assert_eq!(lines, [CHIP_ERASED], "{chip:?}");
     }
-    let (runs_code, ..) = FakeProbe::with_mocked_core_running_routines();
-    let (outcome, lines) = section_lines(flashed_by(runs_code, Arc::new(ErasesItself), whole));
-    assert_eq!(outcome, FlashOutcome::Programmed);
-    assert_eq!(lines, [CHIP_ERASED]);
     let _ = std::fs::remove_file(&path);
 }
 
@@ -750,7 +756,10 @@ fn erase_runs(failing: Option<u64>, range: Option<Range<u64>>) -> (WorkerReply, 
         session: Some(attached_on(probe, "STM32F072RB")),
         ..Default::default()
     };
+    adapter.reset_latch.note(DHCSR_RESET);
     let reply = adapter.execute(erase(range, true));
+    // The erase reset the core itself, also when it failed later
+    assert!(!adapter.reset_latch.is_set(), "{reply:?}");
     // Routines run in RAM, the attach also starts the core once at 0
     let runs = runs.lock().unwrap();
     let starts = runs.iter().map(|run| run.pc).filter(|pc| *pc >= RAM_START);

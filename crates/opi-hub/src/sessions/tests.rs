@@ -746,6 +746,15 @@ fn main_erase() -> WorkerCommand {
     }
 }
 
+fn range_erase(range: opi_protocol::FlashRange) -> WorkerCommand {
+    WorkerCommand::FlashErase {
+        erase_all: false,
+        region: FlashRegion::Main,
+        authorize_destructive: true,
+        range: Some(range),
+    }
+}
+
 fn erase_token(target: &str, region: FlashRegion) -> EraseToken {
     EraseToken {
         erase_all: None,
@@ -4950,6 +4959,27 @@ fn close_without_worker_frees_a_recovering_or_lost_session() {
             SessionError::UnknownSession
         );
     }
+}
+
+// No try is in flight while the next one waits, so the probe is free once
+// the stop ends
+#[test]
+fn closing_between_two_reattach_tries_waits_for_the_stop_alone() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session) = session_with_tries(3, &owner);
+    hub.workers
+        .script()
+        .fail_next_attaches(1, WorkerErrorCode::ProbeFailed);
+    let _ = test_driver::handle_loss(&mut hub, session, HubLoss::TargetLost);
+    assert_eq!(state_of(&hub, session), SessionState::Recovering);
+    hub.close_without_worker(session, &owner).unwrap().unwrap();
+    assert_eq!(
+        test_driver::reserve_probe(&mut hub, "a").unwrap_err(),
+        SessionError::Coordination(CoordinationError::Releasing)
+    );
+    hub.end_release(session, crate::ReleasePart::Stop);
+    let freed = test_driver::reserve_probe(&mut hub, "a").unwrap();
+    assert!(hub.release_probe(freed));
 }
 
 // Free session (owner lease released)
@@ -12246,6 +12276,21 @@ fn every_flash_erase_read_and_write_says_in_issued_each_frozen_field() {
             ..opi_protocol::OperationSummary::default()
         })
     );
+    let range = opi_protocol::FlashRange {
+        start: 0x0800_1000,
+        end: 0x0800_1800,
+    };
+    let part = range_erase(range);
+    let token = EraseToken::for_range(&selected_target(), range);
+    assert_eq!(
+        issued(&mut hub, Method::FlashErase, &part, Some(&token)),
+        Some(opi_protocol::OperationSummary {
+            region: Some(FlashRegion::Main.into()),
+            address: Some(0x0800_1000),
+            length: Some(0x800),
+            ..opi_protocol::OperationSummary::default()
+        })
+    );
     let read = WorkerCommand::ReadMemory {
         address: 0x2000_0010,
         length: 12,
@@ -15798,7 +15843,8 @@ fn a_repeat_that_fails_twice_recovers_on_the_third_try_an_interval_apart() {
     let tries = poll_until_settled(&mut hub, session);
     assert_eq!(state_of(&hub, session), SessionState::Connected);
     assert_eq!(tries.len(), 2);
-    assert!(tries[0] - answered >= REATTACH_RETRY_INTERVAL);
+    // The hub starts the interval before its call returns
+    assert!(tries[0] - losing >= REATTACH_RETRY_INTERVAL);
     assert!(tries[1] - tries[0] >= REATTACH_RETRY_INTERVAL);
     let sent = sent_since(&hub, from);
     assert_eq!(attaches_in(&sent), 3);
@@ -16744,6 +16790,20 @@ fn a_rebuild_keeps_the_exit_of_a_core_still_halted_on_it() {
                 "{row}"
             );
         }
+    }
+    // A client that asks during the rebuild gets no exit from before a flash
+    for flash in [false, true] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let session = session_on_an_exit(&mut hub, &owner);
+        let loss = SessionLoss {
+            generation: hub.runtime(session).unwrap().generation,
+            cause: HubLoss::WorkerCrashed,
+            after_flash: flash,
+        };
+        hub.begin_loss(session, loss).unwrap();
+        assert_eq!(state_of(&hub, session), SessionState::Recovering);
+        assert_eq!(told_exit(&hub, session), (!flash).then(error_exit));
     }
 }
 
@@ -18521,24 +18581,32 @@ fn a_halt_counts_as_read_only_with_every_channel_empty() {
 }
 
 // Drains before the halt covered both channels, the one-channel catch-up
-// of the halt command says nothing about the other
+// of the halt command, or of the tick after one that waited, says nothing
+// about the other
 #[test]
 fn a_one_channel_catch_up_leaves_the_halt_unread() {
-    let owner = ConnectionCredential::issue();
-    let (mut hub, session) = waiting_rtt_session(&owner);
-    subscribe_ram(&mut hub, session, &owner, 1);
-    let from = sent_count(&hub);
-    tick(&mut hub, session);
-    assert_eq!(rtt_polls(&sent_since(&hub, from)).len(), 2);
-    for channel in [0, 1] {
-        target_writes(&hub, channel, b"last words");
+    for path in [HaltPath::Command, HaltPath::WaitedCommand] {
+        let owner = ConnectionCredential::issue();
+        let (mut hub, session) = waiting_rtt_session(&owner);
+        subscribe_ram(&mut hub, session, &owner, 1);
+        let from = sent_count(&hub);
+        tick(&mut hub, session);
+        assert_eq!(rtt_polls(&sent_since(&hub, from)).len(), 2);
+        for channel in [0, 1] {
+            target_writes(&hub, channel, b"last words");
+        }
+        let from = sent_count(&hub);
+        let mut hub = halt_by(path, hub, session, &owner);
+        let owed = hub.catch_up_owed(session).unwrap();
+        assert_eq!(owed, matches!(path, HaltPath::WaitedCommand), "{path:?}");
+        if owed {
+            halted_tick(&mut hub, session);
+        }
+        assert_eq!(rtt_polls(&sent_since(&hub, from)).len(), 1, "{path:?}");
+        assert_eq!(hub.rtt_read_halt(session), None, "{path:?}");
+        drain_run(&mut hub, session, path);
+        assert!(hub.rtt_read_halt(session).is_some(), "{path:?}");
     }
-    let from = sent_count(&hub);
-    let mut hub = halt_by(HaltPath::Command, hub, session, &owner);
-    assert_eq!(rtt_polls(&sent_since(&hub, from)).len(), 1);
-    assert_eq!(hub.rtt_read_halt(session), None);
-    drain_run(&mut hub, session, HaltPath::Command);
-    assert!(hub.rtt_read_halt(session).is_some());
 }
 
 // Drain that failed with the handle kept proves nothing, nor does a
