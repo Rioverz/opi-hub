@@ -1467,6 +1467,59 @@ fn scripted_worker_status_follows_the_core_run_state() {
     worker.shutdown().unwrap();
 }
 
+// With --self-halt-after-text the core runs on until an RTT read returned
+// text, again after each start
+#[test]
+fn a_scripted_self_halt_waits_for_rtt_text_after_each_start() {
+    let worker = WorkerSupervisor::start(SupervisorConfig {
+        program: WorkerProgram::scripted(
+            worker_path(),
+            &["rtt", "--self-halt", "breakpoint", "--self-halt-after-text"],
+        ),
+        ..supervisor_config("rtt", 4)
+    })
+    .unwrap();
+    attach_worker(&worker);
+    let read = |channel| {
+        let poll = WorkerCommand::RttPoll {
+            channel,
+            max_bytes: opi_protocol::RttReadBytes::new(64).unwrap(),
+        };
+        match worker.request(poll) {
+            Ok(WorkerReply::RttData { data, .. }) => data,
+            other => panic!("no RTT data: {other:?}"),
+        }
+    };
+    let image = one_byte_image("self-halt-after-text");
+    let starts = [
+        WorkerCommand::Run,
+        WorkerCommand::Reset,
+        program_image(&image, false),
+        WorkerCommand::Run,
+    ];
+    for (nth, start) in starts.into_iter().enumerate() {
+        let label = format!("start {nth} {start:?}");
+        assert!(worker.request(start).is_ok(), "{label}");
+        // The attach fills channel 0 with text, channel 1 stays empty
+        let scan = opi_protocol::RttScan::Ram;
+        let attached = worker.request(WorkerCommand::RttAttach { scan });
+        assert!(
+            matches!(attached, Ok(WorkerReply::RttAttached { .. })),
+            "{label} {attached:?}"
+        );
+        assert_eq!(read(1), b"", "{label}");
+        assert_eq!(worker_status(&worker), Ok(status_running()), "{label}");
+        assert_ne!(read(0), b"", "{label}");
+        assert_eq!(
+            worker_status(&worker),
+            Ok(status_halted(StopReason::Breakpoint)),
+            "{label}"
+        );
+    }
+    let _ = std::fs::remove_file(image);
+    worker.shutdown().unwrap();
+}
+
 // With --self-halt <reason> running core reads halted at next status
 // Same after each run, halt by command keeps its own reason
 #[test]

@@ -941,7 +941,7 @@ impl ScriptedAdapter {
 
     // A core that halted on its own reads halted
     fn take_self_halt(&mut self) {
-        if self.halted.is_none() {
+        if self.halted.is_none() && (self.text_read || !self.self_halt_after_text) {
             self.halted = self.self_halt;
         }
     }
@@ -972,6 +972,7 @@ impl ScriptedAdapter {
             }
             RunControl::Run | RunControl::Reset => {
                 self.halted = None;
+                self.text_read = false;
                 WorkerReply::ack(None)
             }
         };
@@ -1072,9 +1073,10 @@ impl ScriptedAdapter {
         else {
             return scripted_error(WorkerErrorCode::RttChannelMissing);
         };
-        let data = pending
+        let data: Vec<u8> = pending
             .drain(..pending.len().min(max_bytes.get()))
             .collect();
+        self.text_read |= !data.is_empty();
         WorkerReply::RttData {
             channel,
             data,
@@ -1335,6 +1337,7 @@ impl ScriptedAdapter {
             warnings.push(format!("{RESET_HALT_FAILED_WARNING}{PROGRAM_HALT_FAILED}"));
         }
         self.halted = halted;
+        self.text_read = false;
         // A reflash counts as a reset
         self.restart_flood();
         WorkerReply::FlashResult {
