@@ -207,6 +207,16 @@ impl<W> Runtime<W> {
         }
     }
 
+    // Command runs the core: halt record and reset mark cleared
+    pub(super) fn command_moves_core(&mut self, reads_status: bool) {
+        self.rtt.core_ran();
+        self.not_run_since_reset = false;
+        // A refused flash keeps the exit, so a flash clears it at its end
+        if !reads_status {
+            self.forget_exit();
+        }
+    }
+
     // Told semihosting exit no longer describes the core
     pub(super) fn forget_exit(&mut self) {
         if let Some(console) = self.semihosting.as_mut() {
@@ -398,6 +408,8 @@ pub(crate) struct PendingCommand<W> {
     pub(super) acked: Vec<u64>,
     // Console report a halt reply carries
     pub(super) console: Option<SemihostingReport>,
+    // Command ran the core (a halted end is a new halt)
+    pub(super) moves_core: bool,
 }
 
 impl<W> PendingCommand<W> {

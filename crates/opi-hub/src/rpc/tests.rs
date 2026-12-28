@@ -18601,3 +18601,121 @@ fn a_read_that_names_a_halt_holds_all_text_before_it() {
     let raw = answer(wait);
     assert_eq!(raw["read_halt_seq"], halt, "{raw}");
 }
+
+// Drains a halt waits for at most (no text is held)
+const FLASH_HALT_DRAINS: usize = 3;
+// RTT block the flashed image names
+const FLASHED_BLOCK: u64 = 0x2000_0400;
+
+// A flash on a core halted at a breakpoint that ends halted at that same
+// breakpoint is told as a halt: one session.state_changed, and once the
+// text is drained rtt.read names that event, raw read too
+#[test]
+fn a_flash_that_ends_at_the_same_breakpoint_is_told_and_read_as_a_halt() {
+    flashed_at_the_same_breakpoint(false);
+}
+
+// As above when the verified program also clears the flash mark: both
+// events, and the read names the halt's
+#[test]
+fn a_flash_that_also_clears_the_flash_mark_reads_as_the_halt() {
+    flashed_at_the_same_breakpoint(true);
+}
+
+fn flashed_at_the_same_breakpoint(marked: bool) {
+    let (state, workers, _) = scripted_observed(FakeDetector::new());
+    let owner = ConnectionCredential::issue();
+    let session = scripted_attach(&state, &owner);
+    let session = session.as_str().unwrap();
+    let id: SessionId = session.parse().unwrap();
+    workers.script().rtt().attach = Some(Ok(vec![opi_protocol::RttUpChannel {
+        number: 0,
+        name: None,
+        size: 1024,
+        mode: opi_protocol::RttChannelMode::Skip.into(),
+    }]));
+    subscribe_rtt(&state, &owner, session, 0);
+    workers.script().set_status(Ok(WorkerReply::Status {
+        run_state: opi_protocol::WorkerRunState::Halted,
+        stop_reason: Some(opi_protocol::StopReason::Breakpoint),
+        reset_seen: false,
+        semihosting: None,
+        watchpoints: Vec::new(),
+    }));
+    crate::sessions::exchange_poll(&mut &state, id).unwrap();
+    // The flash runs the core, which stops at the same breakpoint
+    workers
+        .script()
+        .set_program_reply(WorkerReply::FlashResult {
+            bytes_written: 3,
+            outcome: FlashOutcome::Verified,
+            restarted: true,
+            rtt_control_block: Some(FLASHED_BLOCK),
+            warnings: Vec::new(),
+            reset_halted: false,
+            verify_effect: None,
+        });
+    if marked {
+        state.lock().hub.mark_flash_uncertain(id, 1_000).unwrap();
+    }
+    let mut events = state.lock().hub.subscribe(&ConnectionCredential::issue()).1;
+    let flashed = rpc_as(
+        &state,
+        &owner,
+        "flash.program",
+        json!({"session_id": session, "client_id": "owner", "image": "AAAA",
+               "format": "raw", "base_address": 0x0800_0000}),
+    );
+    assert!(flashed["result"].is_object(), "{flashed}");
+    let polled = state.lock().hub.poll(&mut events).unwrap();
+    let marks = polled
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.kind,
+                crate::sessions::SessionEventKind::FlashMarkChanged { .. }
+            )
+        })
+        .count();
+    assert_eq!(marks, usize::from(marked), "{polled:?}");
+    let told: Vec<(u64, Value)> = polled
+        .into_iter()
+        .filter_map(|event| match event.kind {
+            crate::sessions::SessionEventKind::StateChanged { status } => {
+                Some((event.event_seq, serde_json::to_value(status).unwrap()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    let (halt, status) = &told[0];
+    assert_eq!(status["execution"]["core"], "halted", "{status}");
+    assert_eq!(status["execution"]["stop_reason"], "breakpoint", "{status}");
+    // The flash ended the handle: the halted poll tries the image's block
+    state.lock().hub.set_halted_poll(Duration::ZERO);
+    crate::sessions::exchange_poll(&mut &state, id).unwrap();
+    for _ in 0..FLASH_HALT_DRAINS {
+        if crate::sessions::exchange_next_drain(&mut &state, id).unwrap()
+            != crate::sessions::NextDrain::Ran
+        {
+            break;
+        }
+    }
+    let params = json!({"session_id": session, "channel": 0, "from": "oldest", "max_bytes": 1024});
+    // Text waiting is answered at once, none after a wait
+    let answer = |params: &Value| {
+        let response = match session::run_inline(dispatched(&state, &owner, "rtt.read", params)) {
+            Ok(response) => response,
+            Err(wait) => tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .unwrap()
+                .block_on(wait.run()),
+        };
+        serde_json::to_value(response).unwrap()
+    };
+    let reply = answer(&params);
+    assert_eq!(reply["result"]["read_halt_seq"], *halt, "{reply}");
+    let raw = answer(&with_members(params.clone(), &json!({"raw": true})));
+    assert_eq!(raw["result"]["read_halt_seq"], *halt, "{raw}");
+}

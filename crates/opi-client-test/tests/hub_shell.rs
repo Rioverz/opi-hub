@@ -7898,9 +7898,15 @@ async fn a_program_whose_readback_differs_answers_verify_failed_and_keeps_the_se
         );
         assert_eq!(params["event_seq"], seq, "{params}");
     }
-    // Nothing else announced (probe answers with result sequence)
+    // The program ran the flash algorithm and the core stayed halted at the same stop: one state event follows the result
+    let changed = notification(&mut watcher).await;
+    let params = changed.params.as_ref().unwrap();
+    assert_eq!(changed.method, "session.state_changed", "{params}");
+    assert_eq!(params["event_seq"], result_seq + 1, "{params}");
+    assert_eq!(params["status"]["run_state"], "halted", "{params}");
+    // Nothing else announced (probe answers with the state event's sequence)
     let probe = rpc(&mut watcher, "session.subscribe", serde_json::Value::Null).await;
-    assert_eq!(probe.result.unwrap()["event_seq"], result_seq);
+    assert_eq!(probe.result.unwrap()["event_seq"], result_seq + 1);
     task.shutdown().await;
     let _ = std::fs::remove_file(log);
 }
@@ -16867,9 +16873,10 @@ async fn a_failed_program_on_a_halted_core_leaves_no_rtt_try_at_the_old_block() 
 }
 
 // T1: at the poll thread's real intervals, after a reset halt and a
-// step, the halted try at last found goes out about 1 s after the halt
+// step, the halted try at last found goes out on the first tick after the
+// halt, well before the halted poll interval
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_halted_try_goes_out_about_one_second_after_the_halt() {
+async fn a_halted_try_goes_out_on_the_first_tick_after_the_halt() {
     let log = command_log("halted-try-time");
     let task = polled_server("rtt", &[], &log).await;
     let mut owner = negotiated(&task).await;
@@ -16902,7 +16909,7 @@ async fn a_halted_try_goes_out_about_one_second_after_the_halt() {
     eprintln!("halted try after {at:?}");
     let slack = STATUS_POLL_INTERVAL * 3;
     assert!(
-        at + slack >= HALTED_STATUS_POLL_INTERVAL && at <= HALTED_STATUS_POLL_INTERVAL + slack,
+        at <= STATUS_POLL_INTERVAL * 2 + slack && at + slack < HALTED_STATUS_POLL_INTERVAL,
         "{at:?}: {:?}",
         logged(&log)
     );

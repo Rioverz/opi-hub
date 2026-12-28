@@ -378,6 +378,21 @@ impl RttSession {
         self.halt_tries <= self.halted_blocks().len() || self.no_block_epoch != Some(self.epoch)
     }
 
+    /// Halted tries can run (subscriber, no attach run, no handle)
+    pub(super) fn halted_tries_open(&self, generation: u64) -> bool {
+        self.halted_tries_free() && !self.attached(generation)
+    }
+
+    // Someone subscribes and no attach run holds the block
+    fn halted_tries_free(&self) -> bool {
+        self.subscribed() && self.attach_run.is_none()
+    }
+
+    /// No halted try sent since this halt and a block known
+    pub(super) fn first_halted_try_owed(&self) -> bool {
+        self.halt_tries == 0 && !self.halted_blocks().is_empty()
+    }
+
     // Client exact alone, else the ELF block then last found
     fn halted_blocks(&self) -> Vec<u64> {
         let found = self.last_block.filter(|last| self.elf_block != Some(*last));
@@ -394,7 +409,7 @@ impl RttSession {
         &mut self,
         generation: u64,
     ) -> (Option<RttDrainPlan>, Option<RttLogLine>) {
-        if self.subscribers.is_empty() || self.attach_run.is_some() {
+        if !self.halted_tries_free() {
             return (None, None);
         }
         let known = self.halted_blocks();

@@ -810,7 +810,7 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
     // A flash refused at its start cutoff never ran (block and status kept)
     let expired = matches!(result, Err(WorkerError::Expired));
     if !expired {
-        flash_effects(hub, session, &pending, restart, flashed);
+        flash_effects(hub, session, &mut pending, restart, flashed);
     }
     let outcome = match result {
         Ok(execution) => match raised {
@@ -951,10 +951,11 @@ fn free_taking<W: SessionWorker, R>(
 
 // Flash sets or clears the ELF RTT block (also when worker is lost)
 // A verify that may have run the flash algorithm ends the handle
+// A kept erase wrote the core back, so its halt is not a new one
 fn flash_effects<W: SessionWorker>(
     hub: &mut impl HubAccess<W>,
     session: SessionId,
-    pending: &PendingCommand<W>,
+    pending: &mut PendingCommand<W>,
     restart: FlashRestart,
     flashed: FlashedBlock,
 ) {
@@ -962,7 +963,11 @@ fn flash_effects<W: SessionWorker>(
         note_flashed(hub, session, restart, flashed);
     }
     if restart == FlashRestart::VerifyRan {
+        pending.moves_core = true;
         let _ = hub.with(|h| h.verify_ran(session));
+    }
+    if restart == FlashRestart::CoreKept {
+        pending.moves_core = false;
     }
 }
 
