@@ -15,13 +15,13 @@ use opi_protocol::{
     DebugStackTraceParams, DebugStackTraceResult, DebugStep, DebugWriteMemory,
     DebugWriteMemoryParams, DebugWriteRegister, DebugWriteRegisterParams, EraseToken, FlashErase,
     FlashEraseParams, FlashProgram, FlashProgramParams, FlashRange, FlashRegion, FlashResult,
-    ForceApproval, GdbInfo, GdbInfoParams, GdbInfoResult, GetSessionStatus, ImageFormat,
-    MemoryBlock, Method, OperationPhase, RegisterValue, ResetAfterProgram, RttFrom, RttReadLimit,
-    RttWaitMs, SemihostingRead, SemihostingReadParams, SemihostingText, SessionAcquireControl,
-    SessionCapabilities, SessionDetach, SessionDetachResult, SessionForceControl,
-    SessionForceControlParams, SessionForceControlResult, SessionId, SessionOperationParams,
-    SessionParams, SessionReadParams, SessionReleaseControl, SessionReleaseControlResult,
-    SessionStatus, UploadId, UserFileAcceptance, WatchAccess,
+    FlashVerify, FlashVerifyParams, ForceApproval, GdbInfo, GdbInfoParams, GdbInfoResult,
+    GetSessionStatus, ImageFormat, MemoryBlock, Method, OperationPhase, RegisterValue,
+    ResetAfterProgram, RttFrom, RttReadLimit, RttWaitMs, SemihostingRead, SemihostingReadParams,
+    SemihostingText, SessionAcquireControl, SessionCapabilities, SessionDetach,
+    SessionDetachResult, SessionForceControl, SessionForceControlParams, SessionForceControlResult,
+    SessionId, SessionOperationParams, SessionParams, SessionReadParams, SessionReleaseControl,
+    SessionReleaseControlResult, SessionStatus, UploadId, UserFileAcceptance, WatchAccess,
 };
 
 use crate::Upload;
@@ -71,6 +71,15 @@ impl Watch {
 enum Image {
     Bytes(Vec<u8>),
     Upload(UploadId),
+}
+
+/// Options of `Session::verify` and `Session::verify_upload`
+#[derive(Debug, Clone, Default)]
+pub struct VerifyOptions {
+    /// ELF sections to skip (an ELF image only)
+    pub skip_sections: Vec<String>,
+    /// Failed checks of the target's user file accepted, as for program
+    pub accept_failed_checks: Option<UserFileAcceptance>,
 }
 
 /// Options of `Session::program_with_options` and its upload form
@@ -576,6 +585,68 @@ impl<'client> Session<'client> {
         self.client.ensure_subscribed().await?;
         let step = self.flash_step(chip_erase == Some(true)).await?;
         self.mutate_bound::<FlashProgram>(params, Bound::Flash(step))
+            .await
+    }
+
+    /// Compare flash with the image, nothing erased or written
+    ///
+    /// Subscribes first, as program
+    /// A mismatch is a result (outcome `verify_failed`), not an error
+    /// The flash algorithm, when it is loaded, resets and halts the core
+    pub async fn verify(
+        &self,
+        format: ImageFormat,
+        image: Vec<u8>,
+        base_address: Option<u64>,
+        options: VerifyOptions,
+    ) -> Result<FlashResult, ClientError> {
+        self.verify_image(format, Image::Bytes(image), base_address, options)
+            .await
+    }
+
+    /// As `verify`, the image from an upload of this client
+    ///
+    /// The upload stays open, as in `program_upload`
+    pub async fn verify_upload(
+        &self,
+        format: ImageFormat,
+        upload: &Upload<'_>,
+        base_address: Option<u64>,
+        options: VerifyOptions,
+    ) -> Result<FlashResult, ClientError> {
+        let image = Image::Upload(upload.id());
+        self.verify_image(format, image, base_address, options)
+            .await
+    }
+
+    async fn verify_image(
+        &self,
+        format: ImageFormat,
+        image: Image,
+        base_address: Option<u64>,
+        options: VerifyOptions,
+    ) -> Result<FlashResult, ClientError> {
+        let VerifyOptions {
+            skip_sections,
+            accept_failed_checks,
+        } = options;
+        let (image, upload) = match image {
+            Image::Bytes(bytes) => (Some(bytes), None),
+            Image::Upload(upload) => (None, Some(upload)),
+        };
+        let params = FlashVerifyParams {
+            session_id: self.id,
+            client_id: Some(self.client.name().to_owned()),
+            format,
+            image,
+            upload,
+            base_address,
+            skip_sections,
+            accept_failed_checks,
+        };
+        self.client.ensure_subscribed().await?;
+        let step = self.flash_step(false).await?;
+        self.mutate_bound::<FlashVerify>(params, Bound::Flash(step))
             .await
     }
 

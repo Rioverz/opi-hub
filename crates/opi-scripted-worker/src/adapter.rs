@@ -304,6 +304,7 @@ impl ScriptedAdapter {
             | Scenario::DetectOnly
             | Scenario::IdleExitOnce
             | Scenario::IgnoreShutdown
+            | Scenario::VerifyRunsAlgorithm
             | Scenario::JtagOnly
             | Scenario::AttachLocked
             | Scenario::KnownLossOnRead
@@ -398,6 +399,7 @@ impl WorkerAdapter for ScriptedAdapter {
         if command.ends_rtt_handle() {
             self.rtt = None;
         }
+        let verify = matches!(command, WorkerCommand::FlashVerify { .. });
         let breakpoint_set = matches!(command, WorkerCommand::BreakpointSet { .. });
         self.console.note(self.scenario, &command);
         let reply = match self.scenario_reply(&command) {
@@ -406,6 +408,11 @@ impl WorkerAdapter for ScriptedAdapter {
         };
         if breakpoint_set && matches!(reply, WorkerReply::Ack { .. }) {
             self.breakpoint_acked = true;
+        }
+        // A verify that may have run code ends the handle and the run
+        if verify && reply.verify_touched() {
+            self.rtt = None;
+            self.console.verified(&reply);
         }
         reply
     }
@@ -737,6 +744,7 @@ impl WorkerAdapter for ScriptedAdapter {
             | Scenario::DetectOnly
             | Scenario::IdleExitOnce
             | Scenario::IgnoreShutdown
+            | Scenario::VerifyRunsAlgorithm
             | Scenario::JtagOnly
             | Scenario::AttachLocked
             | Scenario::KnownLossOnRead

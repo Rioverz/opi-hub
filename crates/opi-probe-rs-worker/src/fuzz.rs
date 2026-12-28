@@ -128,6 +128,7 @@ pub(crate) fn admitted(command: &WorkerCommand) -> bool {
         | WorkerCommand::WatchpointSet { .. }
         | WorkerCommand::WatchpointClear { .. }
         | WorkerCommand::FlashProgram { .. }
+        | WorkerCommand::FlashVerify { .. }
         | WorkerCommand::FlashErase { .. }
         | WorkerCommand::FlashEraseRange { .. }
         | WorkerCommand::Cancel { .. }
@@ -213,6 +214,7 @@ pub(crate) fn clamp(command: WorkerCommand) -> WorkerCommand {
         | WorkerCommand::WatchpointSet { .. }
         | WorkerCommand::WatchpointClear { .. }
         | WorkerCommand::FlashProgram { .. }
+        | WorkerCommand::FlashVerify { .. }
         | WorkerCommand::FlashErase { .. }
         | WorkerCommand::Cancel { .. }
         | WorkerCommand::Shutdown
@@ -255,6 +257,20 @@ fn staged(command: WorkerCommand, image: &[u8], file: &Path) -> WorkerCommand {
                 disable_double_buffering,
                 skip_sections,
                 chip_erase,
+            }
+        }
+        WorkerCommand::FlashVerify {
+            image_path: _,
+            format,
+            base_address,
+            skip_sections,
+        } => {
+            let _ = std::fs::write(file, image);
+            WorkerCommand::FlashVerify {
+                image_path: file.to_string_lossy().into_owned(),
+                format,
+                base_address,
+                skip_sections,
             }
         }
         other => other,

@@ -518,6 +518,7 @@ fn no_flash_step() -> WorkerError {
         message: "no flash step reported; flash refused".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }
 }
 
@@ -587,7 +588,10 @@ impl<W: SessionWorker> SessionHub<W> {
         for (session, runtime) in &self.sessions {
             if let (Some(operation), Some(flag)) =
                 (runtime.slot.command(), runtime.slot.cancel_asked())
-                && matches!(operation.kind, Method::FlashProgram | Method::FlashErase)
+                && matches!(
+                    operation.kind,
+                    Method::FlashProgram | Method::FlashVerify | Method::FlashErase
+                )
                 && self
                     .will_stop_for(*session, operation.operation_id)
                     .is_none()
@@ -720,6 +724,7 @@ impl<W: SessionWorker> SessionHub<W> {
     pub(crate) fn slot_flash(&self, session: SessionId) -> Option<SlotFlash> {
         let runtime = self.sessions.get(&session)?;
         let operation = runtime.slot.command()?;
+        // A verify changes no flash, so it is not a cut flash
         if !matches!(operation.kind, Method::FlashProgram | Method::FlashErase) {
             return None;
         }

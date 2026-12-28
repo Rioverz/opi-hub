@@ -15,7 +15,8 @@ use opi_protocol::{
     AccessWidth, CHIP_ERASE_BY_SECTOR_WARNING, ERASE_ALL_BY_SECTOR_WARNING, ERASE_ALL_OTP_WARNING,
     ERASE_ALL_SEQUENCE_WARNING, ERASE_ALL_SKIPPED_WARNING, ERASE_ALL_WARNING, EraseRegion,
     FALLBACK_ERASE_WARNING, FLASH_BLANK_CHECK_STEP, FLASH_FIXED_STEP, FlashOutcome, FlashRegion,
-    ImageFormat, ImageRun, WorkerCommand, WorkerErrorCode, WorkerReply, outside_boot_warnings,
+    ImageFormat, ImageRun, VERIFY_RAN_WARNING, VERIFY_SEQUENCE_WARNING, VerifyEffect,
+    WorkerCommand, WorkerErrorCode, WorkerReply, outside_boot_warnings,
 };
 use opi_target_catalog::algorithm_covers_region;
 use opi_worker_runtime::stderr_line;
@@ -772,7 +773,86 @@ pub(crate) fn program_reply(
         restarted: false,
         rtt_control_block,
         warnings: Vec::new(),
+        verify_effect: None,
     }
+}
+
+/// What a verify did, from what probe-rs says it ran
+///
+/// One verify uses one kind of flasher, so at most one fact is set
+/// If both were, the algorithm wins (it also overwrote RAM)
+/// None when it may have reset a core without saying so, as when a
+/// reset and halt for the algorithm failed (the hub reads it as ran)
+pub(crate) fn verify_effect(effects: &TargetEffects) -> Option<VerifyEffect> {
+    if effects.cores.iter().any(|core| core.algorithm_loaded) {
+        Some(VerifyEffect::Algorithm)
+    } else if effects.host_sequence_ran {
+        Some(VerifyEffect::HostSequence)
+    } else if effects
+        .cores
+        .iter()
+        .any(|core| core.unrecorded_reset_possible)
+    {
+        None
+    } else {
+        Some(VerifyEffect::None)
+    }
+}
+
+// Warning of a verify effect
+// probe-rs resets and halts the core before it loads the algorithm
+fn verify_line(effect: Option<VerifyEffect>) -> Option<&'static str> {
+    match effect? {
+        VerifyEffect::None => None,
+        VerifyEffect::Algorithm => Some(VERIFY_RAN_WARNING),
+        VerifyEffect::HostSequence => Some(VERIFY_SEQUENCE_WARNING),
+    }
+}
+
+/// Reply to a loader verify, a mismatch is a result (target answered)
+///
+/// Nothing is written, so no bytes and no RTT block
+/// A failure is known only if the verify left the target as it was
+pub(crate) fn verify_reply(result: Result<(), FlashError>, effects: &TargetEffects) -> WorkerReply {
+    let effect = verify_effect(effects);
+    let line = verify_line(effect);
+    let outcome = match result {
+        Ok(()) => FlashOutcome::Verified,
+        Err(FlashError::Verify) => FlashOutcome::VerifyFailed,
+        Err(failure) => {
+            let code = WorkerErrorCode::FlashFailed;
+            let reply = match (line, effect) {
+                (Some(line), _) => {
+                    error_or_loss_then(code, &failure, &format!("; {line}"), Uncertain)
+                }
+                (None, Some(VerifyEffect::None)) => error_or_loss(code, &failure, Known),
+                // The engine error names the failed reset and halt
+                (None, _) => error_or_loss(code, &failure, Uncertain),
+            };
+            return match effect {
+                Some(effect) => with_verify_effect(reply, effect),
+                None => reply,
+            };
+        }
+    };
+    WorkerReply::FlashResult {
+        bytes_written: 0,
+        outcome,
+        restarted: false,
+        rtt_control_block: None,
+        warnings: line.map(str::to_owned).into_iter().collect(),
+        verify_effect: effect,
+    }
+}
+
+/// Set what a verify did on its result or error reply
+pub(crate) fn with_verify_effect(mut reply: WorkerReply, effect: VerifyEffect) -> WorkerReply {
+    if let WorkerReply::FlashResult { verify_effect, .. }
+    | WorkerReply::Error { verify_effect, .. } = &mut reply
+    {
+        *verify_effect = Some(effect);
+    }
+    reply
 }
 
 // Program error with flash unchanged, the core may still have run code
@@ -974,10 +1054,25 @@ pub(crate) fn image_loader(
     registry: &Registry,
     image: &ProgramImage<'_>,
 ) -> Result<LoadedImage, Box<WorkerReply>> {
+    image_loader_for(session, registry, image, false)
+}
+
+/// Loader of `image_loader`, for a verify when `verify` (texts differ)
+pub(crate) fn image_loader_for(
+    session: &mut Session,
+    registry: &Registry,
+    image: &ProgramImage<'_>,
+    verify: bool,
+) -> Result<LoadedImage, Box<WorkerReply>> {
     if !image.skip_sections.is_empty() && image.format != ImageFormat::Elf {
+        let text = if verify {
+            SKIP_SECTIONS_NEEDS_ELF_VERIFY
+        } else {
+            SKIP_SECTIONS_NEEDS_ELF
+        };
         return Err(Box::new(error_text(
             WorkerErrorCode::UnsupportedOperation,
-            SKIP_SECTIONS_NEEDS_ELF,
+            text,
             Known,
         )));
     }
@@ -1015,7 +1110,12 @@ pub(crate) fn image_loader(
         ImageFormat::Elf => {
             let bytes = elf_gate(path, session.target())?;
             rtt_block = elf_rtt_block(&bytes);
-            skipped = skipped_sections(&bytes, image.skip_sections);
+            let left = if verify {
+                "not compared"
+            } else {
+                "not written"
+            };
+            skipped = skipped_lines(&bytes, image.skip_sections, left);
             let options = ElfOptions {
                 skip_sections: image.skip_sections.to_vec(),
             };
@@ -1036,8 +1136,13 @@ pub(crate) fn image_loader(
 pub(crate) const SKIP_SECTIONS_NEEDS_ELF: &str =
     "skip_sections needs an ELF image, hex and raw images have no sections; nothing was erased";
 
-/// Line per section name asked to skip: not written, or not in the ELF
-pub(crate) fn skipped_sections(elf: &[u8], names: &[String]) -> Vec<String> {
+/// Refusal of `skip_sections` on a verify of an image with no sections
+pub(crate) const SKIP_SECTIONS_NEEDS_ELF_VERIFY: &str =
+    "skip_sections needs an ELF image, hex and raw images have no sections";
+
+/// Line per section name asked to skip: `left` (what was not done),
+/// or not in the ELF
+fn skipped_lines(elf: &[u8], names: &[String], left: &str) -> Vec<String> {
     if names.is_empty() {
         return Vec::new();
     }
@@ -1052,7 +1157,7 @@ pub(crate) fn skipped_sections(elf: &[u8], names: &[String]) -> Vec<String> {
         .iter()
         .map(|name| {
             if present.contains(name) {
-                format!("section {name} skipped, not written")
+                format!("section {name} skipped, {left}")
             } else {
                 format!("section {name} is not in the image, nothing skipped for it")
             }

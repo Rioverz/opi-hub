@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use opi_protocol::{
-    SemihostingExit, SemihostingReport, SemihostingStream, StopReason, WorkerCommand, WorkerReply,
-    WorkerRunState,
+    ImageFormat, RttReadBytes, RttScan, SemihostingExit, SemihostingReport, SemihostingStream,
+    StopReason, WorkerCommand, WorkerReply, WorkerRunState,
 };
-use opi_worker_runtime::WorkerAdapter;
+use opi_worker_runtime::{Running, WorkerAdapter};
 use probe_rs::architecture::arm::ap::CSW;
 use probe_rs::architecture::arm::dp::{DpAddress, DpRegisterAddress};
 use probe_rs::architecture::arm::memory::ArmMemoryInterface;
@@ -17,11 +17,14 @@ use probe_rs::architecture::arm::{
     ArmDebugInterface, ArmError, DapAccess, FullyQualifiedApAddress, SwdSequence, SwoAccess,
     SwoConfig,
 };
+use probe_rs::config::{DebugSequence, Target};
 use probe_rs::probe::fake_probe::FakeProbe;
 use probe_rs::probe::{BitSequence, DebugProbe, DebugProbeError, Probe, WireProtocol};
 use probe_rs::{MemoryInterface, Permissions};
 
 use crate::ProbeRsAdapter;
+use crate::algorithm_choice_tests::built_in;
+use crate::chip_erase_tests::HostFlash;
 
 // Debug registers the simulated core answers
 const BP_CTRL: u32 = 0xE000_2000;
@@ -706,12 +709,17 @@ impl ArmDebugInterface for BenchInterface<'_> {
 // Adapter attached to a board, its core halted or running freely
 //   option: semihosting asked at attach
 pub(crate) fn attached(option: bool, running: bool) -> (ProbeRsAdapter, Bench) {
+    attached_as(built_in("STM32F072RB"), option, running)
+}
+
+// As `attached`, the board described by this target
+fn attached_as(target: Target, option: bool, running: bool) -> (ProbeRsAdapter, Bench) {
     let bench = Bench(Arc::new(Mutex::new(Board::new())));
     let probe = Probe::from_specific_probe(Box::new(BenchProbe {
         probe: Box::new(FakeProbe::new()),
         bench: bench.clone(),
     }));
-    let session = probe.attach("STM32F072RB", Permissions::default()).unwrap();
+    let session = probe.attach(target, Permissions::default()).unwrap();
     let mut adapter = ProbeRsAdapter {
         session: Some(session),
         ..ProbeRsAdapter::default()
@@ -2011,4 +2019,263 @@ fn a_reset_after_a_moved_pc_serves_the_new_run() {
     let (_, reason, told) = drained(&mut adapter);
     assert_eq!(reason, Some(StopReason::Breakpoint));
     assert_eq!((told.calls, told.unsupported), (1, 0));
+}
+
+// Start of the bench's flash, its unwritten bytes read as zero
+const FLASH: u64 = 0x0800_0000;
+
+// Verify of these image bytes at base
+fn verify_at(
+    adapter: &mut ProbeRsAdapter,
+    running: &Running<'_>,
+    (bytes, format): (&[u8], ImageFormat),
+    base: Option<u64>,
+) -> WorkerReply {
+    let image = crate::test_support::temp_path("opi-verify-bench");
+    std::fs::write(&image, bytes).unwrap();
+    let command = WorkerCommand::FlashVerify {
+        image_path: image.to_str().unwrap().into(),
+        format,
+        base_address: base,
+        skip_sections: Vec::new(),
+    };
+    let reply = adapter.execute_running(command, running);
+    let _ = std::fs::remove_file(&image);
+    reply
+}
+
+// Read-back verify of four erased-as-zero bytes at the bench's flash
+fn verified_on_the_bench(adapter: &mut ProbeRsAdapter) -> Vec<String> {
+    let image = (&[0; 4][..], ImageFormat::Raw);
+    match verify_at(adapter, &Running::unwatched(), image, Some(FLASH)) {
+        WorkerReply::FlashResult {
+            outcome: opi_protocol::FlashOutcome::Verified,
+            warnings,
+            ..
+        } => warnings,
+        other => panic!("not verified: {other:?}"),
+    }
+}
+
+// A reset the core saw before a read-back verify is reported by the next
+// status, though the verify read the core state around it
+#[test]
+fn a_reset_seen_before_a_read_back_verify_is_reported_by_the_next_status() {
+    let (mut adapter, bench) = attached(false, true);
+    bench.board().was_reset = true;
+    let warnings = verified_on_the_bench(&mut adapter);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    match adapter.execute(WorkerCommand::Status) {
+        WorkerReply::Status { reset_seen, .. } => assert!(reset_seen),
+        other => panic!("no status: {other:?}"),
+    }
+}
+
+// Verifies that leave the target as it was
+#[derive(Debug, Clone, Copy)]
+enum Untouched {
+    OnlyRead,
+    Refused,
+    Cancelled,
+}
+
+impl Untouched {
+    const ALL: [Self; 3] = [Self::OnlyRead, Self::Refused, Self::Cancelled];
+
+    fn run(self, adapter: &mut ProbeRsAdapter) {
+        const RAM: u64 = 0x2000_0000;
+        let image = (&[0; 4][..], ImageFormat::Raw);
+        match self {
+            Self::OnlyRead => {
+                let warnings = verified_on_the_bench(adapter);
+                assert!(warnings.is_empty(), "{warnings:?}");
+            }
+            Self::Refused => {
+                let reply = verify_at(adapter, &Running::unwatched(), image, Some(RAM));
+                assert!(matches!(reply, WorkerReply::Error { .. }), "{reply:?}");
+            }
+            Self::Cancelled => {
+                let reply = Running::cancelled_flash(1, std::io::sink(), |running| {
+                    verify_at(adapter, running, image, Some(FLASH))
+                });
+                assert!(matches!(reply, WorkerReply::Cancelled { .. }), "{reply:?}");
+            }
+        }
+    }
+}
+
+// Control block with one up channel that holds these bytes
+fn rtt_block(board: &mut Board, bytes: &[u8]) -> u64 {
+    const RTT_BLOCK: u32 = 0x2000_2000;
+    const RING_BYTES: u32 = 64;
+    let ring = RTT_BLOCK + 0x100;
+    let written = u32::try_from(bytes.len()).unwrap();
+    board.poke(RTT_BLOCK, &probe_rs::rtt::Rtt::RTT_ID);
+    // One up and no down channel, then name, ring, size, write, read, flags
+    let header = [1, 0, 0, ring, RING_BYTES, written, 0, 0];
+    board.poke_words(RTT_BLOCK + 16, &header);
+    board.poke(ring, bytes);
+    RTT_BLOCK.into()
+}
+
+// A verify that only read, was refused or was cancelled keeps the RTT
+// handle, the reset seen before it and the run whose calls are served
+#[test]
+fn a_verify_that_left_the_target_alone_keeps_rtt_the_console_and_the_reset_seen() {
+    for case in Untouched::ALL {
+        let (mut adapter, bench) = loaded(|board| board.write0("text"));
+        let address = rtt_block(&mut bench.board(), b"rtt");
+        acked(&mut adapter, WorkerCommand::Run);
+        let (state, _, told) = drained(&mut adapter);
+        assert_eq!((state, told.calls), (WorkerRunState::Running, 1));
+        let scan = RttScan::Exact { address };
+        let attach = adapter.execute(WorkerCommand::RttAttach { scan });
+        assert!(
+            matches!(attach, WorkerReply::RttAttached { .. }),
+            "{attach:?}"
+        );
+        adapter.reset_latch.note(S_RESET_ST);
+
+        case.run(&mut adapter);
+
+        let read = adapter.execute(WorkerCommand::RttPoll {
+            channel: 0,
+            max_bytes: RttReadBytes::new(16).unwrap(),
+        });
+        match read {
+            WorkerReply::RttData { data, .. } => assert_eq!(data, b"rtt", "{case:?}"),
+            other => panic!("{case:?}: {other:?}"),
+        }
+        assert!(adapter.reset_latch.is_set(), "{case:?}");
+        bench.board().round();
+        let (state, _, told) = drained(&mut adapter);
+        assert_eq!(state, WorkerRunState::Running, "{case:?}");
+        assert_eq!(told.text, [stdout(b"text")], "{case:?}");
+    }
+}
+
+// A core halted on its program's exit is still told as that after a
+// verify that only read, was refused or was cancelled
+#[test]
+fn a_verify_that_left_the_target_alone_keeps_the_exit_told() {
+    for case in Untouched::ALL {
+        let (mut adapter, _bench) = loaded(|board| board.call(SYS_EXIT, APPLICATION_EXIT));
+        acked(&mut adapter, WorkerCommand::Run);
+        let exited = (WorkerRunState::Halted, Some(StopReason::SemihostingExit));
+        let (state, reason, _) = status(&mut adapter);
+        assert_eq!((state, reason), exited);
+        case.run(&mut adapter);
+        let (state, reason, _) = status(&mut adapter);
+        assert_eq!((state, reason), exited, "{case:?}");
+    }
+}
+
+// Board with this firmware on a chip that flashes with its own sequence,
+// so each verify runs that sequence
+fn loaded_with_own_flash(firmware: impl FnOnce(&mut Board)) -> (ProbeRsAdapter, Bench) {
+    let mut target = built_in("STM32F072RB");
+    target.debug_sequence = DebugSequence::Arm(Arc::new(HostFlash { chip_erase: false }));
+    let (adapter, bench) = attached_as(target, true, false);
+    firmware(&mut bench.board());
+    (adapter, bench)
+}
+
+// Verify of the bench's flash that ran the chip's flash sequence
+fn verified_by_the_sequence(adapter: &mut ProbeRsAdapter) {
+    let image = (&[0; 4][..], ImageFormat::Raw);
+    let reply = verify_at(adapter, &Running::unwatched(), image, Some(FLASH));
+    let effect = Some(opi_protocol::VerifyEffect::HostSequence);
+    assert_eq!(reply.verify_effect(), effect, "{reply:?}");
+}
+
+// A verify that ran code on the target ends the RTT handle and the run
+// whose calls are served, and forgets the reset seen before it
+#[test]
+fn a_verify_that_ran_code_ends_rtt_the_console_run_and_the_reset_seen() {
+    let (mut adapter, bench) = loaded_with_own_flash(|board| board.write0("text"));
+    let address = rtt_block(&mut bench.board(), b"rtt");
+    acked(&mut adapter, WorkerCommand::Run);
+    let (state, _, told) = drained(&mut adapter);
+    assert_eq!((state, told.calls), (WorkerRunState::Running, 1));
+    let scan = RttScan::Exact { address };
+    let attach = adapter.execute(WorkerCommand::RttAttach { scan });
+    assert!(
+        matches!(attach, WorkerReply::RttAttached { .. }),
+        "{attach:?}"
+    );
+    adapter.reset_latch.note(S_RESET_ST);
+
+    verified_by_the_sequence(&mut adapter);
+
+    assert!(!adapter.reset_latch.is_set());
+    let read = adapter.execute(WorkerCommand::RttPoll {
+        channel: 0,
+        max_bytes: RttReadBytes::new(16).unwrap(),
+    });
+    assert!(matches!(read, WorkerReply::Error { .. }), "{read:?}");
+    bench.board().round();
+    let (_, _, told) = drained(&mut adapter);
+    assert_eq!(told.calls, 0, "{told:?}");
+}
+
+// A core halted on its program's exit is no longer told as that after a
+// verify that ran code
+#[test]
+fn a_verify_that_ran_code_ends_the_exit_told() {
+    let (mut adapter, _bench) =
+        loaded_with_own_flash(|board| board.call(SYS_EXIT, APPLICATION_EXIT));
+    acked(&mut adapter, WorkerCommand::Run);
+    let (_, reason, _) = status(&mut adapter);
+    assert_eq!(reason, Some(StopReason::SemihostingExit));
+    verified_by_the_sequence(&mut adapter);
+    let (_, reason, _) = status(&mut adapter);
+    assert_ne!(reason, Some(StopReason::SemihostingExit));
+}
+
+// PC written, then a verify by the flash algorithm: a reset from outside
+// that brings the core onto a call is new, so the next run answers the call
+#[test]
+fn a_verify_that_ran_code_ends_the_mark_of_a_written_pc() {
+    let mut target = built_in("STM32F072RB");
+    for algorithm in &mut target.flash_algorithms {
+        algorithm.pc_verify = Some(0x20);
+    }
+    let (mut adapter, bench) = attached_as(target, true, false);
+    bench.board().write0("text");
+    written(&mut adapter, "PC", RESET_PC);
+    let image = (&[0; 4][..], ImageFormat::Raw);
+    let reply = verify_at(&mut adapter, &Running::unwatched(), image, Some(FLASH));
+    let effect = Some(opi_protocol::VerifyEffect::Algorithm);
+    assert_eq!(reply.verify_effect(), effect, "{reply:?}");
+
+    bench.board().reset();
+    stopped_unanswered(&mut adapter, &bench, 0);
+    acked(&mut adapter, WorkerCommand::Run);
+    answered_once(&mut adapter, RUNNING);
+}
+
+// An image that holds no bytes is refused, as nothing would be compared
+#[test]
+fn a_verify_of_an_image_without_bytes_is_refused() {
+    use opi_protocol::{TargetStateKnowledge, VerifyEffect, WorkerErrorCode};
+    const END_RECORD: &[u8] = b":00000001FF\n";
+    for (image, base) in [
+        ((&[][..], ImageFormat::Raw), Some(FLASH)),
+        ((END_RECORD, ImageFormat::Hex), None),
+    ] {
+        let (mut adapter, _bench) = attached(false, true);
+        let reply = verify_at(&mut adapter, &Running::unwatched(), image, base);
+        assert_eq!(reply.verify_effect(), Some(VerifyEffect::None), "{reply:?}");
+        match reply {
+            WorkerReply::Error {
+                code,
+                target_state_uncertain,
+                ..
+            } => {
+                assert_eq!(code, WorkerErrorCode::InvalidImageEncoding);
+                assert_eq!(target_state_uncertain, TargetStateKnowledge::Known);
+            }
+            other => panic!("not refused: {other:?}"),
+        }
+    }
 }

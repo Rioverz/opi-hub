@@ -231,6 +231,19 @@ pub enum WorkerCommand {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         chip_erase: bool,
     },
+    /// Compare flash with the image (no erase, no write)
+    ///
+    /// May load the flash algorithm, which resets and halts the core first
+    FlashVerify {
+        /// Absolute path of a file the hub wrote (the worker never deletes it)
+        image_path: String,
+        format: ImageFormat,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_address: Option<u64>,
+        /// ELF sections left out (probe-rs `skip_sections`)
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skip_sections: Vec<String>,
+    },
     FlashErase {
         region: FlashRegion,
         authorize_destructive: bool,
@@ -328,6 +341,7 @@ impl WorkerCommand {
             Self::WatchpointSet { .. } => "WatchpointSet",
             Self::WatchpointClear { .. } => "WatchpointClear",
             Self::FlashProgram { .. } => "FlashProgram",
+            Self::FlashVerify { .. } => "FlashVerify",
             Self::FlashErase { .. } => "FlashErase",
             Self::FlashEraseRange { .. } => "FlashEraseRange",
             Self::Cancel { .. } => "Cancel",
@@ -361,9 +375,10 @@ impl WorkerCommand {
     /// Only kind that sends `FlashProgress` before its final reply
     pub fn is_flash(&self) -> bool {
         match self {
-            Self::FlashProgram { .. } | Self::FlashErase { .. } | Self::FlashEraseRange { .. } => {
-                true
-            }
+            Self::FlashProgram { .. }
+            | Self::FlashVerify { .. }
+            | Self::FlashErase { .. }
+            | Self::FlashEraseRange { .. } => true,
             Self::Hello { .. }
             | Self::Attach { .. }
             | Self::Detach
@@ -401,6 +416,7 @@ impl WorkerCommand {
     pub fn stops_on_cancel(&self) -> bool {
         match self {
             Self::FlashProgram { .. }
+            | Self::FlashVerify { .. }
             | Self::FlashErase { .. }
             | Self::FlashEraseRange { .. }
             | Self::ReadMemory { .. }
@@ -445,7 +461,9 @@ impl WorkerCommand {
             | Self::FlashProgram { .. }
             | Self::FlashErase { .. }
             | Self::FlashEraseRange { .. } => true,
-            Self::Hello { .. }
+            // A verify ends it after, see `WorkerReply::verify_kept`
+            Self::FlashVerify { .. }
+            | Self::Hello { .. }
             | Self::Halt { .. }
             | Self::Run
             | Self::Step
@@ -692,6 +710,9 @@ pub enum WorkerReply {
         /// or of an erase that could not keep the core
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         warnings: Vec<String>,
+        /// What a verify did to the target (set on every verify reply)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        verify_effect: Option<VerifyEffect>,
     },
     /// Final reply of target command stopped at its safe point
     ///
@@ -716,6 +737,9 @@ pub enum WorkerReply {
         /// probe-rs started no step that may change flash (absent: it may have)
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         flash_unchanged: bool,
+        /// What a verify did to the target (set on every verify reply)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        verify_effect: Option<VerifyEffect>,
     },
     /// Target probe-rs detected and the wire protocol used (session dropped)
     Detected {
@@ -804,6 +828,31 @@ impl WorkerReply {
         }
     }
 
+    /// What a verify reply says the verify did, None when it does not say
+    pub fn verify_effect(&self) -> Option<VerifyEffect> {
+        match self {
+            Self::FlashResult { verify_effect, .. } | Self::Error { verify_effect, .. } => {
+                *verify_effect
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether a verify reply says it left the target as it was
+    ///
+    /// A reply that does not say counts as changed (the safe side)
+    pub fn verify_kept(&self) -> bool {
+        self.verify_effect() == Some(VerifyEffect::None)
+    }
+
+    /// Whether a verify with this reply may have changed the core
+    ///
+    /// A stop at the safe point ran nothing, any other reply that does
+    /// not say it kept the target may have
+    pub fn verify_touched(&self) -> bool {
+        !matches!(self, Self::Cancelled { .. }) && !self.verify_kept()
+    }
+
     /// Erase answer: nothing written, no reset, with its warning lines
     pub fn erased(warnings: Vec<String>) -> Self {
         Self::FlashResult {
@@ -812,6 +861,7 @@ impl WorkerReply {
             restarted: false,
             rtt_control_block: None,
             warnings,
+            verify_effect: None,
         }
     }
 
@@ -885,6 +935,18 @@ pub enum FlashStage {
     Erase,
     Program,
     Verify,
+}
+
+/// What a verify did to the target, worker to hub only
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerifyEffect {
+    /// Left the target as it was
+    None,
+    /// Loaded a flash algorithm into target RAM and ran it
+    Algorithm,
+    /// Ran the target's host flash sequence
+    HostSequence,
 }
 
 /// How a flash ended (frozen client words)

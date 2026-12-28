@@ -265,6 +265,7 @@ fn not_found(searched: u64, list: &[RamRegion]) -> WorkerError {
         ),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }
 }
 
@@ -280,11 +281,13 @@ fn with_stale_hint(error: WorkerError) -> WorkerError {
             message,
             target_state_uncertain,
             flash_unchanged,
+            verify_effect,
         } => WorkerError::Typed {
             code,
             message: format!("{message}; {STALE_BLOCK_HINT}"),
             target_state_uncertain,
             flash_unchanged,
+            verify_effect,
         },
         other => other,
     }
@@ -303,5 +306,6 @@ fn ambiguous(found: &BTreeMap<u64, RttFound>) -> WorkerError {
         ),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }
 }

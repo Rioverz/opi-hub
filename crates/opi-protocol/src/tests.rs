@@ -103,7 +103,7 @@ fn method_variants_are_exactly_the_contract_methods() {
     for name in ["", "hub", "HubStatus", "hub.status "] {
         assert_eq!(Method::from_name(name), None, "{name:?}");
     }
-    assert_eq!(TARGET_OPERATION_ROUTES.len(), 19);
+    assert_eq!(TARGET_OPERATION_ROUTES.len(), 20);
     assert_eq!(Method::RttWrite.route(), Some("rtt_write"));
 }
 
@@ -423,6 +423,7 @@ fn honours_start_within_holds_exactly_the_changing_and_debug_methods() {
             || [
                 "session.detach",
                 "flash.program",
+                "flash.verify",
                 "flash.erase",
                 "rtt.write",
             ]
@@ -478,7 +479,10 @@ fn the_flash_budget_terms_give_the_flash_call_bound() {
                 bound.is_some_and(|bound| bound.restarts_on_progress),
                 "{method:?}"
             );
-            let flash = matches!(method, Method::FlashProgram | Method::FlashErase);
+            let flash = matches!(
+                method,
+                Method::FlashProgram | Method::FlashVerify | Method::FlashErase
+            );
             assert_eq!(budget.flash.is_some(), flash, "{method:?}");
             for step in RELATION_STEPS {
                 assert_eq!(
@@ -1534,6 +1538,7 @@ fn typed_error_replies_round_trip_and_reject_what_the_contract_does_not_list() {
                 message: "child exited during program".into(),
                 target_state_uncertain: TargetStateKnowledge::Uncertain,
                 flash_unchanged: false,
+                verify_effect: None,
             },
         ),
         (
@@ -1892,6 +1897,7 @@ fn a_flash_result_says_whether_the_core_restarted() {
             restarted: true,
             rtt_control_block: Some(0x2000_0000),
             warnings: Vec::new(),
+            verify_effect: None,
         }
     );
     assert_eq!(serde_json::to_value(&reply).unwrap(), fixture);
@@ -2184,6 +2190,7 @@ fn the_calls_table_holds_every_typed_method_in_table_order() {
             Method::DebugLoadDebugInfo,
             Method::DebugStackTrace,
             Method::FlashProgram,
+            Method::FlashVerify,
             Method::FlashErase,
             Method::GdbInfo,
             Method::RttSubscribe,
@@ -2215,6 +2222,10 @@ fn the_calls_table_holds_every_typed_method_in_table_order() {
     assert_eq!(method.name(), "debug.load_debug_info");
     assert_eq!(params, std::any::TypeId::of::<DebugLoadDebugInfoParams>());
     assert_eq!(result, std::any::TypeId::of::<DebugLoadDebugInfoResult>());
+    let (method, params, result) = call_types::<FlashVerify>();
+    assert_eq!(method.name(), "flash.verify");
+    assert_eq!(params, std::any::TypeId::of::<FlashVerifyParams>());
+    assert_eq!(result, std::any::TypeId::of::<FlashResult>());
     let (method, params, result) = call_types::<GdbInfo>();
     assert_eq!(method.name(), "gdb.info");
     assert_eq!(params, std::any::TypeId::of::<GdbInfoParams>());
@@ -4887,7 +4898,7 @@ fn every_method_has_its_call_bound_formula() {
             | Method::DebugSetWatchpoint
             | Method::DebugClearWatchpoint => fixed(core + recovery + margin),
             // Method only, so client no-step idle
-            Method::FlashProgram | Method::FlashErase => Some(CallBound {
+            Method::FlashProgram | Method::FlashVerify | Method::FlashErase => Some(CallBound {
                 limit: crate::bounds::NO_STEP_FLASH_IDLE + d + recovery + margin,
                 restarts_on_progress: true,
             }),
@@ -5335,7 +5346,7 @@ fn an_rtt_scan_range_is_not_empty_and_at_most_the_scan_cap() {
 // Every command checked from its fixture
 #[test]
 fn only_commands_that_may_restart_the_target_end_the_rtt_handle() {
-    const COMMANDS: usize = 30;
+    const COMMANDS: usize = 31;
     // Place of each command and whether it ends the handle
     let ends = |command: &WorkerCommand| -> (usize, bool) {
         match command {
@@ -5369,6 +5380,7 @@ fn only_commands_that_may_restart_the_target_end_the_rtt_handle() {
             WorkerCommand::FlashEraseRange { .. } => (27, true),
             WorkerCommand::LoadDebugInfo { .. } => (28, false),
             WorkerCommand::StackTrace { .. } => (29, false),
+            WorkerCommand::FlashVerify { .. } => (30, false),
         }
     };
     let mut seen = [false; COMMANDS];
@@ -5386,7 +5398,7 @@ fn only_commands_that_may_restart_the_target_end_the_rtt_handle() {
 // Every command checked from its fixture
 #[test]
 fn every_worker_command_is_named_by_its_variant() {
-    const COMMANDS: usize = 30;
+    const COMMANDS: usize = 31;
     // Place and variant name of each command
     let named = |command: &WorkerCommand| -> (usize, &'static str) {
         match command {
@@ -5420,6 +5432,7 @@ fn every_worker_command_is_named_by_its_variant() {
             WorkerCommand::FlashEraseRange { .. } => (27, "FlashEraseRange"),
             WorkerCommand::LoadDebugInfo { .. } => (28, "LoadDebugInfo"),
             WorkerCommand::StackTrace { .. } => (29, "StackTrace"),
+            WorkerCommand::FlashVerify { .. } => (30, "FlashVerify"),
         }
     };
     let mut seen = [false; COMMANDS];
@@ -6130,7 +6143,11 @@ fn the_flash_call_bound_follows_the_session_step() {
     assert_eq!(none.limit, crate::bounds::NO_STEP_FLASH_IDLE + rest);
     assert_eq!(none.limit, Duration::from_millis(142_070));
     assert!(none.restarts_on_progress);
-    for method in [Method::FlashProgram, Method::FlashErase] {
+    for method in [
+        Method::FlashProgram,
+        Method::FlashVerify,
+        Method::FlashErase,
+    ] {
         assert_eq!(bounds.call_bound(method), Some(none), "{method:?}");
     }
     assert!(stepped.limit > none.limit);
@@ -6446,6 +6463,7 @@ fn every_command_takes_its_class_value_under_frozen_and_each_driver() {
         | WorkerCommand::RttPoll { .. }
         | WorkerCommand::RttWrite { .. } => DeadlineClass::Short,
         WorkerCommand::FlashProgram { .. }
+        | WorkerCommand::FlashVerify { .. }
         | WorkerCommand::FlashErase { .. }
         | WorkerCommand::FlashEraseRange { .. } => DeadlineClass::Flash,
     };
@@ -6666,7 +6684,7 @@ fn the_call_margin_is_the_longest_non_flash_class_plus_the_slack() {
 }
 
 // Methods that take the display label, by contract name
-const LABELLED_METHODS: [&str; 24] = [
+const LABELLED_METHODS: [&str; 25] = [
     "session.attach",
     "session.detach",
     "session.acquire_control",
@@ -6686,6 +6704,7 @@ const LABELLED_METHODS: [&str; 24] = [
     "debug.load_debug_info",
     "debug.stack_trace",
     "flash.program",
+    "flash.verify",
     "flash.erase",
     "rtt.write",
     "upload.create",

@@ -93,6 +93,7 @@ fn a_write_fault_is_its_own_error_only_for_write_memory() {
             message: "m".into(),
             target_state_uncertain: TargetStateKnowledge::Known,
             flash_unchanged: false,
+            verify_effect: None,
         };
         assert!(matches!(
             reply_result(envelope(typed), memory),
@@ -115,6 +116,7 @@ fn an_error_reply_keeps_the_workers_flash_unchanged() {
             message: "m".into(),
             target_state_uncertain: TargetStateKnowledge::Uncertain,
             flash_unchanged,
+            verify_effect: None,
         };
         let envelope = ReplyEnvelope {
             version: WORKER_IPC_VERSION,
@@ -129,6 +131,7 @@ fn an_error_reply_keeps_the_workers_flash_unchanged() {
                 message: "m".into(),
                 target_state_uncertain: TargetStateKnowledge::Uncertain,
                 flash_unchanged,
+                verify_effect: None,
             })
         );
     }
@@ -171,6 +174,7 @@ fn a_read_fault_is_its_own_error_only_for_read_memory() {
         message: long.clone(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     };
     let Err(WorkerError::Typed { message: cut, .. }) =
         reply_result(envelope(typed.clone()), MemoryKind::Other)
@@ -252,6 +256,7 @@ fn a_refusal_text_over_the_bound_is_cut_and_marked() {
         message: message.into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     };
     let fault = |message: &str| WorkerReply::WriteFault {
         code: WorkerErrorCode::AccessFault,
@@ -330,20 +335,21 @@ fn progress_is_read_past_for_a_flash_and_malformed_for_anything_else() {
         restarted: false,
         rtt_control_block: None,
         warnings: Vec::new(),
+        verify_effect: None,
     });
     assert_eq!(final_reply(&erase, result.clone()).unwrap(), Some(result));
 }
 
-// Hello at IPC 24 refused
+// Hello at IPC 25 refused
 #[test]
-fn a_hello_answered_at_the_previous_ipc_version_24_is_refused() {
-    assert_eq!(WORKER_IPC_VERSION, 25);
+fn a_hello_answered_at_the_previous_ipc_version_25_is_refused() {
+    assert_eq!(WORKER_IPC_VERSION, 26);
     let mut ready: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../contracts/fixtures/worker_reply_ready.json"
     ))
     .unwrap();
     assert!(reply_envelope(&ready.to_string()).is_ok(), "{ready}");
-    ready["version"] = 24.into();
+    ready["version"] = 25.into();
     assert!(
         matches!(
             reply_envelope(&ready.to_string()),
@@ -510,6 +516,7 @@ fn timing_lines_carry_every_field_and_the_outcome() {
         message: "secret".to_owned(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     });
     assert_eq!(
         typed,
@@ -520,6 +527,7 @@ fn timing_lines_carry_every_field_and_the_outcome() {
         message: "secret".to_owned(),
         target_state_uncertain: TargetStateKnowledge::Uncertain,
         flash_unchanged: false,
+        verify_effect: None,
     });
     assert_eq!(
         uncertain,
@@ -1132,6 +1140,7 @@ fn no_cancel_line_is_written_without_the_watchs_yes() {
         restarted: false,
         rtt_control_block: None,
         warnings: Vec::new(),
+        verify_effect: None,
     };
     let halt = WorkerCommand::Halt { timeout_ms: 100 };
     let acked = WorkerReply::Ack {
@@ -2479,6 +2488,7 @@ fn an_open_that_finds_no_target_keeps_the_killed_in_use_mark() {
                 message: "no target".to_owned(),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             },
         ),
         (
@@ -2488,6 +2498,7 @@ fn an_open_that_finds_no_target_keeps_the_killed_in_use_mark() {
                 message: "interface is held".to_owned(),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             },
         ),
         ("cancel", WorkerError::Cancelled),
@@ -2721,6 +2732,7 @@ fn a_restart_after_a_typed_error_keeps_its_cause_word() {
             message: "secret".to_owned(),
             target_state_uncertain: TargetStateKnowledge::Uncertain,
             flash_unchanged: false,
+            verify_effect: None,
         },
         Duration::from_micros(200),
         &spawn,

@@ -2,11 +2,11 @@
 use std::ops::Range;
 
 use opi_protocol::TargetStateKnowledge::Known;
-use opi_protocol::{FlashRange, ResetAfterProgram, WorkerErrorCode, WorkerReply};
+use opi_protocol::{FlashRange, ResetAfterProgram, VerifyEffect, WorkerErrorCode, WorkerReply};
 use opi_worker_runtime::Running;
 use probe_rs::config::Registry;
 use probe_rs::flashing::{EraseOptions, FlashProgress, erase_all_reporting, erase_with_options};
-use probe_rs::{CoreStatus, Session};
+use probe_rs::{CoreStatus, Session, Target};
 use probe_rs_debug::{DebugError, SteppingMode};
 
 use crate::adapter::{PreviousBlock, reset_after_program, send};
@@ -18,12 +18,12 @@ use crate::failure::{CoreCall, chain_message, classify_call, error, error_text};
 use crate::flash::{
     FullErase, LoadedImage, OutsideMain, ProgramFlags, ProgramImage, RESTORE_NEEDS_SECTOR_ERASE,
     chip_erase_lines, chunk_warnings, erase_all_kept, erase_kept, erase_range_of, erase_ranges,
-    erases_sectors, host_algorithm_refusal, image_loader, no_algorithm_refusal, outside_main,
-    program_reply, sectors_of, skips_erase,
+    erases_sectors, host_algorithm_refusal, image_loader, image_loader_for, no_algorithm_refusal,
+    outside_main, program_reply, sectors_of, skips_erase, verify_reply, with_verify_effect,
 };
 use crate::gdb_description::{build_target_description, gdb_memory_map};
 use crate::probe_time::probed;
-use crate::progress::reporting_options;
+use crate::progress::{reporting_options, verify_reporting};
 use crate::semihosting::Console;
 
 #[allow(
@@ -57,32 +57,8 @@ pub(crate) fn flash_program(
         .map(|(address, bytes)| address..address + bytes.len() as u64)
         .collect();
     let target = session.target();
-    match outside_main(
-        chunks.iter().cloned(),
-        &target.memory_map,
-        &target.flash_algorithms,
-    ) {
-        Some(OutsideMain::Outside { range, place }) => {
-            return error_text(
-                WorkerErrorCode::UnsupportedFlashRegion,
-                format!(
-                    "image bytes {:#010x}..{:#010x} are outside main flash ({place})",
-                    range.start, range.end
-                ),
-                Known,
-            );
-        }
-        Some(OutsideMain::NoAlgorithm { range, place }) => {
-            return error_text(
-                WorkerErrorCode::UnsupportedFlashRegion,
-                format!(
-                    "image bytes {:#010x}..{:#010x} are in {place}, which no flash algorithm covers",
-                    range.start, range.end
-                ),
-                Known,
-            );
-        }
-        None => {}
+    if let Some(refused) = outside_main_refusal(&chunks, target) {
+        return refused;
     }
     let code = WorkerErrorCode::FlashFailed;
     if let Some(refused) = no_algorithm_refusal(target, &chunks, code, user_file) {
@@ -131,6 +107,95 @@ pub(crate) fn flash_program(
         &effects,
         session.target(),
     ));
+    attach_chunk_warnings(&mut reply, lines);
+    reply
+}
+
+// Refusal of image bytes outside main flash or any flash algorithm
+fn outside_main_refusal(chunks: &[Range<u64>], target: &Target) -> Option<WorkerReply> {
+    let (range, text) = match outside_main(
+        chunks.iter().cloned(),
+        &target.memory_map,
+        &target.flash_algorithms,
+    )? {
+        OutsideMain::Outside { range, place } => (range, format!("outside main flash ({place})")),
+        OutsideMain::NoAlgorithm { range, place } => (
+            range,
+            format!("in {place}, which no flash algorithm covers"),
+        ),
+    };
+    Some(error_text(
+        WorkerErrorCode::UnsupportedFlashRegion,
+        format!(
+            "image bytes {:#010x}..{:#010x} are {text}",
+            range.start, range.end
+        ),
+        Known,
+    ))
+}
+
+/// Compare flash with the image, nothing erased or written
+///
+/// probe-rs loads the flash algorithm only when its compare needs it
+/// Its report says what ran, a reply before the engine says nothing ran
+/// `latch` keeps a core 0 reset seen before the verify, as a status does
+pub(crate) fn flash_verify(
+    session: &mut Session,
+    registry: &Registry,
+    latch: &mut ResetLatch,
+    running: &Running<'_>,
+    image: &ProgramImage<'_>,
+) -> WorkerReply {
+    let untouched = |reply| with_verify_effect(reply, VerifyEffect::None);
+    let LoadedImage {
+        loader, skipped, ..
+    } = match image_loader_for(session, registry, image, true) {
+        Ok(loaded) => loaded,
+        Err(refused)
+            if matches!(
+                *refused,
+                WorkerReply::Error {
+                    target_state_uncertain: Known,
+                    ..
+                }
+            ) =>
+        {
+            return untouched(*refused);
+        }
+        // An Uncertain refusal has no effect, so the hub counts it as ran
+        Err(refused) => return *refused,
+    };
+    let chunks: Vec<_> = loader
+        .data()
+        .map(|(address, bytes)| address..address + bytes.len() as u64)
+        .collect();
+    // probe-rs would answer success with nothing compared
+    if chunks.is_empty() {
+        return untouched(error_text(
+            WorkerErrorCode::InvalidImageEncoding,
+            "the image holds no data, so there is nothing to compare".to_owned(),
+            Known,
+        ));
+    }
+    let target = session.target();
+    if let Some(refused) = outside_main_refusal(&chunks, target) {
+        return untouched(refused);
+    }
+    let mut lines = chunk_warnings(&chunks, &target.memory_map);
+    lines.extend(skipped);
+    // Safe point (nothing run on the target before it)
+    if let Some(stopped) = running.safe_point() {
+        return stopped;
+    }
+    // A reset the verify makes would clear the bit before a status reads it
+    probed(|| {
+        if let Ok(mut core) = session.core(0) {
+            let _ = note_core_reset(&mut core, latch);
+        }
+    });
+    let mut progress = verify_reporting(|report| send(running, report));
+    let (result, effects) = probed(|| loader.verify_reporting(session, &mut progress));
+    let mut reply = verify_reply(result, &effects);
     attach_chunk_warnings(&mut reply, lines);
     reply
 }

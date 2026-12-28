@@ -549,7 +549,7 @@
       },
       "InFlightOperation": {
         "additionalProperties": false,
-        "description": "The command the worker runs at the seize, whoever issued it. It keeps running, and until it replies the new controller's commands are refused with -32012 operation_in_flight. An opi-hub stop may still cancel a flash before its safe point. Watch session.operation for its result or cancelled event. kind is the method name; the kind at the top level and in origin is an owner kind. Absent when no command runs. A debug.* command, session.detach, flash.program, flash.erase or rtt.write request whose start_within_ms passed before the hub started it is refused -32012 operation_in_flight too, never started.",
+        "description": "The command the worker runs at the seize, whoever issued it. It keeps running, and until it replies the new controller's commands are refused with -32012 operation_in_flight. An opi-hub stop may still cancel a flash before its safe point. Watch session.operation for its result or cancelled event. kind is the method name; the kind at the top level and in origin is an owner kind. Absent when no command runs. A debug.* command, session.detach, flash.program, flash.verify, flash.erase or rtt.write request whose start_within_ms passed before the hub started it is refused -32012 operation_in_flight too, never started.",
         "properties": {
           "kind": {
             "type": "string"
@@ -686,7 +686,7 @@
         "type": "object"
       },
       "MethodBudget": {
-        "description": "one method by its wire name. budget_ms absent is a method opi-hub leaves unbounded; flash is present only for flash.program and flash.erase",
+        "description": "one method by its wire name. budget_ms absent is a method opi-hub leaves unbounded; flash is present only for flash.program, flash.erase and flash.verify",
         "properties": {
           "budget_ms": {
             "minimum": 0,
@@ -4480,6 +4480,163 @@
         }
       },
       "summary": "Program an ELF/HEX/raw image through probe-rs. Raw requires an explicit base address. Emits flash.progress; returns the final result. A program erases every flash sector the image touches, whole, and then writes the image. Bytes in those sectors that the image does not cover read as erased afterwards, so settings, a bootloader or other data that share a sector with the image are erased with it. With restore_unwritten true (probe-rs's --restore-unwritten) those bytes are read first and written back after the erase; a sector whose old bytes cannot be read then fails the program. The kept bytes live only in host memory between the erase and the write: a program that fails after its erase starts loses them, and a retry does not bring them back. They are read with the core running, so firmware that writes flash meanwhile can lose that write; halt the core first. A target whose flash erases only the whole chip refuses restore_unwritten true -32012 (data.code unsupported_operation) before anything is erased. A restore_unwritten that is not a boolean or null is refused -32602 (null reads as false). preverify, disable_double_buffering and skip_sections are probe-rs's options of those names. With preverify true each sector is compared with the image first and one that matches is not erased or written; the compare reports flash.progress stage compare, and bytes_written still counts the whole image. skip_sections names ELF sections not to write; the result's warnings say what became of each name, and a hex or raw image is refused -32012 (data.code unsupported_operation) before anything is erased. With chip_erase true (probe-rs's --chip-erase) the whole chip is erased first, flash the image does not touch included; where a flash algorithm the image needs has no chip erase, only the sectors the image touches are erased and the result's warnings say so. It needs the erase_token of a flash.erase with erase_all, or opi-hub refuses it; no other program takes one. chip_erase true with restore_unwritten or preverify true is refused -32602. A program that finished (and verified, when asked) resets the core and leaves it running, or with reset halt leaves it halted at the reset vector. An ELF image whose header (class, encoding, machine) is not one any of the session's core types runs, or whose Arm build attributes name an architecture the session's core cannot run, is refused -32019 before any erase. A session whose status has no flash_step_ms is refused -32021 (data.code no_flash_step) before the worker is asked. One request message is at most 16 MiB (16777216 bytes); base64 grows bytes by 4/3, so image holds about 12 MiB. A larger file goes in pieces as an upload (upload.create). Give exactly one of image and upload: upload names an upload of this connection that holds the whole file, else -32602. The upload stays after the call, so a resend with accept_failed_checks names it again. A session target from a user target file that fails a static check is refused -32019 (data.code user_file_check_failed, data.checks every failing check, data.check the first) unless accept_failed_checks names the target and every failing check; the acceptance holds for this request only."
+    },
+    {
+      "errors": [
+        {
+          "code": -32602,
+          "message": "Invalid method parameters."
+        },
+        {
+          "code": -32012,
+          "message": "The operation is invalid in the current session state."
+        },
+        {
+          "code": -32011,
+          "message": "The control lease is not held by this client."
+        },
+        {
+          "code": -32010,
+          "message": "The probe transport dropped."
+        },
+        {
+          "code": -32017,
+          "message": "Debug-link recovery is in progress."
+        },
+        {
+          "code": -32016,
+          "message": "The call may have affected the target; the outcome is unverified."
+        },
+        {
+          "code": -32022,
+          "message": "The operation was cancelled."
+        },
+        {
+          "code": -32023,
+          "message": "The operation exceeded its deadline."
+        },
+        {
+          "code": -32024,
+          "message": "Too many calls with a start deadline wait for the session's running command."
+        },
+        {
+          "code": -32025,
+          "message": "The supervised worker crashed; session was rebuilt."
+        },
+        {
+          "code": -32029,
+          "message": "The target is locked; it refuses debug access."
+        },
+        {
+          "code": -32030,
+          "message": "The target refused the memory or register access."
+        },
+        {
+          "code": -32031,
+          "message": "No free hardware breakpoint or watchpoint unit."
+        },
+        {
+          "code": -32019,
+          "message": "A destructive flash op was refused by policy."
+        },
+        {
+          "code": -32021,
+          "message": "The requested capability is unavailable on this target/probe."
+        }
+      ],
+      "name": "flash.verify",
+      "params": [
+        {
+          "name": "params",
+          "required": true,
+          "schema": {
+            "additionalProperties": false,
+            "properties": {
+              "accept_failed_checks": {
+                "additionalProperties": false,
+                "properties": {
+                  "checks": {
+                    "items": {
+                      "enum": [
+                        "algorithm_outside_ram",
+                        "regions_overlap",
+                        "sectors_do_not_tile"
+                      ],
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "target",
+                  "checks"
+                ],
+                "type": "object"
+              },
+              "base_address": {
+                "oneOf": [
+                  {
+                    "description": "byte address",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "client_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "format": {
+                "enum": [
+                  "elf",
+                  "hex",
+                  "raw"
+                ],
+                "type": "string"
+              },
+              "image": {
+                "contentEncoding": "base64",
+                "description": "base64-encoded bytes",
+                "type": "string"
+              },
+              "session_id": {
+                "$ref": "#/components/schemas/SessionId"
+              },
+              "skip_sections": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "upload": {
+                "description": "upload_id from upload.create on this connection",
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "session_id",
+              "format"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/FlashResult"
+        }
+      },
+      "summary": "Compare flash with an ELF/HEX/raw image through probe-rs; nothing is erased or written. Raw requires an explicit base address. Emits flash.progress with stage verify; returns the final result with outcome verified or verify_failed (a mismatch is a result, not an error) and bytes_written 0. A probe-rs failure during the compare, after a verify that only read, is flash_failed with probe-rs's message and the target state known; a lost probe is a loss as for any command. probe-rs loads the target's flash algorithm only when its compare needs it. The load resets and halts the core and overwrites target RAM, so run debug.reset before debug.run; the result's warnings then hold a line that starts \"verify loaded the flash algorithm\". On a target that flashes with its own sequence, probe-rs runs that sequence instead and the line starts \"verify ran the target's flash sequence\". If a verify fails after it loaded the flash algorithm or ran a flash sequence, the error carries the same line and the target state is uncertain (the core may still be running that code), so use debug.reset, not debug.run. Otherwise probe-rs only reads flash through the core, and then the verify leaves the core as it was. On some NXP MCX A parts that compare also runs a flash controller command, even while the firmware runs, and no warning says so. On a target that flashes with its own sequence (such as GD32H7), a verify compares whole flash pages, so bytes in those pages that the image does not cover must be erased, or the outcome is verify_failed. A verify that is refused or cancelled leaves the core, RTT and the semihosting console as they were. A verify may have run code on the target when it loaded the flash algorithm, ran a flash sequence or failed in the reset and halt for the flash algorithm, or when it ended with no clear answer from the worker: a timeout, an abort, a lost worker or a malformed reply. These last four are the hub's own errors, not flash_failed. A verify of this kind that ends in an error leaves the target state uncertain. Only such a verify ends an attached RTT handle, the semihosting run and exit. The RTT block of the last ELF programmed stays. A verify never sets or clears the flash-uncertain mark and writes no flash record. skip_sections names ELF sections to skip, as in flash.program. The target checks are a program's: the session's target must be exact, and a target user file that fails a check needs accept_failed_checks; no erase_token is taken. A param of flash.program that a verify does not take (verify, restore_unwritten, preverify, disable_double_buffering, reset, chip_erase, erase_token) is refused -32602. An image with no data is refused with invalid_image_encoding. An image with bytes outside main flash is refused as flash.program refuses it. A session whose status has no flash_step_ms is refused -32021 (data.code no_flash_step), as flash.program. One request message is at most 16 MiB (16777216 bytes); base64 grows bytes by 4/3, so image holds about 12 MiB. A larger file goes in pieces as an upload (upload.create). Give exactly one of image and upload: upload names an upload of this connection that holds the whole file, else -32602. The upload stays after the call. A session target from a user target file that fails a static check is refused -32019 (data.code user_file_check_failed, data.checks every failing check, data.check the first) unless accept_failed_checks names the target and every failing check; the acceptance holds for this request only."
     },
     {
       "errors": [
@@ -12745,5 +12902,5 @@
       "message": "Internal JSON-RPC error."
     }
   ],
-  "x-worker-ipc-version": 25
+  "x-worker-ipc-version": 26
 }

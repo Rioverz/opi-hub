@@ -11,7 +11,8 @@ use opi_protocol::{
 // Flash operation address and region (for FlashResult)
 pub(super) fn flash_affected(command: &WorkerCommand) -> (Option<u64>, Option<FlashRegion>) {
     match command {
-        WorkerCommand::FlashProgram { base_address, .. } => {
+        WorkerCommand::FlashProgram { base_address, .. }
+        | WorkerCommand::FlashVerify { base_address, .. } => {
             (*base_address, Some(FlashRegion::Main))
         }
         WorkerCommand::FlashErase { region, range, .. } => {
@@ -114,7 +115,7 @@ pub(super) fn render_reply(
             }),
             other => return Err(unexpected(&other)),
         },
-        Method::FlashProgram | Method::FlashErase => match reply {
+        Method::FlashProgram | Method::FlashVerify | Method::FlashErase => match reply {
             WorkerReply::FlashResult {
                 bytes_written,
                 outcome,
@@ -314,6 +315,12 @@ pub(super) fn user_file_ways_on() -> &'static str {
          program (accept_failed_checks naming the target and every failing check); ",
         last_check_clause!()
     )
+}
+
+/// Ways on after a user file check refusal of a verify (writes nothing)
+pub(super) fn user_file_verify_ways_on() -> &'static str {
+    "Fix the target file and restart opi-hub, or accept these checks for this one verify \
+     (accept_failed_checks naming the target and every failing check)."
 }
 
 /// What checks an accepted user file write (doors that word the rest)

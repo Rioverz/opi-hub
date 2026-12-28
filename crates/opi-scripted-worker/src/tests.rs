@@ -124,7 +124,7 @@ fn an_unknown_scenario_is_refused_with_the_known_names() {
 }
 
 // Every command-line name in ALL order
-const TODAYS_NAMES: [&str; 119] = [
+const TODAYS_NAMES: [&str; 120] = [
     "attach-block-once",
     "block-on-detach",
     "crash",
@@ -244,6 +244,7 @@ const TODAYS_NAMES: [&str; 119] = [
     "slow-detach",
     "block-on-detach-ignore-shutdown",
     "watchpoint-hit",
+    "verify-runs-algorithm",
 ];
 
 // Names and order unchanged, round trip, exactly four pinned
@@ -398,6 +399,7 @@ fn all_lists_every_scenario_exactly_once() {
             Scenario::SlowDetach => 116,
             Scenario::BlockOnDetachIgnoreShutdown => 117,
             Scenario::WatchpointHit => 118,
+            Scenario::VerifyRunsAlgorithm => 119,
         }
     };
     let mut seen = vec![false; Scenario::ALL.len()];
@@ -630,6 +632,7 @@ fn a_program_reports_the_bytes_of_its_file_or_runs() {
                 restarted,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                verify_effect: None,
             }
         );
     }
@@ -749,6 +752,7 @@ fn a_run_reset_that_fails_after_a_program_is_logged_and_not_restarted() {
             restarted: false,
             rtt_control_block: None,
             warnings: Vec::new(),
+            verify_effect: None,
         }
     );
     assert_eq!(adapter.halted, None);

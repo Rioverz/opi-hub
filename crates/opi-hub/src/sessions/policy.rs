@@ -59,7 +59,9 @@ const PLAIN: CommandPolicy = CommandPolicy {
 /// Command policy (every command named, new one needs a policy)
 pub(crate) fn command_policy(command: &WorkerCommand) -> CommandPolicy {
     match command {
+        // Verify runs the target's flash algorithm, so it is checked as program
         WorkerCommand::FlashProgram { .. }
+        | WorkerCommand::FlashVerify { .. }
         | WorkerCommand::FlashErase { .. }
         | WorkerCommand::FlashEraseRange { .. } => CommandPolicy {
             destructive: true,
@@ -127,6 +129,7 @@ pub(crate) fn execution_effect(command: &WorkerCommand) -> ExecutionEffect {
 pub(crate) fn changes_target(method: Method) -> bool {
     match method {
         Method::FlashProgram
+        | Method::FlashVerify
         | Method::FlashErase
         | Method::DebugWriteMemory
         | Method::DebugWriteRegister

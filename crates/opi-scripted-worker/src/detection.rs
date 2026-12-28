@@ -71,5 +71,6 @@ fn not_detected(text: &str) -> WorkerReply {
         message: text.to_owned(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }
 }

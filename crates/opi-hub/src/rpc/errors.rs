@@ -160,7 +160,14 @@ pub(super) fn session_error(error: &SessionError, method: Method) -> HubError {
         }
         SessionError::UserFileCheckFailed(refusal) => {
             HubError::new(ErrorReason::FlashGate(FlashGateReason::UserFileCheckFailed))
-                .detail(format!("{} {}", refusal.detail, user_file_ways_on()))
+                .detail(format!(
+                    "{} {}",
+                    refusal.detail,
+                    match method {
+                        Method::FlashVerify => user_file_verify_ways_on(),
+                        _ => user_file_ways_on(),
+                    }
+                ))
                 .with(|members| {
                     members.checks = Some(refusal.checks.iter().map(|&c| c.into()).collect());
                     members.check = refusal.checks.first().map(|&c| c.into());

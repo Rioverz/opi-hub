@@ -154,6 +154,12 @@ pub(crate) fn every_worker_command() -> Vec<WorkerCommand> {
             elf_path: "no-such-file.elf".into(),
         },
         WorkerCommand::StackTrace { max_frames: 1 },
+        WorkerCommand::FlashVerify {
+            image_path: "no-such-image.bin".into(),
+            format: ImageFormat::Raw,
+            base_address: Some(0x0800_0000),
+            skip_sections: Vec::new(),
+        },
     ]
 }
 
@@ -192,5 +198,6 @@ pub(crate) fn worker_command_place(command: &WorkerCommand) -> usize {
         WorkerCommand::FlashEraseRange { .. } => 27,
         WorkerCommand::LoadDebugInfo { .. } => 28,
         WorkerCommand::StackTrace { .. } => 29,
+        WorkerCommand::FlashVerify { .. } => 30,
     }
 }

@@ -621,7 +621,8 @@ pub(super) fn execute_worker_inner(
         }
     };
     let operation_id = pending.operation_id;
-    let key = if command.is_flash() {
+    // A verify changes no flash, so it writes no record
+    let key = if command.is_flash() && method != Method::FlashVerify {
         begin_record(state, session)
     } else {
         None
@@ -639,8 +640,10 @@ pub(super) fn execute_worker_inner(
     }
     let answer = replied.as_ref().ok().and_then(answer_of);
     // One rule for mark and members, flash worker took, state unknown
+    // A verify writes nothing, so it never marks the flash uncertain
     // Not when the worker says no flash changed (the core may have)
     let uncertain = trail.handed
+        && method != Method::FlashVerify
         && replied.as_ref().is_err_and(|error| {
             !flash_unchanged(error)
                 && super::errors::uncertain(&worker_error(error, Phase::Command, method))
@@ -651,6 +654,7 @@ pub(super) fn execute_worker_inner(
         // Only refusal is closed session, reply keeps its members
         let _ = hub.with(|h| h.mark_flash_uncertain(session, at_ms));
     }
+    // Only a program clears the mark, a verify may cover part of the flash
     let verified = method == Method::FlashProgram
         && matches!(
             replied,
@@ -745,10 +749,10 @@ pub(super) fn send_flash_line(
     recorded: bool,
     erase_all: bool,
 ) {
-    let event = if method == Method::FlashProgram {
-        Event::FlashProgram
-    } else {
-        Event::FlashErase
+    let event = match method {
+        Method::FlashProgram => Event::FlashProgram,
+        Method::FlashVerify => Event::FlashVerify,
+        _ => Event::FlashErase,
     };
     let mut line = ActionLine::replied(event, method, reply, failed).session(session);
     if recorded {

@@ -20,7 +20,8 @@ use probe_rs::{CoreStatus, MemoryInterface, Permissions, Session};
 
 use crate::attached::{
     describe_target, flash_erase, flash_erase_all, flash_erase_range, flash_erase_sectors,
-    flash_program, list_registers, read_register, step_instruction, target_status, write_register,
+    flash_program, flash_verify, list_registers, read_register, step_instruction, target_status,
+    write_register,
 };
 use crate::core_state::{
     CPUID, ResetLatch, attached_reply, clear_left_watchpoints, core_mismatch, note_core_reset,
@@ -164,6 +165,7 @@ pub(crate) fn reset_block(command: &WorkerCommand, held: Option<u64>) -> Option<
         | WorkerCommand::Attach { .. }
         | WorkerCommand::Detach
         | WorkerCommand::FlashProgram { .. }
+        | WorkerCommand::FlashVerify { .. }
         | WorkerCommand::FlashErase { .. }
         | WorkerCommand::FlashEraseRange { .. }
         | WorkerCommand::Halt { .. }
@@ -224,6 +226,7 @@ pub(crate) fn forgets_last_rtt_block(command: &WorkerCommand) -> bool {
         WorkerCommand::Attach { .. } | WorkerCommand::Detach => true,
         WorkerCommand::Hello { .. }
         | WorkerCommand::FlashProgram { .. }
+        | WorkerCommand::FlashVerify { .. }
         | WorkerCommand::FlashErase { .. }
         | WorkerCommand::FlashEraseRange { .. }
         | WorkerCommand::Halt { .. }
@@ -268,6 +271,7 @@ pub(crate) fn keeps_erase_mark(command: &WorkerCommand) -> bool {
         WorkerCommand::Attach { .. }
         | WorkerCommand::Detach
         | WorkerCommand::FlashProgram { .. }
+        | WorkerCommand::FlashVerify { .. }
         | WorkerCommand::FlashErase { .. }
         | WorkerCommand::FlashEraseRange { .. }
         | WorkerCommand::Halt { .. }
@@ -354,6 +358,7 @@ impl WorkerAdapter for ProbeRsAdapter {
         self.console.note(&command);
         // Drop RTT handle whether command succeeds or fails
         let ends = command.ends_rtt_handle();
+        let verify = matches!(command, WorkerCommand::FlashVerify { .. });
         if ends {
             self.rtt = None;
         }
@@ -388,8 +393,14 @@ impl WorkerAdapter for ProbeRsAdapter {
                 self.execute_attached(command, running, block, erased.as_deref())
             }),
         };
+        // A verify that may have run code ends the handle and the run
+        let verify_ran = verify && reply.verify_touched();
+        if verify_ran {
+            self.rtt = None;
+            self.console.verified(&reply);
+        }
         // Commanded reset is no news (reset latched before it is dropped)
-        if ends {
+        if ends || verify_ran {
             self.reset_latch.clear();
         }
         self.rtt_last = last_rtt_block(forgets, self.rtt.as_ref().map(Rtt::ptr), self.rtt_last);
@@ -833,6 +844,27 @@ impl ProbeRsAdapter {
                     self.rtt_last,
                     self.rtt_previous,
                     user_file,
+                )
+            }
+            WorkerCommand::FlashVerify {
+                image_path,
+                format,
+                base_address,
+                skip_sections,
+            } => {
+                let image = ProgramImage {
+                    path: Path::new(&image_path),
+                    format,
+                    base_address,
+                    runs: &[],
+                    skip_sections: &skip_sections,
+                };
+                flash_verify(
+                    session,
+                    self.registry.registry(),
+                    &mut self.reset_latch,
+                    running,
+                    &image,
                 )
             }
             // Authorization and region checked in execute

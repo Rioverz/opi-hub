@@ -2,7 +2,7 @@
 
 use opi_protocol::{
     ResetAfterProgram, SemihostingExit, SemihostingPiece, SemihostingReport, SemihostingStream,
-    StopReason, WorkerCommand,
+    StopReason, WorkerCommand, WorkerReply,
 };
 
 use crate::scenario::Scenario;
@@ -110,6 +110,13 @@ pub(crate) enum ConsoleStatus {
 }
 
 impl ScriptedConsole {
+    /// After a verify reply, a verify that ran code starts the program again
+    pub(crate) fn verified(&mut self, reply: &WorkerReply) {
+        if reply.verify_touched() {
+            self.restart(false);
+        }
+    }
+
     /// Track the client's core commands, called before every reply
     pub(crate) fn note(&mut self, scenario: Scenario, command: &WorkerCommand) {
         match command {

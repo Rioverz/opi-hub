@@ -64,6 +64,7 @@ fn staging(error: &std::io::Error) -> UploadRefusal {
         message: format!("upload file not written: {error}"),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     })
 }
 

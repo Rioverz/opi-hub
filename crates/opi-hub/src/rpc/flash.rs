@@ -174,6 +174,7 @@ fn image_error(code: WorkerErrorCode, message: String) -> WorkerError {
         message,
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }
 }
 
@@ -238,36 +239,75 @@ impl FlashJob {
             skip_sections: skip_sections.clone(),
             chip_erase,
         };
-        let unstaged = command(String::new(), Vec::new());
-        if let Err(error) =
-            state.with_hub(|h| h.check_session_write(session, credential, method, &unstaged, grant))
-        {
-            let reply = session_reply(id, &error, method);
-            let refused = crate::action_log::Outcome::Refused;
-            super::operation::send_flash_line(
-                state, method, session, &reply, refused, false, false,
-            );
-            return reply;
-        }
-        let staged = match state.images.path().and_then(|dir| stage(&dir, source)) {
-            Ok(staged) => staged,
-            Err(error) => return session_reply(id, &error.into(), method),
-        };
-        let bytes = staged.bytes;
-        execute_worker(
-            state,
+        let call = StagedCall {
             credential,
             method,
             id,
             session,
-            command(staged.path.clone(), staged.runs.clone()),
-            grant,
             received,
+            grant,
             cutoff,
-            Some(bytes),
-            None,
-        )
+        };
+        run_staged(state, call, source, command)
     }
+}
+
+/// Request facts a staged flash command is sent with
+pub(super) struct StagedCall<'a> {
+    pub(super) credential: &'a ConnectionCredential,
+    pub(super) method: Method,
+    pub(super) id: RpcId,
+    pub(super) session: SessionId,
+    pub(super) received: std::time::Instant,
+    pub(super) grant: Option<&'a MutationGrant>,
+    pub(super) cutoff: Option<std::time::Instant>,
+}
+
+/// Check session and control, stage the image, then send the command
+///
+/// `command` builds it from the staged path and runs (empty to check)
+fn run_staged(
+    state: &RpcState,
+    call: StagedCall<'_>,
+    source: ImageSource,
+    command: impl Fn(String, Vec<ImageRun>) -> WorkerCommand,
+) -> RpcResponse {
+    let StagedCall {
+        credential,
+        method,
+        id,
+        session,
+        received,
+        grant,
+        cutoff,
+    } = call;
+    let unstaged = command(String::new(), Vec::new());
+    if let Err(error) =
+        state.with_hub(|h| h.check_session_write(session, credential, method, &unstaged, grant))
+    {
+        let reply = session_reply(id, &error, method);
+        let refused = crate::action_log::Outcome::Refused;
+        super::operation::send_flash_line(state, method, session, &reply, refused, false, false);
+        return reply;
+    }
+    let staged = match state.images.path().and_then(|dir| stage(&dir, source)) {
+        Ok(staged) => staged,
+        Err(error) => return session_reply(id, &error.into(), method),
+    };
+    let bytes = staged.bytes;
+    execute_worker(
+        state,
+        credential,
+        method,
+        id,
+        session,
+        command(staged.path.clone(), staged.runs.clone()),
+        grant,
+        received,
+        cutoff,
+        Some(bytes),
+        None,
+    )
 }
 
 /// flash.program: params checked here, staging and command in the job
@@ -295,6 +335,62 @@ pub(super) fn program_job(caller: Caller<'_>, request: RpcRequest) -> Dispatched
             call.cutoff,
         )
     })
+}
+
+/// flash.verify: params checked here, staging and command in the job
+pub(super) fn verify_job(caller: Caller<'_>, request: RpcRequest) -> Dispatched {
+    if let Some(refused) = super::operation::start_refusal(caller, &request.id) {
+        return refused;
+    }
+    let (id, params) = (request.id, request.params.as_ref());
+    // Check method params first, then session
+    let parsed = verify_params(caller, &id, params).and_then(|image| {
+        let acceptance = accept_failed_checks(&id, params)?;
+        let grant = acceptance.map(|acceptance| MutationGrant {
+            erase_token: None,
+            acceptance: Some(acceptance),
+        });
+        Ok((image, grant))
+    });
+    let ((source, format, base_address, skip_sections), grant) = match parsed {
+        Ok(parsed) => parsed,
+        Err(refused) => return (*refused).into(),
+    };
+    super::operation::session_job(caller, id, params, move |call| {
+        let staged = StagedCall {
+            credential: &call.credential,
+            method: call.method,
+            id: call.id,
+            session: call.session,
+            received: call.received,
+            grant: grant.as_ref(),
+            cutoff: call.cutoff,
+        };
+        run_staged(&call.state, staged, source, |image_path, _| {
+            WorkerCommand::FlashVerify {
+                image_path,
+                format,
+                base_address,
+                skip_sections: skip_sections.clone(),
+            }
+        })
+    })
+}
+
+// Image, format, base address and sections of a verify
+type VerifyImage = (ImageSource, ImageFormat, Option<u64>, Vec<String>);
+
+// Verify params: the image params of a program
+// The contract refuses any other param before this
+fn verify_params(
+    caller: Caller<'_>,
+    id: &RpcId,
+    params: Option<&Value>,
+) -> Result<VerifyImage, Box<RpcResponse>> {
+    let skip_sections = skip_sections(id, params)?;
+    let source = super::upload::image_source(caller, id, params, "image")?;
+    let (format, base_address) = image_place(id, params)?;
+    Ok((source, format, base_address, skip_sections))
 }
 
 // Grant of a program (acceptance, erase token of a chip erase), if any
@@ -326,15 +422,7 @@ fn program(
     id: &RpcId,
     params: Option<&Value>,
 ) -> Result<FlashJob, Box<RpcResponse>> {
-    if params
-        .and_then(|params| params.get("base_address"))
-        .is_some_and(|value| !value.is_null() && value.as_u64().is_none())
-    {
-        return Err(Box::new(invalid_params(
-            id.clone(),
-            "base_address must be a non-negative integer or null",
-        )));
-    }
+    checked_base_address(id, params)?;
     let restore_unwritten = optional_bool(id, params, "restore_unwritten")?;
     let preverify = optional_bool(id, params, "preverify")?;
     let disable_double_buffering = optional_bool(id, params, "disable_double_buffering")?;
@@ -346,15 +434,7 @@ fn program(
             "chip_erase does not go with restore_unwritten or preverify",
         )));
     }
-    let skip_sections = match params.and_then(|params| params.get("skip_sections")) {
-        None | Some(Value::Null) => Vec::new(),
-        Some(names) => Vec::<String>::deserialize(names).map_err(|_| {
-            Box::new(invalid_params(
-                id.clone(),
-                "skip_sections must be a list of section names",
-            ))
-        })?,
-    };
+    let skip_sections = skip_sections(id, params)?;
     let reset = match params.and_then(|params| params.get("reset")) {
         None | Some(Value::Null) => ResetAfterProgram::Run,
         Some(reset) => ResetAfterProgram::deserialize(reset).map_err(|_| {
@@ -366,14 +446,7 @@ fn program(
     };
     // The upload, if named, stays for a resend with acceptance
     let source = super::upload::image_source(caller, id, params, "image")?;
-    let format = required_enum::<ImageFormat>(id, params, "format", "\"elf\", \"hex\" or \"raw\"")?;
-    let base_address = param_u64(params, "base_address");
-    if matches!(format, ImageFormat::Raw) && base_address.is_none() {
-        return Err(Box::new(invalid_params(
-            id.clone(),
-            "base_address is required for format raw",
-        )));
-    }
+    let (format, base_address) = image_place(id, params)?;
     Ok(FlashJob {
         source,
         format,
@@ -390,6 +463,51 @@ fn program(
         skip_sections,
         chip_erase,
     })
+}
+
+// base_address absent, null or a non-negative integer
+// Refuse other non-integer before write (never read as no address)
+fn checked_base_address(id: &RpcId, params: Option<&Value>) -> Result<(), Box<RpcResponse>> {
+    if params
+        .and_then(|params| params.get("base_address"))
+        .is_some_and(|value| !value.is_null() && value.as_u64().is_none())
+    {
+        return Err(Box::new(invalid_params(
+            id.clone(),
+            "base_address must be a non-negative integer or null",
+        )));
+    }
+    Ok(())
+}
+
+// ELF section names not written or compared (none when absent)
+fn skip_sections(id: &RpcId, params: Option<&Value>) -> Result<Vec<String>, Box<RpcResponse>> {
+    match params.and_then(|params| params.get("skip_sections")) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(names) => Vec::<String>::deserialize(names).map_err(|_| {
+            Box::new(invalid_params(
+                id.clone(),
+                "skip_sections must be a list of section names",
+            ))
+        }),
+    }
+}
+
+// Image format and base address (required for raw)
+fn image_place(
+    id: &RpcId,
+    params: Option<&Value>,
+) -> Result<(ImageFormat, Option<u64>), Box<RpcResponse>> {
+    checked_base_address(id, params)?;
+    let format = required_enum::<ImageFormat>(id, params, "format", "\"elf\", \"hex\" or \"raw\"")?;
+    let base_address = param_u64(params, "base_address");
+    if matches!(format, ImageFormat::Raw) && base_address.is_none() {
+        return Err(Box::new(invalid_params(
+            id.clone(),
+            "base_address is required for format raw",
+        )));
+    }
+    Ok((format, base_address))
 }
 
 // flash.erase command and grant (erase token, acceptance), opi-hub gate

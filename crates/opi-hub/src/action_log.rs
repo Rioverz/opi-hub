@@ -45,6 +45,7 @@ pub(crate) enum Event {
     ControlRelease,
     ControlForce,
     FlashProgram,
+    FlashVerify,
     FlashErase,
     HubStop,
     Refused,
@@ -55,13 +56,14 @@ pub(crate) enum Event {
 
 impl Event {
     #[cfg(test)]
-    pub(crate) const ALL: [Event; 12] = [
+    pub(crate) const ALL: [Event; 13] = [
         Event::Attach,
         Event::Detach,
         Event::ControlAcquire,
         Event::ControlRelease,
         Event::ControlForce,
         Event::FlashProgram,
+        Event::FlashVerify,
         Event::FlashErase,
         Event::HubStop,
         Event::Refused,
@@ -78,6 +80,7 @@ impl Event {
             Event::ControlRelease => "control_release",
             Event::ControlForce => "control_force",
             Event::FlashProgram => "flash_program",
+            Event::FlashVerify => "flash_verify",
             Event::FlashErase => "flash_erase",
             Event::HubStop => "hub_stop",
             Event::Refused => "refused",
@@ -177,6 +180,11 @@ pub(crate) const FIELDS: &[(&str, &[&str])] = &[
     (
         "flash_program",
         &["path", "session_id", "principal", "reason", "flash_record"],
+    ),
+    // A verify keeps no flash record
+    (
+        "flash_verify",
+        &["path", "session_id", "principal", "reason"],
     ),
     (
         "flash_erase",

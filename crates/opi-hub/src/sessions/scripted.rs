@@ -140,6 +140,8 @@ pub struct WorkerScript {
     erase_sequence: Mutex<bool>,
     // Program failure (None: the program reply as set)
     program_error: Mutex<Option<WorkerError>>,
+    // Verify failure (None: the program reply as set)
+    verify_error: Mutex<Option<WorkerError>>,
     // Probe clock a no-ask attach reports (None reports none)
     speed_khz: Mutex<Option<u32>>,
     // Probe clock of the last attached reply (the deadlines follow it)
@@ -263,6 +265,7 @@ impl ScriptedRam {
                 message: "scripted target has more than one control block".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             }),
         }
     }
@@ -274,6 +277,7 @@ fn rtt_not_found() -> WorkerError {
         message: "scripted target has no control block".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }
 }
 
@@ -328,6 +332,7 @@ impl WorkerScript {
                 message: "no scripted detection".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             })
     }
 
@@ -344,6 +349,11 @@ impl WorkerScript {
     /// Every program fails with this error (None: the program reply)
     pub fn set_program_error(&self, error: Option<WorkerError>) {
         *self.program_error.lock().unwrap() = error;
+    }
+
+    /// Every verify fails with this error (None: the program reply)
+    pub fn set_verify_error(&self, error: Option<WorkerError>) {
+        *self.verify_error.lock().unwrap() = error;
     }
 
     // Chip erase step and full erase regions an attach reports
@@ -427,8 +437,17 @@ impl WorkerScript {
             return WorkerReply::erased(Vec::new());
         }
         let program = matches!(command, WorkerCommand::FlashProgram { .. });
+        let verify = matches!(command, WorkerCommand::FlashVerify { .. });
         match self.program_reply.lock().unwrap().clone() {
-            Some(reply) if program => reply,
+            Some(reply) if program || verify => reply,
+            None if verify => WorkerReply::FlashResult {
+                bytes_written: 0,
+                outcome: opi_protocol::FlashOutcome::Verified,
+                restarted: false,
+                rtt_control_block: None,
+                warnings: Vec::new(),
+                verify_effect: Some(opi_protocol::VerifyEffect::None),
+            },
             Some(_) | None => WorkerReply::ack(self.stop_reason(command)),
         }
     }
@@ -520,6 +539,7 @@ impl WorkerScript {
         }
         match command {
             WorkerCommand::FlashProgram { .. }
+            | WorkerCommand::FlashVerify { .. }
             | WorkerCommand::FlashErase { .. }
             | WorkerCommand::FlashEraseRange { .. } => Some(WorkerErrorCode::FlashFailed),
             WorkerCommand::ReadMemory { .. } => Some(WorkerErrorCode::AccessFault),
@@ -559,6 +579,11 @@ impl WorkerScript {
         {
             return Some(error);
         }
+        if matches!(command, WorkerCommand::FlashVerify { .. })
+            && let Some(error) = self.verify_error.lock().unwrap().clone()
+        {
+            return Some(error);
+        }
         if matches!(command, WorkerCommand::Attach { .. })
             && let Some(code) = self.attach_failure()
         {
@@ -567,6 +592,7 @@ impl WorkerScript {
                 message: "scripted failed attach".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             });
         }
         if let Some(code) = self.loses(command) {
@@ -575,6 +601,7 @@ impl WorkerScript {
                 message: "scripted lost command".into(),
                 target_state_uncertain: TargetStateKnowledge::Uncertain,
                 flash_unchanged: false,
+                verify_effect: None,
             });
         }
         self.refuses(command).then(|| WorkerError::Typed {
@@ -582,6 +609,7 @@ impl WorkerScript {
             message: "scripted target refusal".into(),
             target_state_uncertain: TargetStateKnowledge::Known,
             flash_unchanged: false,
+            verify_effect: None,
         })
     }
 
@@ -592,6 +620,7 @@ impl WorkerScript {
                 *self.refuse_breakpoints.lock().unwrap()
             }
             WorkerCommand::FlashProgram { .. }
+            | WorkerCommand::FlashVerify { .. }
             | WorkerCommand::FlashErase { .. }
             | WorkerCommand::FlashEraseRange { .. } => *self.refuse_flash.lock().unwrap(),
             WorkerCommand::Hello { .. }
@@ -818,6 +847,7 @@ impl ScriptedWorker {
                 message: "scripted attach failure".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             }),
             ScriptedAttach::Reports(set) => {
                 let mut reply = attached(self.probe_serial.clone());
@@ -831,6 +861,7 @@ impl ScriptedWorker {
                 message: "scripted speed refusal".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             }),
             ScriptedAttach::CoreMismatch => {
                 let mut reply = attached(self.probe_serial.clone());
@@ -873,6 +904,7 @@ impl ScriptedWorker {
             message: format!("The probe does not support the {form} protocol."),
             target_state_uncertain: TargetStateKnowledge::Known,
             flash_unchanged: false,
+            verify_effect: None,
         })
     }
 }
@@ -1012,6 +1044,7 @@ fn debug_info_loaded(elf_path: &str) -> Result<WorkerReply, WorkerError> {
             message: format!("debug info file not read: {error}"),
             target_state_uncertain: TargetStateKnowledge::Known,
             flash_unchanged: false,
+            verify_effect: None,
         }),
     }
 }
@@ -1025,6 +1058,7 @@ fn scripted_stack_trace(loaded: bool, max_frames: u32) -> Result<WorkerReply, Wo
             message: "no debug info loaded, load debug info first".into(),
             target_state_uncertain: TargetStateKnowledge::Known,
             flash_unchanged: false,
+            verify_effect: None,
         });
     }
     let frames = vec![opi_protocol::StackFrameInfo {
@@ -1071,6 +1105,7 @@ fn stop_reason(command: &WorkerCommand) -> Option<StopReason> {
         | WorkerCommand::WatchpointSet { .. }
         | WorkerCommand::WatchpointClear { .. }
         | WorkerCommand::FlashProgram { .. }
+        | WorkerCommand::FlashVerify { .. }
         | WorkerCommand::FlashErase { .. }
         | WorkerCommand::FlashEraseRange { .. }
         | WorkerCommand::Cancel { .. }

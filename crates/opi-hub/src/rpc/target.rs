@@ -348,6 +348,7 @@ fn unnamed_entry(
         message,
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     };
     match catalog.find_target(attached) {
         Ok(Some((entry, _))) => Ok(entry),

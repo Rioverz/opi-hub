@@ -746,5 +746,6 @@ pub(crate) fn error_text(
         message: message.to_string(),
         target_state_uncertain,
         flash_unchanged: false,
+        verify_effect: None,
     }
 }

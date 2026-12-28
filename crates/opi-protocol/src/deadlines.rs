@@ -121,6 +121,7 @@ fn class(command: &WorkerCommand) -> DeadlineClass {
         | WorkerCommand::WatchpointClear { .. }
         | WorkerCommand::Cancel { .. } => DeadlineClass::Core,
         WorkerCommand::FlashProgram { .. }
+        | WorkerCommand::FlashVerify { .. }
         | WorkerCommand::FlashErase { .. }
         | WorkerCommand::FlashEraseRange { .. } => DeadlineClass::Flash,
         WorkerCommand::Attach { .. } | WorkerCommand::Detect { .. } => DeadlineClass::Attach,

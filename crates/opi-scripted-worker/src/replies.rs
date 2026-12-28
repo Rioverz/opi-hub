@@ -8,8 +8,9 @@ use opi_protocol::{
     DetachState, FALLBACK_ERASE_WARNING, FlashOutcome, FlashRegion, FlashStage, FrameLocation,
     ImageRun, MAX_MEMORY_BLOCK_BYTES, RESET_HALT_FAILED_WARNING, RamRegion, ResetAfterProgram,
     RttChannelMode, RttDownChannel, RttReadBytes, RttUpChannel, RttWriteData, StackFrameInfo,
-    StopReason, TargetStateKnowledge, TargetTransport, WorkerCommand, WorkerDetachReason,
-    WorkerErrorCode, WorkerReply, WorkerRunState, outside_boot_warnings,
+    StopReason, TargetStateKnowledge, TargetTransport, VERIFY_RAN_WARNING, VerifyEffect,
+    WorkerCommand, WorkerDetachReason, WorkerErrorCode, WorkerReply, WorkerRunState,
+    outside_boot_warnings,
 };
 use opi_worker_runtime::Answer;
 
@@ -61,6 +62,7 @@ pub(crate) fn scripted_error(code: WorkerErrorCode) -> WorkerReply {
         message: format!("scripted {}", code.as_str()),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }
 }
 
@@ -77,6 +79,7 @@ fn cjtag_refused(asked: Option<TargetTransport>) -> Option<WorkerReply> {
         message: format!("The probe does not support the {form} protocol."),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     })
 }
 
@@ -151,6 +154,7 @@ impl ScriptedAdapter {
                     message: "scripted unexpected_command".into(),
                     target_state_uncertain: TargetStateKnowledge::Known,
                     flash_unchanged: false,
+                    verify_effect: None,
                 })
             }
             // Probe refuses every asked clock
@@ -193,6 +197,7 @@ impl ScriptedAdapter {
                 message: "requested typed failure".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             }),
             Scenario::UncertainOnDetach if matches!(command, WorkerCommand::Detach) => {
                 Some(WorkerReply::Error {
@@ -200,6 +205,7 @@ impl ScriptedAdapter {
                     message: "scripted uncertain detach".into(),
                     target_state_uncertain: TargetStateKnowledge::Uncertain,
                     flash_unchanged: false,
+                    verify_effect: None,
                 })
             }
             Scenario::WrongImageOnProgram
@@ -210,9 +216,13 @@ impl ScriptedAdapter {
                     message: WRONG_IMAGE_DETAIL.into(),
                     target_state_uncertain: TargetStateKnowledge::Known,
                     flash_unchanged: false,
+                    verify_effect: None,
                 })
             }
-            Scenario::UncertainOnFlash | Scenario::UncertainAfterProgress if command.is_flash() => {
+            // A verify writes nothing, so it has no write to fail
+            Scenario::UncertainOnFlash | Scenario::UncertainAfterProgress
+                if command.is_flash() && !matches!(command, WorkerCommand::FlashVerify { .. }) =>
+            {
                 let (code, message) = if matches!(
                     command,
                     WorkerCommand::FlashErase { .. } | WorkerCommand::FlashEraseRange { .. }
@@ -236,6 +246,20 @@ impl ScriptedAdapter {
                     message,
                     target_state_uncertain: TargetStateKnowledge::Uncertain,
                     flash_unchanged: false,
+                    verify_effect: None,
+                })
+            }
+            // Verify alone compares, writes nothing
+            Scenario::VerifyFailedOnProgram
+                if matches!(command, WorkerCommand::FlashVerify { .. }) =>
+            {
+                Some(WorkerReply::FlashResult {
+                    bytes_written: 0,
+                    outcome: FlashOutcome::VerifyFailed,
+                    restarted: false,
+                    rtt_control_block: None,
+                    warnings: Vec::new(),
+                    verify_effect: Some(VerifyEffect::None),
                 })
             }
             // Program readback differs (written, known wrong)
@@ -248,6 +272,7 @@ impl ScriptedAdapter {
                     restarted: false,
                     rtt_control_block: None,
                     warnings: Vec::new(),
+                    verify_effect: None,
                 })
             }
             Scenario::LossOnDetach if matches!(command, WorkerCommand::Detach) => {
@@ -338,6 +363,7 @@ impl ScriptedAdapter {
                     message: "scripted running core".into(),
                     target_state_uncertain: TargetStateKnowledge::Known,
                     flash_unchanged: false,
+                    verify_effect: None,
                 })
             }
             // Read faults half way in whole words (no data back)
@@ -382,6 +408,7 @@ impl ScriptedAdapter {
                     message: "scripted register refusal".into(),
                     target_state_uncertain: TargetStateKnowledge::Known,
                     flash_unchanged: false,
+                    verify_effect: None,
                 })
             }
             Scenario::UncertainOnRead if matches!(command, WorkerCommand::ReadMemory { .. }) => {
@@ -390,6 +417,7 @@ impl ScriptedAdapter {
                     message: "scripted uncertain outcome".into(),
                     target_state_uncertain: TargetStateKnowledge::Uncertain,
                     flash_unchanged: false,
+                    verify_effect: None,
                 })
             }
             // Target lost on read, state uncertain
@@ -400,6 +428,7 @@ impl ScriptedAdapter {
                     message: "scripted uncertain loss".into(),
                     target_state_uncertain: TargetStateKnowledge::Uncertain,
                     flash_unchanged: false,
+                    verify_effect: None,
                 })
             }
             Scenario::Delayed => {
@@ -585,6 +614,7 @@ impl ScriptedAdapter {
             | Scenario::DetectOnly
             | Scenario::IdleExitOnce
             | Scenario::IgnoreShutdown
+            | Scenario::VerifyRunsAlgorithm
             | Scenario::JtagOnly
             | Scenario::AttachLocked
             | Scenario::KnownLossOnRead
@@ -875,6 +905,7 @@ impl ScriptedAdapter {
                 reset,
                 ..
             } => self.program(&image_path, base_address, &runs, verify, reset),
+            WorkerCommand::FlashVerify { image_path, .. } => self.verify(&image_path),
             // Names its regions as the worker does
             WorkerCommand::FlashErase {
                 erase_all: true, ..
@@ -1265,6 +1296,7 @@ impl ScriptedAdapter {
                     message: format!("image file not read: {error}"),
                     target_state_uncertain: TargetStateKnowledge::Known,
                     flash_unchanged: false,
+                    verify_effect: None,
                 };
             }
         };
@@ -1307,6 +1339,38 @@ impl ScriptedAdapter {
             restarted,
             rtt_control_block: None,
             warnings,
+            verify_effect: None,
+        }
+    }
+
+    // Verify that matches, its effect scripted by the scenario
+    fn verify(&mut self, image_path: &str) -> WorkerReply {
+        if let Err(error) = std::fs::metadata(image_path) {
+            return WorkerReply::Error {
+                code: WorkerErrorCode::ImageStagingFailed,
+                message: format!("image file not read: {error}"),
+                target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
+                verify_effect: Some(VerifyEffect::None),
+            };
+        }
+        // A read-back verify leaves the core as it was
+        let mut warnings = Vec::new();
+        let mut effect = VerifyEffect::None;
+        if self.scenario == Scenario::VerifyRunsAlgorithm {
+            // The flash algorithm reset and halted the core
+            self.halted = Some(StopReason::Reset);
+            self.restart_flood();
+            warnings.push(VERIFY_RAN_WARNING.to_owned());
+            effect = VerifyEffect::Algorithm;
+        }
+        WorkerReply::FlashResult {
+            bytes_written: 0,
+            outcome: FlashOutcome::Verified,
+            restarted: false,
+            rtt_control_block: None,
+            warnings,
+            verify_effect: Some(effect),
         }
     }
 
@@ -1355,6 +1419,7 @@ impl ScriptedAdapter {
                 message: format!("debug info file not read: {error}"),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             },
         }
     }
@@ -1513,6 +1578,7 @@ fn target_lost(message: &str) -> WorkerReply {
         message: message.into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }
 }
 
@@ -1569,6 +1635,7 @@ fn write_stages(command: &WorkerCommand) -> Vec<FlashStage> {
             skip_erase: false, ..
         } => vec![FlashStage::Erase, FlashStage::Program],
         WorkerCommand::FlashProgram { .. } => vec![FlashStage::Program],
+        WorkerCommand::FlashVerify { .. } => vec![FlashStage::Verify],
         WorkerCommand::FlashErase { .. } | WorkerCommand::FlashEraseRange { .. } => {
             vec![FlashStage::Erase]
         }

@@ -605,6 +605,7 @@ fn a_program_failure_answers_its_probe_fault_or_loss_else_flash_failed() {
             restarted: false,
             rtt_control_block: None,
             warnings: Vec::new(),
+            verify_effect: None,
         }
     );
 }

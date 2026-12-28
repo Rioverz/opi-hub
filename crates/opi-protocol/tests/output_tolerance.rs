@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use opi_protocol::{
     Call, DebugHalt, DebugLoadDebugInfo, DebugReadMemory, DebugStackTrace, FlashProgram,
-    FlashProgress, GdbInfo, GetSessionStatus, HubNegotiate, HubStatus, HubStop, HubStopping,
-    Lenient, Notice, ProbeList, ProbeTemperature, ProbeVtref, RttRead, RttSubscribe,
+    FlashProgress, FlashVerify, GdbInfo, GetSessionStatus, HubNegotiate, HubStatus, HubStop,
+    HubStopping, Lenient, Notice, ProbeList, ProbeTemperature, ProbeVtref, RttRead, RttSubscribe,
     RttUnsubscribe, RttWrite, SemihostingRead, SessionAttach, SessionCapabilities,
     SessionControlChanged, SessionDetach, SessionForceControl, SessionList, SessionOperation,
     SessionStateChanged, SessionSubscribe, SessionSubscriptionOverflowed, SessionTargetRecovered,
@@ -47,6 +47,7 @@ const OUTPUTS: &[(&str, Check, &[&str])] = &[
     ("debug.read_memory", result::<DebugReadMemory>, &["res_debug_read_memory"]),
     ("debug.stack_trace", result::<DebugStackTrace>, &["res_debug_stack_trace"]),
     ("flash.program", result::<FlashProgram>, &["res_flash_program"]),
+    ("flash.verify", result::<FlashVerify>, &["res_flash_verify"]),
     ("gdb.info", result::<GdbInfo>, &["res_gdb_info", "res_gdb_info_enabled"]),
     ("hub.negotiate", result::<HubNegotiate>, &[
         "res_hub_negotiate", "res_hub_negotiate_budgets", "res_hub_negotiate_incompatible",
@@ -126,6 +127,8 @@ const INPUTS: &[(&str, Check)] = &[
     ("req_flash_program", params::<FlashProgram>),
     ("req_flash_program_upload", params::<FlashProgram>),
     ("req_flash_program_options", params::<FlashProgram>),
+    ("req_flash_verify", params::<FlashVerify>),
+    ("req_flash_verify_upload", params::<FlashVerify>),
     ("req_flash_erase_range", params::<opi_protocol::FlashErase>),
     ("req_flash_erase_all", params::<opi_protocol::FlashErase>),
     ("req_gdb_info", params::<GdbInfo>),
