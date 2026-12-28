@@ -4824,10 +4824,6 @@
               "region": {
                 "$ref": "#/components/schemas/FlashRegionKind"
               },
-              "restore_unwritten": {
-                "default": false,
-                "type": "boolean"
-              },
               "session_id": {
                 "$ref": "#/components/schemas/SessionId"
               },
@@ -4851,7 +4847,7 @@
           "$ref": "#/components/schemas/FlashResult"
         }
       },
-      "summary": "Erase a region. The erase_token must name the session's target exactly as the attach status reports it (target.probe_rs_target, e.g. STM32F072RB; a client fills it from the status, not from user input) and the requested region, and carry identity_unverified true exactly when the status target carries identity_warning identity_unverified; without a matching token opi-hub refuses the erase. With start and end (end is the first address after the range) only the flash sectors the range touches are erased, whole; the range must lie in main flash, region must be main and the token must carry the same range. The result's warnings name the sectors erased. With restore_unwritten true the bytes of those sectors outside the range are read first and written back; they live only in host memory meanwhile, so an erase that fails can lose them. One of start and end without the other, an empty range or restore_unwritten without a range is refused -32602. With erase_all true (region main, no range, else -32602) every flash region probe-rs has an algorithm for is erased, not only main flash. The status lists the regions in erase_all_regions; show them to the user first, and repeat the list as erase_all in the token, or opi-hub refuses the erase. The result's warnings name the regions handed to the erase and those it cannot erase. Special regions on their own stay with the worker's region policy. A session whose status has no flash_step_ms is refused -32021 (data.code no_flash_step), as flash.program. A session target from a user target file that fails a static check is refused -32019 (data.code user_file_check_failed, data.checks every failing check, data.check the first) unless accept_failed_checks names the target and every failing check; the acceptance holds for this request only."
+      "summary": "Erase a region. The erase_token must name the session's target exactly as the attach status reports it (target.probe_rs_target, e.g. STM32F072RB; a client fills it from the status, not from user input) and the requested region, and carry identity_unverified true exactly when the status target carries identity_warning identity_unverified; without a matching token opi-hub refuses the erase. With start and end (end is the first address after the range) only the flash sectors the range touches are erased, whole; the range must lie in main flash, region must be main and the token must carry the same range. The result's warnings name the sectors erased; the bytes of those sectors outside the range are erased too. One of start and end without the other or an empty range is refused -32602. With erase_all true (region main, no range, else -32602) every flash region probe-rs has an algorithm for is erased, not only main flash. The status lists the regions in erase_all_regions; show them to the user first, and repeat the list as erase_all in the token, or opi-hub refuses the erase. The result's warnings name the regions handed to the erase and those it cannot erase. Special regions on their own stay with the worker's region policy. A session whose status has no flash_step_ms is refused -32021 (data.code no_flash_step), as flash.program. A session target from a user target file that fails a static check is refused -32019 (data.code user_file_check_failed, data.checks every failing check, data.check the first) unless accept_failed_checks names the target and every failing check; the acceptance holds for this request only."
     },
     {
       "errors": [
@@ -12902,5 +12898,5 @@
       "message": "Internal JSON-RPC error."
     }
   ],
-  "x-worker-ipc-version": 26
+  "x-worker-ipc-version": 27
 }

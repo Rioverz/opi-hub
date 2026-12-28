@@ -1033,7 +1033,6 @@ fn flash_commands_wait_for_the_flash_deadline() {
             region: opi_protocol::FlashRegion::Main,
             authorize_destructive: true,
             range: None,
-            restore_unwritten: false
         }),
         Ok(WorkerReply::FlashResult { .. })
     ));
@@ -1088,7 +1087,6 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
                 region: opi_protocol::FlashRegion::Main,
                 authorize_destructive: true,
                 range: None,
-                restore_unwritten: false,
             },
             WorkerReply::FlashResult {
                 bytes_written: 0,

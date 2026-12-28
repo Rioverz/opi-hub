@@ -317,7 +317,6 @@ fn progress_is_read_past_for_a_flash_and_malformed_for_anything_else() {
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
         range: None,
-        restore_unwritten: false,
     };
     let read = WorkerCommand::ReadMemory {
         address: 0x2000_0000,
@@ -340,16 +339,16 @@ fn progress_is_read_past_for_a_flash_and_malformed_for_anything_else() {
     assert_eq!(final_reply(&erase, result.clone()).unwrap(), Some(result));
 }
 
-// Hello at IPC 25 refused
+// Hello at IPC 26 refused
 #[test]
-fn a_hello_answered_at_the_previous_ipc_version_25_is_refused() {
-    assert_eq!(WORKER_IPC_VERSION, 26);
+fn a_hello_answered_at_the_previous_ipc_version_26_is_refused() {
+    assert_eq!(WORKER_IPC_VERSION, 27);
     let mut ready: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../contracts/fixtures/worker_reply_ready.json"
     ))
     .unwrap();
     assert!(reply_envelope(&ready.to_string()).is_ok(), "{ready}");
-    ready["version"] = 25.into();
+    ready["version"] = 26.into();
     assert!(
         matches!(
             reply_envelope(&ready.to_string()),
@@ -421,7 +420,6 @@ fn deadline_classes_name_the_frozen_deadlines() {
             region: opi_protocol::FlashRegion::Main,
             authorize_destructive: true,
             range: None,
-            restore_unwritten: false,
         },
     ];
     for command in &samples {
@@ -894,7 +892,6 @@ fn commands_get_their_frozen_class_deadline() {
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
         range: None,
-        restore_unwritten: false,
     };
     // Watch times a flash, so a plain flash send gets memory
     assert_eq!(FROZEN.for_command(&erase), FROZEN.memory);
@@ -928,7 +925,6 @@ fn frozen_deadlines_are_the_decided_values() {
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
         range: None,
-        restore_unwritten: false,
     };
     let attach = WorkerCommand::Attach {
         target: Some("STM32F072RB".into()),
@@ -1006,7 +1002,6 @@ fn erase_command() -> WorkerCommand {
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
         range: None,
-        restore_unwritten: false,
     }
 }
 

@@ -4821,7 +4821,7 @@ async fn program_options_are_sent_only_when_given() {
     );
 }
 
-// erase_range names main flash, the range and restore
+// erase_range names main flash and the range
 // A plain erase names no range
 #[tokio::test]
 async fn erase_range_sends_its_range_and_erase_sends_none() {
@@ -4839,10 +4839,7 @@ async fn erase_range_sends_its_range_and_erase_sends_none() {
         erase_all: None,
         erase_sequence: false,
     };
-    session
-        .erase_range(range, true, Some(token), None)
-        .await
-        .unwrap();
+    session.erase_range(range, Some(token), None).await.unwrap();
     session
         .erase(opi_protocol::FlashRegion::Main, None)
         .await
@@ -4858,13 +4855,12 @@ async fn erase_range_sends_its_range_and_erase_sends_none() {
     assert_eq!(sent[0]["region"], "main");
     assert_eq!(sent[0]["start"], 0x0801_0000);
     assert_eq!(sent[0]["end"], 0x0801_0800);
-    assert_eq!(sent[0]["restore_unwritten"], true);
     assert_eq!(
         sent[0]["erase_token"],
         json!({"target": "STM32F072RB", "region": "main",
                "range": {"start": 0x0801_0000, "end": 0x0801_0800}})
     );
-    for member in ["start", "end", "restore_unwritten", "erase_token"] {
+    for member in ["start", "end", "erase_token"] {
         assert_eq!(sent[1].get(member), None, "{member}: {}", sent[1]);
     }
 }

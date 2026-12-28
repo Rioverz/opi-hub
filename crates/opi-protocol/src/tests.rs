@@ -4752,7 +4752,6 @@ fn flash_params_and_debug_and_flash_results_encode_the_contracts_properties() {
             accept_failed_checks: Some(acceptance),
             start: Some(0),
             end: Some(1),
-            restore_unwritten: Some(true),
         },
         "flash.erase",
     );
@@ -7922,9 +7921,10 @@ fn flash_options_are_declared_optional_and_absent_by_default() {
     assert_eq!(reset["enum"], serde_json::json!(["run", "halt"]), "{reset}");
     assert_eq!(reset["default"], "run", "{reset}");
     let erase = method_params_schema("flash.erase");
-    for member in ["start", "end", "restore_unwritten"] {
+    for member in ["start", "end"] {
         assert!(erase["properties"][member].is_object(), "{member}");
     }
+    assert_eq!(erase["properties"].get("restore_unwritten"), None);
     assert_eq!(
         program["required"],
         serde_json::json!(["session_id", "format"])
@@ -7937,10 +7937,7 @@ fn flash_options_are_declared_optional_and_absent_by_default() {
     let old = serde_json::json!({"session_id": FIXTURE_SESSION, "region": "main",
                                  "erase_token": {"target": "STM32F072RB", "region": "main"}});
     let read: FlashEraseParams = serde_json::from_value(old.clone()).unwrap();
-    assert_eq!(
-        (read.start, read.end, read.restore_unwritten),
-        (None, None, None)
-    );
+    assert_eq!((read.start, read.end), (None, None));
     assert_eq!(read.erase_token.as_ref().unwrap().range, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), old);
     let old = serde_json::json!({"session_id": FIXTURE_SESSION, "format": "raw", "image": "3q0="});

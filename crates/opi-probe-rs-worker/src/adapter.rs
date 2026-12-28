@@ -870,12 +870,10 @@ impl ProbeRsAdapter {
             // Authorization and region checked in execute
             // A range leaves the rest of main flash as it was (no erase mark)
             WorkerCommand::FlashErase {
-                range: Some(range),
-                restore_unwritten,
-                ..
+                range: Some(range), ..
             } => {
                 let user_file = self.registry.is_from_user_file(session.target());
-                flash_erase_sectors(session, running, range, restore_unwritten, user_file)
+                flash_erase_sectors(session, running, range, user_file)
             }
             WorkerCommand::FlashErase {
                 range: None,
@@ -893,7 +891,7 @@ impl ProbeRsAdapter {
             }
             WorkerCommand::FlashEraseRange { address, length } => {
                 let user_file = self.registry.is_from_user_file(session.target());
-                flash_erase_range(session, running, address, length, false, user_file)
+                flash_erase_range(session, running, address, length, user_file)
             }
             WorkerCommand::Status => {
                 target_status(session, &mut self.reset_latch, &mut self.console)

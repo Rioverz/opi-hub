@@ -612,31 +612,34 @@ fn a_program_failure_answers_its_probe_fault_or_loss_else_flash_failed() {
 
 // STM32H743 flash banks, erased in this order
 const BANKS: [std::ops::Range<u64>; 2] = [0x0800_0000..0x0810_0000, 0x0810_0000..0x0820_0000];
-const BANK_2_FAILED: &str =
-    "erased 0x08000000..0x08100000; erase failed in 0x08100000..0x08200000: ";
+const BANK_2_FAILED: &str = "erased 0x08000000..0x08100000; erase failed in \
+                             0x08100000..0x08200000 before any erase step started in it: ";
 
 // Bank 2 failing names bank 1 erased and bank 2 failed, then the chain
 #[test]
 fn an_erase_failure_answers_its_probe_fault_or_loss_else_flash_erase_failed() {
     for (cause, failure) in flash_failures() {
         let message_of = chain_message(&failure);
-        let (code, uncertain, message) = reply(erased_reply(&BANKS, Err((1, failure)), false));
+        let (code, uncertain, message) =
+            reply(erased_reply(&BANKS, Err((1, failure)), false, false));
         assert_eq!(code, expected(cause, "flash_erase_failed"), "{message}");
         assert!(uncertain, "{message}");
         assert_eq!(message, format!("{BANK_2_FAILED}{message_of}"));
     }
 }
 
-// Failure in the first bank says nothing was erased
+// Failure in the first bank names no erased range
 #[test]
-fn an_erase_failure_in_the_first_bank_names_nothing_erased() {
+fn an_erase_failure_in_the_first_bank_names_no_erased_range() {
     let failure = FlashError::Core(probe_rs::Error::Other("x".into()));
     let message_of = chain_message(&failure);
-    let (code, _, message) = reply(erased_reply(&BANKS, Err((0, failure)), false));
+    let (code, _, message) = reply(erased_reply(&BANKS, Err((0, failure)), false, false));
     assert_eq!(code, "flash_erase_failed");
     assert_eq!(
         message,
-        format!("erased nothing; erase failed in 0x08000000..0x08100000: {message_of}")
+        format!(
+            "erase failed in 0x08000000..0x08100000 before any erase step started: {message_of}"
+        )
     );
 }
 
@@ -814,7 +817,7 @@ fn a_long_chain_under_a_probe_fault_stays_within_the_cap() {
     let failure = FlashError::Core(probe_rs::Error::Probe(DebugProbeError::Other(
         "x".repeat(2 * MESSAGE_MAX_CHARS),
     )));
-    let (code, _, message) = reply(erased_reply(&BANKS, Err((1, failure)), false));
+    let (code, _, message) = reply(erased_reply(&BANKS, Err((1, failure)), false, false));
     assert_eq!(code, "probe_failed");
     assert!(message.chars().count() <= MESSAGE_MAX_CHARS, "{message}");
     // The cut takes the tail of the chain, never the bank names

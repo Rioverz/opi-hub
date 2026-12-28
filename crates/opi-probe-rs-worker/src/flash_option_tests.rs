@@ -22,11 +22,12 @@ use crate::flash::{
     image_loader_for, program_options, sectors_of, skip_line,
 };
 use crate::progress::reporting_options;
-use crate::test_support::{fake_session, refusal, temp_path};
+use crate::test_support::{attached_on, fake_session, refusal, temp_path};
 
 const MAIN_FLASH: u32 = 0x0800_0000;
 // On no memory region of the F072
 const EXTERNAL_FLASH: u32 = 0x9000_0000;
+const RAM_START: u64 = 0x2000_0000;
 const BYTES: [u8; 16] = [0x5A; 16];
 
 // Name, address and bytes of one ELF section
@@ -139,7 +140,7 @@ fn program(
     refusal(reply)
 }
 
-fn erase(range: Option<Range<u64>>, authorize_destructive: bool, restore: bool) -> WorkerCommand {
+fn erase(range: Option<Range<u64>>, authorize_destructive: bool) -> WorkerCommand {
     WorkerCommand::FlashErase {
         erase_all: false,
         region: FlashRegion::Main,
@@ -148,7 +149,6 @@ fn erase(range: Option<Range<u64>>, authorize_destructive: bool, restore: bool) 
             start: range.start,
             end: range.end,
         }),
-        restore_unwritten: restore,
     }
 }
 
@@ -700,35 +700,32 @@ fn a_range_grows_to_the_sectors_it_touches() {
 // to the erase (fake: flash_erase_failed, state unknown)
 #[test]
 fn a_range_erase_outside_main_flash_is_refused_before_any_erase() {
-    for restore in [false, true] {
-        for outside in [
-            0x2000_0000..0x2000_0800,
-            0x1FFF_F800..0x1FFF_F810,
-            0x0801_F800..0x0802_0800,
-            0x07FF_F800..0x0800_0800,
-        ] {
-            let (code, knowledge, message) =
-                refusal(f072().execute(erase(Some(outside.clone()), true, restore)));
-            assert_eq!(
-                code,
-                WorkerErrorCode::UnsupportedFlashRegion,
-                "{outside:#x?}: {message}"
-            );
-            assert_eq!(knowledge, TargetStateKnowledge::Known, "{message}");
-        }
-        let inside = 0x0801_0000..0x0801_0800;
+    for outside in [
+        0x2000_0000..0x2000_0800,
+        0x1FFF_F800..0x1FFF_F810,
+        0x0801_F800..0x0802_0800,
+        0x07FF_F800..0x0800_0800,
+    ] {
         let (code, knowledge, message) =
-            refusal(f072().execute(erase(Some(inside), true, restore)));
-        assert_eq!(code, WorkerErrorCode::FlashEraseFailed, "{message}");
-        assert_eq!(knowledge, TargetStateKnowledge::Uncertain, "{message}");
+            refusal(f072().execute(erase(Some(outside.clone()), true)));
+        assert_eq!(
+            code,
+            WorkerErrorCode::UnsupportedFlashRegion,
+            "{outside:#x?}: {message}"
+        );
+        assert_eq!(knowledge, TargetStateKnowledge::Known, "{message}");
     }
+    let inside = 0x0801_0000..0x0801_0800;
+    let (code, knowledge, message) = refusal(f072().execute(erase(Some(inside), true)));
+    assert_eq!(code, WorkerErrorCode::FlashEraseFailed, "{message}");
+    assert_eq!(knowledge, TargetStateKnowledge::Uncertain, "{message}");
 }
 
 // Erase of a range without destructive authorization is refused
 #[test]
 fn a_range_erase_needs_destructive_authorization() {
     let (code, knowledge, message) =
-        refusal(f072().execute(erase(Some(0x0801_0000..0x0801_0800), false, false)));
+        refusal(f072().execute(erase(Some(0x0801_0000..0x0801_0800), false)));
     assert_eq!(code, WorkerErrorCode::FlashGateRejected, "{message}");
     assert_eq!(knowledge, TargetStateKnowledge::Known);
 }
@@ -737,9 +734,74 @@ fn a_range_erase_needs_destructive_authorization() {
 #[test]
 fn a_failed_range_erase_names_only_its_sectors() {
     let asked = 0x0801_0900..0x0801_0A00;
-    let (_, _, message) = refusal(f072().execute(erase(Some(asked), true, false)));
+    let (_, _, message) = refusal(f072().execute(erase(Some(asked), true)));
     assert!(message.contains("0x08010800..0x08011000"), "{message}");
     assert!(!message.contains("0x08000000"), "{message}");
+}
+
+// Reply to an erase on a fake F072 whose routines finish but one, and
+// the entry points that ran: init first, then the sector erase
+fn erase_runs(failing: Option<u64>, range: Option<Range<u64>>) -> (WorkerReply, Vec<u64>) {
+    let (probe, _, runs) = match failing {
+        Some(pc) => FakeProbe::with_mocked_core_failing_routine_at(pc),
+        None => FakeProbe::with_mocked_core_running_routines(),
+    };
+    let mut adapter = ProbeRsAdapter {
+        session: Some(attached_on(probe, "STM32F072RB")),
+        ..Default::default()
+    };
+    let reply = adapter.execute(erase(range, true));
+    // Routines run in RAM, the attach also starts the core once at 0
+    let runs = runs.lock().unwrap();
+    let starts = runs.iter().map(|run| run.pc).filter(|pc| *pc >= RAM_START);
+    (reply, starts.collect())
+}
+
+// Only a sector routine that ran can have erased a part, for an erase
+// of a range and of all main flash
+#[test]
+fn a_failed_erase_says_partly_erased_only_after_its_routine_started() {
+    let sectors = 0x0801_0800..0x0801_1000;
+    for (range, place) in [
+        (Some(sectors), "0x08010800..0x08011000"),
+        (None, "0x08000000..0x08020000"),
+    ] {
+        let (reply, starts) = erase_runs(None, range.clone());
+        assert!(
+            matches!(reply, WorkerReply::FlashResult { .. }),
+            "{reply:?}"
+        );
+        let [init, sector, ..] = starts[..] else {
+            panic!("no sector routine ran: {starts:x?}");
+        };
+        let partly = "which may be partly erased";
+        let not_started = "before any erase step started";
+        for (what, reply, text) in [
+            (
+                "load fails",
+                f072().execute(erase(range.clone(), true)),
+                format!("{place} {not_started}: "),
+            ),
+            (
+                "init fails",
+                erase_runs(Some(init), range.clone()).0,
+                format!("{place} {not_started}: "),
+            ),
+            (
+                "sector fails",
+                erase_runs(Some(sector), range.clone()).0,
+                format!("{place}, {partly}: "),
+            ),
+        ] {
+            let (code, knowledge, message) = refusal(reply);
+            assert_eq!(code, WorkerErrorCode::FlashEraseFailed, "{what}: {message}");
+            assert_eq!(knowledge, TargetStateKnowledge::Uncertain, "{what}");
+            assert!(
+                message.starts_with(&format!("erase failed in {text}")),
+                "{what}: {message}"
+            );
+        }
+    }
 }
 
 // Compare pass of preverify is reported as its own stage

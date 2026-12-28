@@ -742,7 +742,6 @@ fn main_erase() -> WorkerCommand {
         region: FlashRegion::Main,
         authorize_destructive: true,
         range: None,
-        restore_unwritten: false,
     }
 }
 
@@ -1002,7 +1001,6 @@ fn persistent_mutation_erases_the_option_region_only_with_its_token() {
         region: FlashRegion::Option,
         authorize_destructive: true,
         range: None,
-        restore_unwritten: false,
     };
     assert_eq!(
         test_driver::execute_authorized(
@@ -13355,7 +13353,6 @@ fn a_flash_on_a_session_with_no_step_is_refused_before_it_queues() {
         region: FlashRegion::Main,
         authorize_destructive: true,
         range: None,
-        restore_unwritten: false,
     };
     assert_eq!(
         test_driver::execute_authorized(

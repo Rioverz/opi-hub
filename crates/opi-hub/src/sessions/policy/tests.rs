@@ -60,7 +60,6 @@ fn sent_command(method: Method) -> Option<WorkerCommand> {
             region: opi_protocol::FlashRegion::Main,
             authorize_destructive: true,
             range: None,
-            restore_unwritten: false,
         },
         Method::SessionDetach => WorkerCommand::Detach,
         Method::DebugLoadDebugInfo => WorkerCommand::LoadDebugInfo {

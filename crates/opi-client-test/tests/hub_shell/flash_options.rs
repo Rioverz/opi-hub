@@ -239,10 +239,10 @@ async fn a_preverify_program_sends_compare_progress_to_subscribers() {
     let _ = std::fs::remove_file(log);
 }
 
-// A range erase sends the worker its range, and restore only when asked
+// A range erase sends the worker its range
 // A whole erase sends none
 #[tokio::test]
-async fn a_range_erase_reaches_the_worker_with_its_range_and_restore() {
+async fn a_range_erase_reaches_the_worker_with_its_range() {
     let log = command_log("erase-range");
     let task = resolve_server("success", &log, ATTACH_TIMEOUT).await;
     let mut owner = negotiated(&task).await;
@@ -251,15 +251,7 @@ async fn a_range_erase_reaches_the_worker_with_its_range_and_restore() {
     let ranged = serde_json::json!({"start": RANGE_START, "end": RANGE_END,
                                     "erase_token": range_token(RANGE_START, RANGE_END)});
     for (extra, expected) in [
-        (ranged.clone(), vec![line.clone()]),
-        (
-            extended(&ranged, &serde_json::json!({"restore_unwritten": false})),
-            vec![line.clone()],
-        ),
-        (
-            extended(&ranged, &serde_json::json!({"restore_unwritten": true})),
-            vec![format!("{line} restore")],
-        ),
+        (ranged, vec![line]),
         (serde_json::json!({"erase_token": whole_token()}), vec![]),
     ] {
         let (reply, lines) = erase_with(&mut owner, &log, &session, &extra).await;
@@ -342,12 +334,9 @@ async fn a_bad_erase_range_is_invalid_params_before_the_token_step() {
         serde_json::json!({"end": RANGE_END}),
         serde_json::json!({"start": RANGE_START, "end": RANGE_START}),
         serde_json::json!({"start": RANGE_END, "end": RANGE_START}),
-        serde_json::json!({"restore_unwritten": true}),
-        serde_json::json!({"start": RANGE_START, "restore_unwritten": true}),
         serde_json::json!({"start": "0x08010000", "end": RANGE_END}),
         serde_json::json!({"start": -1, "end": RANGE_END}),
         serde_json::json!({"start": RANGE_START, "end": 134_283_264.5}),
-        extended(&whole, &serde_json::json!({"restore_unwritten": "true"})),
     ];
     for region in ["option", "otp", "external"] {
         bad.push(extended(&whole, &serde_json::json!({"region": region})));
@@ -359,6 +348,32 @@ async fn a_bad_erase_range_is_invalid_params_before_the_token_step() {
             .unwrap_or_else(|| panic!("{extra} was not refused"));
         assert_eq!(error.code, -32602, "{extra}: {error:?}");
         assert!(lines.is_empty(), "{extra} reached the worker: {lines:?}");
+    }
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+}
+
+// Only flash.program takes restore_unwritten
+// A range or whole erase with a good token is refused for it, true or false
+#[tokio::test]
+async fn an_erase_with_restore_unwritten_is_refused_as_an_unknown_parameter() {
+    let log = command_log("erase-restore");
+    let task = resolve_server("success", &log, ATTACH_TIMEOUT).await;
+    let mut owner = negotiated(&task).await;
+    let session = f072_session(&mut owner).await;
+    let ranged = serde_json::json!({"start": RANGE_START, "end": RANGE_END,
+                                    "erase_token": range_token(RANGE_START, RANGE_END)});
+    for erase in [ranged, serde_json::json!({"erase_token": whole_token()})] {
+        for restore in [true, false] {
+            let extra = extended(&erase, &serde_json::json!({"restore_unwritten": restore}));
+            let (reply, lines) = erase_with(&mut owner, &log, &session, &extra).await;
+            let error = reply
+                .error
+                .unwrap_or_else(|| panic!("{extra} was not refused"));
+            assert_eq!(error.code, -32602, "{extra}: {error:?}");
+            assert_eq!(error.message, "unknown parameter restore_unwritten");
+            assert!(lines.is_empty(), "{extra} reached the worker: {lines:?}");
+        }
     }
     task.shutdown().await;
     let _ = std::fs::remove_file(log);
@@ -562,7 +577,6 @@ async fn a_full_or_chip_erase_with_a_conflicting_option_is_invalid_params() {
     for extra in [
         extended(&full, &range),
         extended(&full, &serde_json::json!({"start": RANGE_START})),
-        extended(&full, &serde_json::json!({"restore_unwritten": true})),
         extended(&full, &serde_json::json!({"region": "option"})),
         extended(&full, &serde_json::json!({"region": "otp"})),
         extended(&full, &serde_json::json!({"region": "external"})),

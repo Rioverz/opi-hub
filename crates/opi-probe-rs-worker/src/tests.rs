@@ -428,7 +428,6 @@ fn erase(region: FlashRegion, authorize_destructive: bool) -> WorkerReply {
         region,
         authorize_destructive,
         range: None,
-        restore_unwritten: false,
     })
 }
 
@@ -2309,7 +2308,6 @@ fn an_erase_on_a_chip_with_no_main_flash_is_refused_before_any_erase() {
             region: FlashRegion::Main,
             authorize_destructive: true,
             range: None,
-            restore_unwritten: false
         })),
         (
             WorkerErrorCode::AmbiguousMainFlash,
@@ -4383,7 +4381,6 @@ fn every_commanded_reset_clears_a_latched_reset_even_when_refused() {
             region: FlashRegion::Main,
             authorize_destructive: false,
             range: None,
-            restore_unwritten: false,
         },
     ];
     for command in commands {
@@ -5531,7 +5528,8 @@ fn kept_erase(
         |_, range, options| {
             let index = ranges.iter().position(|kept| kept == range).unwrap();
             calls.push((index, options.keep_core));
-            answer(options.keep_core)
+            let effects = probe_rs::flashing::TargetEffects::default();
+            (answer(options.keep_core), effects)
         },
     );
     (reply, calls, reports)
@@ -5598,6 +5596,64 @@ fn a_refusal_turns_keep_off_for_the_later_ranges() {
     assert_eq!(warnings, [opi_protocol::FALLBACK_ERASE_WARNING]);
 }
 
+// What an earlier range started says nothing of the range that failed
+#[test]
+fn a_failed_erase_says_partly_erased_only_of_a_range_it_started() {
+    const FIRST: &str = "0x08000000..0x08004000";
+    const SECOND: &str = "0x08004000..0x08008000";
+    for (failing, started, expected) in [
+        (
+            0,
+            false,
+            format!("erase failed in {FIRST} before any erase step started: "),
+        ),
+        (
+            0,
+            true,
+            format!("erase failed in {FIRST}, which may be partly erased: "),
+        ),
+        (
+            1,
+            false,
+            format!(
+                "erased {FIRST}; erase failed in {SECOND} before any erase step started in it: "
+            ),
+        ),
+        (
+            1,
+            true,
+            format!("erased {FIRST}; erase failed in {SECOND}, which may be partly erased: "),
+        ),
+    ] {
+        let reply = crate::flash::erase_kept(
+            &KEPT_RANGES[..2],
+            |_| {},
+            |_, range, options| {
+                let nothing = probe_rs::flashing::TargetEffects::default();
+                if options.keep_core {
+                    return (Err(refused()), nothing);
+                }
+                if *range != KEPT_RANGES[failing] {
+                    return (Ok(()), crate::test_support::flash_touched());
+                }
+                let effects = if started {
+                    crate::test_support::flash_touched()
+                } else {
+                    nothing
+                };
+                (Err(probe_rs::flashing::FlashError::Verify), effects)
+            },
+        );
+        let (code, knowledge, message) = refusal(reply);
+        assert_eq!(code, WorkerErrorCode::FlashEraseFailed, "{message}");
+        assert!(knowledge.is_uncertain(), "{message}");
+        assert!(
+            message.starts_with(&expected),
+            "{failing} {started}: {message}"
+        );
+    }
+}
+
 #[test]
 fn a_reset_during_the_erase_is_not_retried() {
     let (reply, calls, _) = kept_erase(&KEPT_RANGES[..2], |_| {
@@ -5608,41 +5664,56 @@ fn a_reset_during_the_erase_is_not_retried() {
     assert_eq!(code, WorkerErrorCode::FlashEraseFailed);
     assert!(knowledge.is_uncertain());
     assert!(
-        message.starts_with("erased nothing; erase failed in 0x08000000..0x08004000: "),
+        message
+            .starts_with("erase failed in 0x08000000..0x08004000 before any erase step started: "),
         "{message}"
     );
     assert!(message.contains("The core was reset"), "{message}");
 }
 
+// The restore fails after a bank that is erased: the text names it, and
+// the bank that was never tried
 #[test]
 fn a_failed_restore_is_not_retried() {
-    for run_error in [
-        None,
-        Some(probe_rs::flashing::FlashError::PreparedTargetNotHalted),
+    use probe_rs::flashing::FlashError;
+    const FIRST: &str = "0x08000000..0x08004000";
+    const SECOND: &str = "0x08004000..0x08008000";
+    for (banks, failing, erase_failed, what) in [
+        (1, 0, false, format!("erased {FIRST}")),
+        (2, 0, false, format!("erased {FIRST}; not erased {SECOND}")),
+        (2, 1, false, format!("erased {FIRST}, {SECOND}")),
+        (
+            1,
+            0,
+            true,
+            format!("erase failed in {FIRST} before any erase step started"),
+        ),
     ] {
-        let erase_failed = run_error.is_some();
-        let mut run_error = run_error.map(Box::new);
-        let (reply, calls, _) = kept_erase(&KEPT_RANGES[..1], |_| {
-            Err(probe_rs::flashing::FlashError::KeepCoreRestoreFailed {
-                source: Box::new(probe_rs::flashing::FlashError::Verify),
-                run_error: run_error.take(),
+        let mut done = 0;
+        let (reply, calls, _) = kept_erase(&KEPT_RANGES[..banks], |_| {
+            done += 1;
+            if done <= failing {
+                return Ok(());
+            }
+            Err(FlashError::KeepCoreRestoreFailed {
+                source: Box::new(FlashError::Verify),
+                run_error: erase_failed.then(|| Box::new(FlashError::PreparedTargetNotHalted)),
             })
         });
-        assert_eq!(calls, [(0, true)]);
+        let tried: Vec<_> = (0..=failing).map(|bank| (bank, true)).collect();
+        assert_eq!(calls, tried, "{what}");
         let (code, knowledge, message) = refusal(reply);
         assert_eq!(code, WorkerErrorCode::FlashEraseFailed);
         assert!(knowledge.is_uncertain());
-        assert!(
-            message.contains("; the core was not restored, reset the target"),
-            "{message}"
-        );
+        let then = if erase_failed {
+            "; the erase failed too: The prepared target clock"
+        } else {
+            ": "
+        };
+        let expected = format!("{what}; the core was not restored, reset the target{then}");
+        assert!(message.starts_with(&expected), "{message}");
         assert!(
             message.contains("Restoring the core after the erase failed"),
-            "{message}"
-        );
-        assert_eq!(
-            message.contains("; the erase failed too: The prepared target clock"),
-            erase_failed,
             "{message}"
         );
     }

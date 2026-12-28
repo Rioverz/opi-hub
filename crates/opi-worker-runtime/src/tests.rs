@@ -434,7 +434,6 @@ fn a_command_that_finishes_after_the_hub_is_gone_returns_without_the_exit() {
             region: opi_protocol::FlashRegion::Option,
             authorize_destructive: true,
             range: None,
-            restore_unwritten: false,
         }))
         .unwrap();
     worker.entered.recv_timeout(BOUND).unwrap();
@@ -536,7 +535,6 @@ fn only_a_flash_writes_its_progress_and_before_its_reply() {
                 region: opi_protocol::FlashRegion::Main,
                 authorize_destructive: true,
                 range: None,
-                restore_unwritten: false,
             },
         ),
         at(22, WorkerCommand::Status),
@@ -967,7 +965,6 @@ fn erase() -> WorkerCommand {
         region: opi_protocol::FlashRegion::Main,
         authorize_destructive: true,
         range: None,
-        restore_unwritten: false,
     }
 }
 
@@ -1400,7 +1397,6 @@ fn orphaned_flash() -> Orphan {
             region: opi_protocol::FlashRegion::Main,
             authorize_destructive: true,
             range: None,
-            restore_unwritten: false,
         }))
         .unwrap();
     entered.recv_timeout(BOUND).unwrap();

@@ -895,26 +895,38 @@ fn keep_core_refused(reason: &impl std::fmt::Display) {
 ///
 /// A refusal turns keeping off for that range and every later one
 /// Any other failure is returned, never retried
+/// The erase gives its result and what probe-rs reports it did
 pub(crate) fn erase_kept(
     ranges: &[Range<u64>],
     report: impl FnMut(Report),
-    mut erase: impl FnMut(&mut FlashProgress<'_>, &Range<u64>, EraseOptions) -> Result<(), FlashError>,
+    mut erase: impl FnMut(
+        &mut FlashProgress<'_>,
+        &Range<u64>,
+        EraseOptions,
+    ) -> (Result<(), FlashError>, TargetEffects),
 ) -> WorkerReply {
     let mut fell_back = false;
+    // Of the last call, a refusal comes before any erase step
+    let mut change_possible = false;
     let erased = erase_reporting(ranges, report, |progress, range| {
+        let mut erase = |keep_core| {
+            let (result, effects) = erase(progress, range, erase_options(keep_core));
+            change_possible = effects.flash_change_possible();
+            result
+        };
         if fell_back {
-            return erase(progress, range, erase_options(false));
+            return erase(false);
         }
-        match erase(progress, range, erase_options(true)) {
+        match erase(true) {
             Err(FlashError::KeepCoreRefused { reason }) => {
                 keep_core_refused(&reason);
                 fell_back = true;
-                erase(progress, range, erase_options(false))
+                erase(false)
             }
             other => other,
         }
     });
-    erased_reply(ranges, erased, fell_back)
+    erased_reply(ranges, erased, fell_back, change_possible)
 }
 
 /// Full erase keeping the core, then the reply that names its regions
@@ -977,17 +989,22 @@ fn join_erase(effects: &mut TargetEffects, later: TargetEffects) {
 
 // Reply to erase of ranges, fallback carries its warning
 // Failure, link checked, names erased ranges and the failed one
+//   change_possible: an erase step may have started in the failed one
 pub(crate) fn erased_reply(
     ranges: &[Range<u64>],
     erased: Result<(), (usize, FlashError)>,
     fell_back: bool,
+    change_possible: bool,
 ) -> WorkerReply {
     match erased {
         Ok(()) if fell_back => WorkerReply::erased(vec![FALLBACK_ERASE_WARNING.to_owned()]),
         Ok(()) => erase_reply(),
         Err((index, failure)) => error_or_loss_after(
             WorkerErrorCode::FlashEraseFailed,
-            &with_restore_note(erase_banks(ranges, index), &failure),
+            &with_restore_note(
+                erase_banks(ranges, index, &failure, change_possible),
+                &failure,
+            ),
             &failure,
             Uncertain,
         ),
@@ -1010,17 +1027,48 @@ fn with_restore_note(erased: String, failure: &FlashError) -> String {
     }
 }
 
-// Ranges erased before the failed one, then the failed one
-fn erase_banks(ranges: &[Range<u64>], index: usize) -> String {
+// Ranges erased, then the one whose erase failed
+// None failed when only the core restore did
+fn erase_banks(
+    ranges: &[Range<u64>],
+    index: usize,
+    failure: &FlashError,
+    change_possible: bool,
+) -> String {
+    let restore_only = matches!(
+        failure,
+        FlashError::KeepCoreRestoreFailed {
+            run_error: None,
+            ..
+        }
+    );
     let hex = |range: &Range<u64>| format!("{:#010x}..{:#010x}", range.start, range.end);
-    let erased: Vec<String> = ranges.iter().take(index).map(hex).collect();
-    let erased = if erased.is_empty() {
-        "nothing".to_owned()
+    let erased: Vec<String> = ranges
+        .iter()
+        .take(index + usize::from(restore_only))
+        .map(hex)
+        .collect();
+    let mut parts = Vec::new();
+    if !erased.is_empty() {
+        parts.push(format!("erased {}", erased.join(", ")));
+    }
+    if restore_only {
+        // The erase stops at its first error, so the later ones were not tried
+        let untried: Vec<String> = ranges.iter().skip(index + 1).map(hex).collect();
+        if !untried.is_empty() {
+            parts.push(format!("not erased {}", untried.join(", ")));
+        }
     } else {
-        erased.join(", ")
-    };
-    let failed = ranges.get(index).map(hex).unwrap_or_default();
-    format!("erased {erased}; erase failed in {failed}")
+        let failed = ranges.get(index).map(hex).unwrap_or_default();
+        parts.push(if change_possible {
+            format!("erase failed in {failed}, which may be partly erased")
+        } else if parts.is_empty() {
+            format!("erase failed in {failed} before any erase step started")
+        } else {
+            format!("erase failed in {failed} before any erase step started in it")
+        });
+    }
+    parts.join("; ")
 }
 
 /// Image file opi-hub staged for one program

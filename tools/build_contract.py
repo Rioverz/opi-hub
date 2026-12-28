@@ -34,7 +34,7 @@ FIXTURES = CONTRACTS / "fixtures"
 
 API_VERSION = "0.4.0"          # RPC_API_VERSION, pre-1.0 caret (docs/CONTRACTS.md section 2)
 JSONRPC_VERSION = "2.0"
-WORKER_IPC_VERSION = 26
+WORKER_IPC_VERSION = 27
 # What a verify did to the target, worker to hub only
 VERIFY_EFFECT = {"type": "string", "enum": ["none", "algorithm", "host_sequence"]}
 # Largest kHz whose Hz fit 32 bits (MAX_SPEED_KHZ in opi-protocol)
@@ -1945,11 +1945,9 @@ METHODS: list[tuple] = [
      "the first address after the range) only the flash sectors the range "
      "touches are erased, whole; the range must lie in main flash, region must "
      "be main and the token must carry the same range. The result's warnings "
-     "name the sectors erased. With restore_unwritten true the bytes of those "
-     "sectors outside the range are read first and written back; they live "
-     "only in host memory meanwhile, so an erase that fails can lose them. One "
-     "of start and end without the other, an empty range or restore_unwritten "
-     "without a range is refused -32602. With erase_all true (region main, no "
+     "name the sectors erased; the bytes of those sectors outside the range "
+     "are erased too. One of start and end without the other or an empty "
+     "range is refused -32602. With erase_all true (region main, no "
      "range, else -32602) every flash region probe-rs has an algorithm for is "
      "erased, not only main flash. The status lists the regions in "
      "erase_all_regions; show them to the user first, and repeat the list as "
@@ -1961,7 +1959,6 @@ METHODS: list[tuple] = [
      _sess({"region": sref("FlashRegionKind"),
             "start": HEX_ADDR,
             "end": HEX_ADDR,
-            "restore_unwritten": {"type": "boolean", "default": False},
             "erase_all": {"type": "boolean", "default": False},
             "erase_token": ERASE_TOKEN,
             "accept_failed_checks": USER_FILE_ACCEPTANCE},
@@ -2307,7 +2304,6 @@ WORKER_COMMANDS = [
                                              "external"]},
                          "authorize_destructive": {"type": "boolean"},
                          "range": FLASH_RANGE,
-                         "restore_unwritten": {"type": "boolean"},
                          "erase_all": {"type": "boolean"}},
          ["region", "authorize_destructive"]),
     # GDB vFlashErase range in boot flash (since IPC version 14)
@@ -3356,7 +3352,6 @@ def _rpc_fixtures() -> dict[str, dict]:
         "jsonrpc": "2.0", "id": 45, "method": "flash.erase",
         "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",
                    "region": "main", "start": 0x081E0000, "end": 0x08200000,
-                   "restore_unwritten": True,
                    "erase_token": {"target": "STM32H743VITx", "region": "main",
                                    "range": {"start": 0x081E0000,
                                              "end": 0x08200000}}}}
@@ -3720,13 +3715,12 @@ def _worker_fixtures() -> dict[str, dict]:
                  "format": "elf", "preverify": True,
                  "disable_double_buffering": True,
                  "skip_sections": [".extflash"]}}
-    # Client range erase that keeps the bordering bytes
+    # Client range erase of the sectors the range touches
     fx["worker_cmd_flash_erase_sectors"] = {
         "version": WORKER_IPC_VERSION, "generation": gen, "request_id": rid + 7,
         "body": {"command": "flash_erase", "region": "main",
                  "authorize_destructive": True,
-                 "range": {"start": 0x081E0000, "end": 0x08200000},
-                 "restore_unwritten": True}}
+                 "range": {"start": 0x081E0000, "end": 0x08200000}}}
     # Client full erase
     fx["worker_cmd_flash_erase_all"] = {
         "version": WORKER_IPC_VERSION, "generation": gen, "request_id": rid + 8,

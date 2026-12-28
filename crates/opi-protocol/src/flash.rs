@@ -93,7 +93,7 @@ pub struct FlashVerifyParams {
 /// `flash.erase` params
 ///
 /// `start` and `end` come together and narrow the erase to the sectors
-/// they touch, `restore_unwritten` needs them
+/// they touch
 /// `erase_all` erases every flash region and takes neither
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,9 +108,6 @@ pub struct FlashEraseParams {
     /// First address after the range
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<u64>,
-    /// Keep the bytes of the erased sectors outside the range
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restore_unwritten: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub erase_all: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
