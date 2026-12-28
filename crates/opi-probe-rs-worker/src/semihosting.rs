@@ -188,6 +188,11 @@ impl Console {
             self.client_run = matches!(status, CoreStatus::Running | CoreStatus::Sleeping);
             return false;
         }
+        self.answers(status)
+    }
+
+    /// Whether the core stands on a call of the client run
+    pub(crate) fn answers(&self, status: CoreStatus) -> bool {
         self.enabled && self.client_run && !self.pc_written && call_of(status).is_some()
     }
 

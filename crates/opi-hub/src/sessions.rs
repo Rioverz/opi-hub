@@ -295,7 +295,7 @@ pub(crate) enum OwnedChange {
     BreakpointClear(u64),
     WatchpointSet(u64, WatchAccess, u32),
     WatchpointClear(u64),
-    /// Core left at its reset (reset halt, flash not restarted)
+    /// Core may be left at its reset (a reset or a program)
     AtReset,
 }
 

@@ -89,9 +89,8 @@ impl<W: SessionWorker> SessionHub<W> {
             self.write_check(session, credential, kind, command, grant)?
         };
         let owned = self.check_breakpoint(session, command)?;
-        // A reset halt leaves the core at its reset (set if it halts)
-        let reset_halt = matches!(command, WorkerCommand::ResetHalt { .. });
-        let owned = owned.or(reset_halt.then_some(OwnedChange::AtReset));
+        // A reset may leave the core at its reset (set if it halts there)
+        let owned = owned.or(resets_core(command).then_some(OwnedChange::AtReset));
         let summary = issued_summary(command, image_bytes);
         let operation_id = if observer_read {
             self.enqueue_operation(session, credential, kind, policy, summary)?
@@ -467,8 +466,12 @@ impl<W: SessionWorker> SessionHub<W> {
                     runtime.watchpoints.remove(&address);
                 }
                 OwnedChange::AtReset => {
-                    runtime.not_run_since_reset =
-                        matches!(execution, Some(CoreExecution::Halted { .. }));
+                    runtime.not_run_since_reset = matches!(
+                        execution,
+                        Some(CoreExecution::Halted {
+                            stop_reason: StopReason::Reset
+                        })
+                    );
                 }
             }
         }

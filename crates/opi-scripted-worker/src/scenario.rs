@@ -132,6 +132,8 @@ pub(super) enum Scenario {
     UnknownSilicon,
     UnknownStopReason,
     VerifyFailedOnProgram,
+    // A plain reset leaves the core halted at its reset catch
+    ResetCatch,
     // A set watchpoint matches at the next stop of the core
     WatchpointHit,
     WideRegisters,
@@ -142,7 +144,7 @@ pub(super) enum Scenario {
 }
 
 impl Scenario {
-    pub(super) const ALL: [Scenario; 120] = [
+    pub(super) const ALL: [Scenario; 121] = [
         Self::AttachBlockOnce,
         Self::BlockOnDetach,
         Self::Crash,
@@ -263,6 +265,7 @@ impl Scenario {
         Self::BlockOnDetachIgnoreShutdown,
         Self::WatchpointHit,
         Self::VerifyRunsAlgorithm,
+        Self::ResetCatch,
     ];
 
     // Command-line name (kebab-case, only place names are written)
@@ -386,6 +389,7 @@ impl Scenario {
             Self::UnknownSilicon => "unknown-silicon",
             Self::UnknownStopReason => "unknown-stop-reason",
             Self::VerifyFailedOnProgram => "verify-failed-on-program",
+            Self::ResetCatch => "reset-catch",
             Self::WatchpointHit => "watchpoint-hit",
             Self::WideRegisters => "wide-registers",
             Self::WriteFault => "write-fault",

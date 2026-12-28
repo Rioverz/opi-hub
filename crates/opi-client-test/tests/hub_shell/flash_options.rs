@@ -120,6 +120,47 @@ async fn a_program_that_asks_for_halt_leaves_the_session_halted_at_reset() {
     let _ = std::fs::remove_file(log);
 }
 
+// Reset with and without a reset catch that stops the core: the state
+// event and the status say which
+#[tokio::test]
+async fn a_reset_says_whether_the_core_runs_or_stands_at_its_reset() {
+    for (scenario, state, reason) in [
+        ("success", "running", serde_json::Value::Null),
+        ("reset-catch", "halted", "reset".into()),
+    ] {
+        let log = command_log(&format!("reset-state-{scenario}"));
+        let task = resolve_server(scenario, &log, ATTACH_TIMEOUT).await;
+        let mut owner = negotiated(&task).await;
+        let session = flash_session(&mut owner).await;
+        let named = serde_json::json!({"session_id": session});
+        let mut watcher = negotiated(&task).await;
+        rpc(&mut watcher, "session.subscribe", serde_json::Value::Null).await;
+        let halt = serde_json::json!({"timeout_ms": 100});
+        // The state before is a user halt, so the reset is a change
+        let ran = rpc(&mut owner, "debug.run", named.clone()).await;
+        assert!(ran.result.is_some(), "{scenario}: {ran:?}");
+        let params = session_params("debug.halt", &session, &halt);
+        let halted = rpc(&mut owner, "debug.halt", params).await;
+        assert!(halted.result.is_some(), "{scenario}: {halted:?}");
+        loop {
+            let (_, changed) = up_to_state_change(&mut watcher).await;
+            if changed["status"]["stop_reason"] == "user_halt" {
+                break;
+            }
+        }
+        let reply = rpc(&mut owner, "debug.reset", named.clone()).await;
+        assert!(reply.result.is_some(), "{scenario}: {reply:?}");
+        let (_, changed) = up_to_state_change(&mut watcher).await;
+        let asked = rpc(&mut owner, "session.status", named.clone()).await;
+        for status in [&changed["status"], &asked.result.unwrap()] {
+            assert_eq!(status["run_state"], state, "{scenario}");
+            assert_eq!(status["stop_reason"], reason, "{scenario}");
+        }
+        task.shutdown().await;
+        let _ = std::fs::remove_file(log);
+    }
+}
+
 // Each option reaches the worker alone, and none does when not asked
 #[tokio::test]
 async fn each_program_option_reaches_the_worker_only_when_asked() {

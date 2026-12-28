@@ -608,7 +608,7 @@ pub enum WorkerReply {
     Ack {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stop_reason: Option<StopReason>,
-        /// Halt and step: watchpoints that matched, in the order they were set
+        /// Halt, step and reset: watchpoints that matched, in set order
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         watchpoints: Vec<u64>,
         /// Halt on a semihosting call: what no status told yet, its exit too

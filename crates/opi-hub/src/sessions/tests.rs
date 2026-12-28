@@ -4089,7 +4089,7 @@ fn execution_is_derived_from_command_outcomes_and_reported_once_per_change() {
 // whether it reads status after, for each known and reported pair
 #[test]
 fn every_effect_reply_and_execution_pair_keeps_its_answer() {
-    use ExecutionEffect::{Halts, None as NoEffect, Read, Resumes};
+    use ExecutionEffect::{Halts, None as NoEffect, Read, Resets, Resumes};
     let halted = |stop_reason| CoreExecution::Halted { stop_reason };
     let ack_step = WorkerReply::Ack {
         stop_reason: Some(StopReason::Step),
@@ -4110,6 +4110,9 @@ fn every_effect_reply_and_execution_pair_keeps_its_answer() {
         (Resumes, &ack_step, running),
         (Resumes, &ack, running),
         (Resumes, &other, None),
+        (Resets, &ack_step, Some(halted(StopReason::Step))),
+        (Resets, &ack, running),
+        (Resets, &other, None),
         (Halts, &ack_step, Some(halted(StopReason::Step))),
         (Halts, &ack, Some(halted(StopReason::Unknown))),
         (Halts, &other, None),
@@ -4128,6 +4131,7 @@ fn every_effect_reply_and_execution_pair_keeps_its_answer() {
     for (effect, reads) in [
         (NoEffect, false),
         (Resumes, false),
+        (Resets, false),
         (Halts, false),
         (Read, true),
     ] {
@@ -7042,7 +7046,7 @@ fn worker_command_place(command: &WorkerCommand) -> usize {
 
 #[test]
 fn every_worker_command_has_its_session_policy() {
-    use ExecutionEffect::{Halts, None, Read, Resumes};
+    use ExecutionEffect::{Halts, None, Read, Resets, Resumes};
     let policy = |destructive, lease_free_read, owned_change, effect| CommandPolicy {
         destructive,
         lease_free_read,
@@ -7065,7 +7069,7 @@ fn every_worker_command_has_its_session_policy() {
         ),
         ("Run", policy(false, false, false, Resumes)),
         ("Step", policy(false, false, false, Halts)),
-        ("Reset", policy(false, false, false, Resumes)),
+        ("Reset", policy(false, false, false, Resets)),
         ("ResetHalt", policy(false, false, false, Halts)),
         ("ReadMemory", policy(false, true, false, None)),
         ("WriteMemory", policy(false, false, false, None)),
@@ -12867,36 +12871,40 @@ fn watchpoint_stop(
     summary
 }
 
-// A step that stops on a watchpoint names it in the state event of that
-// stop, in the summary and in the status (one place names it)
+// A step or reset that stops on a watchpoint names it in the state event
+// of that stop, in the summary and in the status (one place names it)
 #[test]
-fn a_step_onto_a_watchpoint_names_it_in_the_state_event_the_summary_and_the_status() {
-    let mut hub = test_hub(vec![probe("a", Some("A"))]);
-    let owner = ConnectionCredential::issue();
-    let address = 0x2000_0010;
-    let session = watching_session(&mut hub, &owner, &[address]);
-    hub.runtime_mut(session).unwrap().execution = CoreExecution::Halted {
-        stop_reason: StopReason::Breakpoint,
-    };
-    let mut events = recording(&mut hub);
-    let step = (Method::DebugStep, WorkerCommand::Step);
-    let summary = watchpoint_stop(&mut hub, &owner, session, step, vec![address]);
-    let told: Vec<(CoreExecution, Option<u64>)> = hub
-        .poll(&mut events)
-        .unwrap()
-        .iter()
-        .filter_map(stored_status)
-        .map(|status| (status.execution, status.watchpoint_address))
-        .collect();
-    let stopped = CoreExecution::Halted {
-        stop_reason: StopReason::Watchpoint,
-    };
-    assert_eq!(told, vec![(stopped, Some(address))]);
-    assert_eq!(summary.watchpoint_address, Some(address));
-    assert_eq!(
-        status_of_session(&hub, session).watchpoint_address,
-        Some(address)
-    );
+fn a_step_or_reset_onto_a_watchpoint_names_it_in_the_state_event_the_summary_and_the_status() {
+    for command in [
+        (Method::DebugStep, WorkerCommand::Step),
+        (Method::DebugReset, WorkerCommand::Reset),
+    ] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let address = 0x2000_0010;
+        let session = watching_session(&mut hub, &owner, &[address]);
+        hub.runtime_mut(session).unwrap().execution = CoreExecution::Halted {
+            stop_reason: StopReason::Breakpoint,
+        };
+        let mut events = recording(&mut hub);
+        let summary = watchpoint_stop(&mut hub, &owner, session, command, vec![address]);
+        let told: Vec<(CoreExecution, Option<u64>)> = hub
+            .poll(&mut events)
+            .unwrap()
+            .iter()
+            .filter_map(stored_status)
+            .map(|status| (status.execution, status.watchpoint_address))
+            .collect();
+        let stopped = CoreExecution::Halted {
+            stop_reason: StopReason::Watchpoint,
+        };
+        assert_eq!(told, vec![(stopped, Some(address))]);
+        assert_eq!(summary.watchpoint_address, Some(address));
+        assert_eq!(
+            status_of_session(&hub, session).watchpoint_address,
+            Some(address)
+        );
+    }
 }
 
 // Two steps in a row that each stop on a different watchpoint: the core
@@ -17307,6 +17315,33 @@ fn a_flash_without_an_elf_that_moved_the_block_shows_it_only_after_a_run() {
     let (bytes, lost, _) = read_rtt(&mut hub, session, &owner, 0, 0);
     assert_eq!(lost, 0);
     assert!(bytes == held_at_halt(), "{} bytes", bytes.len());
+}
+
+// Only a halt at the reset counts as not run since it: its RAM text is
+// of the run before. Any other stop came after the firmware ran
+#[test]
+fn a_core_is_not_run_since_its_reset_only_while_it_stands_there() {
+    let halted = |stop_reason| CoreExecution::Halted { stop_reason };
+    for (execution, at_reset) in [
+        (CoreExecution::Running, false),
+        (halted(StopReason::Reset), true),
+        (halted(StopReason::Breakpoint), false),
+        (halted(StopReason::Fault), false),
+    ] {
+        let owner = ConnectionCredential::issue();
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session = found_at_axi(&mut hub, &owner, None);
+        let operation = hub
+            .begin_command(session, &owner, Method::DebugReset, &WorkerCommand::Reset)
+            .unwrap();
+        let outcome = CommandOutcome::Succeeded(Some(execution));
+        hub.complete_command(session, operation, outcome).unwrap();
+        assert_eq!(execution_now(&hub, session), execution);
+        let marked = hub.runtime(session).unwrap().not_run_since_reset;
+        assert_eq!(marked, at_reset, "{execution:?}");
+        run(&mut hub, session, &owner);
+        assert!(!hub.runtime(session).unwrap().not_run_since_reset);
+    }
 }
 
 // H1: core the hub left at its reset (reset-halt, flash without

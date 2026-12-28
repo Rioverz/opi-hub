@@ -6,7 +6,8 @@ use std::time::SystemTime;
 
 use opi_protocol::{
     FlashRegion, ImageFormat, ResetAfterProgram, RttReadBytes, RttScan, SemihostingExit,
-    SemihostingReport, SemihostingStream, StopReason, WorkerCommand, WorkerReply, WorkerRunState,
+    SemihostingReport, SemihostingStream, StopReason, WatchAccess, WorkerCommand, WorkerReply,
+    WorkerRunState,
 };
 use opi_worker_runtime::{Running, WorkerAdapter};
 use probe_rs::architecture::arm::ap::CSW;
@@ -37,6 +38,8 @@ const DHCSR: u32 = 0xE000_EDF0;
 const DCRSR: u32 = 0xE000_EDF4;
 const DCRDR: u32 = 0xE000_EDF8;
 const DEMCR: u32 = 0xE000_EDFC;
+const DWT_CTRL: u32 = 0xE000_1000;
+const DWT_FUNCTION0: u32 = 0xE000_1028;
 
 const DEBUG_KEY: u32 = 0xA05F;
 const C_DEBUGEN: u32 = 1 << 0;
@@ -51,6 +54,8 @@ const DFSR_BKPT: u32 = 1 << 1;
 const DFSR_DWTTRAP: u32 = 1 << 2;
 const DFSR_VCATCH: u32 = 1 << 3;
 const SYSRESETREQ: u32 = 1 << 2;
+const ONE_COMPARATOR: u32 = 1 << 28;
+const FUNCTION_MATCHED: u32 = 1 << 24;
 const VC_CORERESET: u32 = 1 << 0;
 const REGISTER_WRITE: u32 = 1 << 16;
 const REGISTER_SELECT: u32 = 0xFF;
@@ -126,6 +131,10 @@ enum Stop {
 
 // Firmware as a list of stops, memory and the debug registers
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one state of the fake board on its own"
+)]
 pub(crate) struct Board {
     memory: BTreeMap<u32, u8>,
     registers: [u32; REGISTERS],
@@ -154,6 +163,8 @@ pub(crate) struct Board {
     register_writes: u32,
     // Reads touching this address fail
     fails_at: Option<u32>,
+    // The firmware touches the watched address all the time
+    touches_watched: bool,
     blocks: u32,
     texts: u32,
 }
@@ -180,6 +191,7 @@ impl Board {
             releases: 0,
             register_writes: 0,
             fails_at: None,
+            touches_watched: false,
             blocks: BLOCK,
             texts: TEXT,
         }
@@ -443,6 +455,11 @@ impl Board {
             DCRDR => self.transfer = word,
             DEMCR => self.demcr = word,
             AIRCR if word & SYSRESETREQ != 0 => self.reset(),
+            DWT_FUNCTION0 if word != 0 && self.touches_watched && !self.halted => {
+                self.poke_words(address, &[word | FUNCTION_MATCHED]);
+                self.halted = true;
+                self.dfsr |= DFSR_DWTTRAP;
+            }
             _ => self.poke_words(address, &[word]),
         }
     }
@@ -734,7 +751,17 @@ pub(crate) fn attached(option: bool, running: bool) -> (ProbeRsAdapter, Bench) {
 
 // As `attached`, the board described by this target
 fn attached_as(target: Target, option: bool, running: bool) -> (ProbeRsAdapter, Bench) {
-    let bench = Bench(Arc::new(Mutex::new(Board::new())));
+    attached_to(target, Board::new(), option, running)
+}
+
+// As `attached_as`, on this board
+fn attached_to(
+    target: Target,
+    board: Board,
+    option: bool,
+    running: bool,
+) -> (ProbeRsAdapter, Bench) {
+    let bench = Bench(Arc::new(Mutex::new(board)));
     let mut adapter = adapter_on(target, &bench);
     if running {
         let mut board = bench.board();
@@ -853,6 +880,110 @@ impl Told {
         self.exits.extend(report.exit);
         report.calls > 0 && !exited
     }
+}
+
+// Plain reset with and without an RTT block to clear: no reason when the
+// core runs, reset when it stands at its catch, which stays as it was
+#[test]
+fn a_reset_answers_whether_the_core_runs_or_stands_at_its_reset() {
+    const RTT_BLOCK: u32 = 0x2000_0800;
+    const RTT_ID: &[u8] = b"SEGGER RTT\0\0\0\0\0\0";
+    for block in [None, Some(u64::from(RTT_BLOCK))] {
+        for (catch, reason) in [(0, None), (VC_CORERESET, Some(StopReason::Reset))] {
+            let row = format!("{block:?} {catch}");
+            let (mut adapter, bench) = attached(false, true);
+            adapter.rtt_last = block;
+            bench.board().poke(RTT_BLOCK, RTT_ID);
+            bench.board().demcr |= catch;
+            let reply = adapter.execute(WorkerCommand::Reset);
+            assert_eq!(reply, WorkerReply::ack(reason), "{row}");
+            let board = bench.board();
+            assert_eq!(board.halted, reason.is_some(), "{row}");
+            assert_eq!(board.demcr & VC_CORERESET, catch, "{row}");
+            let kept = board.word(RTT_BLOCK) == u32::from_le_bytes(*b"SEGG");
+            assert_eq!(kept, block.is_none(), "{row}");
+        }
+    }
+}
+
+// Semihosting call reached before the read: running while the console
+// serves it, its text comes with the next status, else a halt as read
+#[test]
+fn a_reset_that_reaches_a_call_at_once_leaves_it_to_the_next_status() {
+    let served = (WorkerRunState::Running, None, vec![stdout(b"boot")]);
+    let halt = Some(StopReason::Breakpoint);
+    let halted = (WorkerRunState::Halted, halt, Vec::new());
+    for (option, reason, after) in [(true, None, served), (false, halt, halted)] {
+        let (mut adapter, bench) = attached(option, true);
+        bench.board().write0("boot");
+        let reply = adapter.execute(WorkerCommand::Reset);
+        assert_eq!(reply, WorkerReply::ack(reason), "{option}");
+        let (state, reason, told) = drained(&mut adapter);
+        assert_eq!((state, reason, told.text), after, "{option}");
+    }
+}
+
+// The watchpoint is back on right after the reset and the core runs into it
+// before the read: the reply names it, as a status does
+#[test]
+fn a_reset_that_halts_on_a_watchpoint_at_once_names_it() {
+    const WATCHED: u64 = 0x2000_0400;
+    // The attach counts the comparators
+    let mut board = Board::new();
+    board.poke_words(DWT_CTRL, &[ONE_COMPARATOR]);
+    let (mut adapter, bench) = attached_to(built_in("STM32F072RB"), board, false, true);
+    let set = WorkerCommand::WatchpointSet {
+        address: WATCHED,
+        length: 4,
+        access: WatchAccess::Write,
+    };
+    acked(&mut adapter, set);
+    bench.board().touches_watched = true;
+    let reply = adapter.execute(WorkerCommand::Reset);
+    let named = WorkerReply::Ack {
+        stop_reason: Some(StopReason::Watchpoint),
+        watchpoints: vec![WATCHED],
+        semihosting: None,
+    };
+    assert_eq!(reply, named);
+}
+
+// A reset catch another tool left on stays on when preverify finds
+// nothing to write: the core halts at it, the status reads a fault
+#[test]
+fn a_program_with_nothing_to_write_runs_into_a_left_reset_catch_as_a_fault() {
+    let (mut adapter, bench) = attached(false, true);
+    bench.board().demcr |= VC_CORERESET;
+    // Unwritten flash reads as zero, as the image of a whole sector
+    let path = image_file(&[0; 0x800]);
+    let reply = adapter.execute(WorkerCommand::FlashProgram {
+        chip_erase: false,
+        image_path: path.to_str().unwrap().into(),
+        format: ImageFormat::Raw,
+        base_address: Some(FLASH),
+        verify: false,
+        runs: Vec::new(),
+        reset: ResetAfterProgram::Run,
+        skip_erase: false,
+        restore_unwritten: false,
+        preverify: true,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
+    });
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        matches!(
+            reply,
+            WorkerReply::FlashResult {
+                restarted: true,
+                ..
+            }
+        ),
+        "{reply:?}"
+    );
+    let (state, reason, _) = status(&mut adapter);
+    let caught = (WorkerRunState::Halted, Some(StopReason::Fault));
+    assert_eq!((state, reason), caught);
 }
 
 fn stdout(text: &[u8]) -> (SemihostingStream, Vec<u8>) {

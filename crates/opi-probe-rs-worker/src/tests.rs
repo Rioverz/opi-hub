@@ -19,7 +19,7 @@ use opi_protocol::{
 
 use crate::adapter::open_session;
 use crate::core_state::{
-    DEMCR, DHCSR, FP_CTRL, ResetLatch, find_register, note_reset, note_reset_if,
+    DEMCR, DHCSR, FP_CTRL, ResetLatch, find_register, note_reset, note_reset_if, reset_catch_set,
     restore_after_reset,
 };
 use crate::families::TargetRegistry;
@@ -3196,6 +3196,8 @@ struct ScriptedCore {
     refuse_clear: bool,
     refuse_halt: bool,
     refuse_status: bool,
+    // Reset catch the core answers (None refuses the read)
+    reset_catch: Option<bool>,
     image: Option<LateImage>,
 }
 
@@ -3218,6 +3220,7 @@ enum CoreStep {
     ResetAndHalt(Duration),
     Halt(Duration),
     ClearRtt(u64),
+    ReadCatch,
 }
 
 impl ScriptedCore {
@@ -3280,6 +3283,12 @@ impl crate::adapter::ResetCore for ScriptedCore {
             image.old_text = image.running && image.recreates;
         }
         Ok(())
+    }
+
+    fn catches_reset(&mut self) -> Result<bool, probe_rs::Error> {
+        self.calls.push(CoreStep::ReadCatch);
+        self.reset_catch
+            .ok_or_else(|| probe_rs::Error::Other("scripted catch refusal".into()))
     }
 }
 
@@ -4146,6 +4155,26 @@ impl MemoryInterface for DebugBus {
     }
     fn flush(&mut self) -> Result<(), probe_rs::Error> {
         Ok(())
+    }
+}
+
+// Bit 0 of DEMCR alone is the reset catch, and it is only read
+#[test]
+fn the_reset_catch_is_one_read_of_demcr_on_a_cortex_m() {
+    const HARD_FAULT_CATCH: u32 = 1 << 10;
+    for (demcr, on) in [
+        (1, true),
+        (DEMCR_DWT | HARD_FAULT_CATCH | 1, true),
+        (DEMCR_DWT | HARD_FAULT_CATCH, false),
+        (0, false),
+    ] {
+        let mut bus = DebugBus::default();
+        bus.words.insert(DEMCR, demcr);
+        assert_eq!(reset_catch_set(&mut bus, true).unwrap(), on, "{demcr:#x}");
+        assert_eq!(bus.accesses, [BusAccess::Read(DEMCR, demcr)]);
+        bus.accesses.clear();
+        assert!(!reset_catch_set(&mut bus, false).unwrap(), "{demcr:#x}");
+        assert_eq!(bus.accesses, [], "{demcr:#x}");
     }
 }
 
@@ -6102,6 +6131,54 @@ impl crate::adapter::ResetCore for PreviousCore {
         }
         Ok(())
     }
+
+    fn catches_reset(&mut self) -> Result<bool, probe_rs::Error> {
+        Ok(false)
+    }
+}
+
+// Halted core after a plain reset: the reset catch decides, whatever
+// DFSR says, a failed read keeps the reason. Others are not asked
+#[test]
+fn a_halt_after_a_reset_is_named_reset_only_with_the_reset_catch_on() {
+    use opi_protocol::StopReason;
+    use probe_rs::{BreakpointCause, CoreStatus, HaltReason};
+    let vector = CoreStatus::Halted(HaltReason::Exception);
+    let stale = CoreStatus::Halted(HaltReason::Breakpoint(BreakpointCause::Hardware));
+    let rows = [
+        (vector, Some(true), Some(StopReason::Reset)),
+        (vector, Some(false), Some(StopReason::Fault)),
+        (vector, None, Some(StopReason::Fault)),
+        (stale, Some(true), Some(StopReason::Reset)),
+        (stale, Some(false), Some(StopReason::Breakpoint)),
+        (CoreStatus::Running, Some(true), None),
+        (CoreStatus::Sleeping, Some(true), None),
+        (CoreStatus::LockedUp, Some(true), None),
+    ];
+    for (status, reset_catch, expected) in rows {
+        let row = format!("{status:?} {reset_catch:?}");
+        let mut core = ScriptedCore {
+            statuses: [status].into(),
+            reset_catch,
+            ..ScriptedCore::default()
+        };
+        let console = Console::default();
+        let reason = crate::adapter::halted_after_reset(&mut core, &console);
+        assert_eq!(reason, expected, "{row}");
+        let asked: &[CoreStep] = match expected {
+            Some(_) => &[CoreStep::Status, CoreStep::ReadCatch],
+            None => &[CoreStep::Status],
+        };
+        assert_eq!(core.calls, asked, "{row}");
+    }
+    let mut unread = ScriptedCore {
+        refuse_status: true,
+        reset_catch: Some(true),
+        ..ScriptedCore::default()
+    };
+    let console = Console::default();
+    let reason = crate::adapter::halted_after_reset(&mut unread, &console);
+    assert_eq!((reason, unread.status_reads), (None, 1));
 }
 
 // Every post-program reset choice
