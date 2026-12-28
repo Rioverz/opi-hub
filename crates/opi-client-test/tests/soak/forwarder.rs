@@ -238,6 +238,7 @@ fn attach() -> WorkerCommand {
         under_reset: false,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     }
 }
 

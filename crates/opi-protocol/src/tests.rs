@@ -7781,6 +7781,7 @@ fn the_worker_attach_option_is_absent_unless_true() {
         under_reset: false,
         speed_khz: None,
         semihosting,
+        client_running: false,
     };
     for on in [false, true] {
         let wire = serde_json::to_value(attach(on)).unwrap();

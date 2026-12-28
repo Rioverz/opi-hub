@@ -366,13 +366,17 @@ Each is a contract fact of 1.0.
     about 67 kB/s. The three methods need no session and no lease.
 - **Semihosting console (`semihosting.read` and the `semihosting` attach option, added in 0.3.0):**
   - `session.attach` with `semihosting: true` has the session's worker answer the firmware's console calls while a
-    client's `debug.run`, `debug.reset` or a program with a run reset runs the core; the client sees no breakpoint
-    halt. An attach to a running core counts as a run. A halt, step, reset halt, erase, program with a halt reset or
-    verify that may have run code on the target (see `flash.verify`) ends that until the next run, and the next run or
-    step first answers the call the core stands on. A PC written away from the call drops it; a PC written back to the
-    same call still has it answered on the next run, or on the run after it when a hardware breakpoint is on the call
-    (below). A join keeps the first attach's option and is refused -32602 when it asks for `true` in a session attached
-    without it.
+    client's `debug.run`, `debug.reset` or a program with a run reset runs the core; the client sees no breakpoint halt.
+    An attach to a running core counts as a run. So does a rebuild after a lost worker when the client had the core
+    running, unless the worker was lost during a program, erase or verify, or in the status read after one: the call it
+    stands on is answered. A halt, step, reset halt, erase, program with a halt reset or verify that may have run code
+    on the target (see `flash.verify`) ends that until the next run, and the next run or step first answers the call the
+    core stands on. When a new worker finds the core stopped on a call that no worker has read, the first run or step
+    can pass over that call without answering it. This can happen when a session starts on a core another program left
+    stopped, and after a worker is lost during a run, a reset or a flash. A PC written away from the call drops it; a PC
+    written back to the same call still has it answered on the next run, or on the run after it when a hardware
+    breakpoint is on the call (below). A join keeps the first attach's option and is refused -32602 when it asks for
+    `true` in a session attached without it.
   - A hardware breakpoint on a semihosting call stops the program there before the call is answered, reason
     `breakpoint`; the next run or step answers it once and goes on. After a step or a PC write that leaves the program
     on such a call, or a halt that stops it there before the call ran, the next run or step stops there at once
@@ -398,16 +402,21 @@ Each is a contract fact of 1.0.
     `exit_status: 1`. A program that sends plain `SYS_EXIT` (older newlib) reports every application exit as
     `success: true`.
   - `exit` is the exit of the current run. A reset, run, step, program, erase or verify that may have run code on the
-    target (see `flash.verify`) clears it, and so does the board's reset button once a status poll sees it, on
-    Cortex-M only. The text and `unsupported` last as long as the session. The text of the next run follows the last
-    run's with no mark between them.
+    target (see `flash.verify`) clears it, and so does the board's reset button once a status poll sees it, on Cortex-M
+    only. When the board was reset and `debug.halt` comes before the hub has seen that reset, the next status can clear
+    an exit the halt answered; another `debug.halt` tells it again. A program or erase that is refused before it touches
+    the target, or cancelled before it starts, leaves `exit` as it is and the console served as before. After a lost
+    worker it is kept only while the core is still halted on it. The text and `unsupported` last as long as the session.
+    The text of the next run follows the last run's with no mark between them.
   - After a detach the firmware's next semihosting call faults, as no debugger answers it. After a new attach, reset
     the core.
   - Limits of the debug engine:
     - After an exit and the board's reset button, the core halts at the next call, reported as `reset` (or
       `breakpoint` when a status poll saw it running first). The next `debug.run` serves that call and the rest.
-    - A core that restarts on its own (the reset button, a watchdog or a firmware reset) and halts at the same
-      call within one status poll is reported with the kept call, so a new exit there can show the old exit status.
+    - A core that restarts on its own (the reset button, a watchdog or a firmware reset) and halts at the same call
+      instruction within one status poll is reported with the kept call. A new exit there can show the old exit status,
+      and in firmware whose calls all use one instruction another call can be told as the old exit, also by
+      `debug.halt`; the next run then passes that call unanswered. `debug.reset` avoids this.
     - With the core halted on a call, calling a function from GDB (`call f(x)`) works, but the firmware's call is then
       lost: the next run does not answer it, and `unsupported` goes up by one. After a lost open of `:tt`, reset and run
       again to get that stream back.

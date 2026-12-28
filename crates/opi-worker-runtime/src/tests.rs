@@ -116,6 +116,7 @@ impl WorkerAdapter for Warned {
         WorkerReply::Ack {
             stop_reason: None,
             watchpoints: Vec::new(),
+            semihosting: None,
         }
     }
 
@@ -304,6 +305,7 @@ impl WorkerAdapter for Blocking {
         WorkerReply::Ack {
             stop_reason: None,
             watchpoints: Vec::new(),
+            semihosting: None,
         }
     }
 }
@@ -461,6 +463,7 @@ impl WorkerAdapter for Seen {
         WorkerReply::Ack {
             stop_reason: None,
             watchpoints: Vec::new(),
+            semihosting: None,
         }
     }
 }
@@ -505,6 +508,7 @@ impl WorkerAdapter for Reporting {
             WorkerReply::Ack {
                 stop_reason: None,
                 watchpoints: Vec::new(),
+                semihosting: None,
             }
         }
     }
@@ -594,7 +598,8 @@ fn only_a_flash_writes_its_progress_and_before_its_reply() {
                 22,
                 WorkerReply::Ack {
                     stop_reason: None,
-                    watchpoints: Vec::new()
+                    watchpoints: Vec::new(),
+                    semihosting: None
                 }
             ),
         ]
@@ -738,7 +743,8 @@ fn a_command_at_another_ipc_version_is_answered_and_the_worker_keeps_serving() {
         replies[2].body,
         WorkerReply::Ack {
             stop_reason: None,
-            watchpoints: Vec::new()
+            watchpoints: Vec::new(),
+            semihosting: None
         }
     );
     assert_eq!(
@@ -821,6 +827,7 @@ impl WorkerAdapter for Flashing {
         WorkerReply::Ack {
             stop_reason: None,
             watchpoints: Vec::new(),
+            semihosting: None,
         }
     }
 
@@ -1038,7 +1045,8 @@ fn a_cancel_for_anything_but_a_running_flash_changes_nothing() {
         flash.reply().body,
         WorkerReply::Ack {
             stop_reason: None,
-            watchpoints: Vec::new()
+            watchpoints: Vec::new(),
+            semihosting: None
         }
     );
     flash.send(11, cancel(10));
@@ -1141,6 +1149,7 @@ impl WorkerAdapter for Plain {
         WorkerReply::Ack {
             stop_reason: None,
             watchpoints: Vec::new(),
+            semihosting: None,
         }
     }
 }
@@ -1314,6 +1323,7 @@ impl WorkerAdapter for Cued {
         WorkerReply::Ack {
             stop_reason: None,
             watchpoints: Vec::new(),
+            semihosting: None,
         }
     }
 
@@ -1567,6 +1577,7 @@ impl WorkerAdapter for Stepping {
                 return WorkerReply::Ack {
                     stop_reason: None,
                     watchpoints: Vec::new(),
+                    semihosting: None,
                 };
             }
         };
@@ -1640,6 +1651,7 @@ fn the_attach_step_sets_the_flash_idle_clock_until_a_detach() {
             under_reset: false,
             speed_khz: None,
             semihosting: false,
+            client_running: false,
         },
     );
     let stepped = CommandDeadlines::FROZEN
@@ -1693,6 +1705,7 @@ impl WorkerAdapter for Holding {
         WorkerReply::Ack {
             stop_reason: None,
             watchpoints: Vec::new(),
+            semihosting: None,
         }
     }
 

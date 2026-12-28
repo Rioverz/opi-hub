@@ -127,8 +127,9 @@ impl<W: SessionWorker> SessionHub<W> {
         if ends_handle || matches!(command, WorkerCommand::Run | WorkerCommand::Step) {
             runtime.rtt.core_ran();
             runtime.not_run_since_reset = false;
-            if let Some(console) = runtime.semihosting.as_mut() {
-                console.exit = None;
+            // A refused flash keeps the exit, so a flash clears it at its end
+            if !policy.effect.reads_status() {
+                runtime.forget_exit();
             }
         }
         // One drain before command (due mark or owed catch-up)
@@ -159,6 +160,7 @@ impl<W: SessionWorker> SessionHub<W> {
             cancel_asked,
             flash_step,
             acked: Vec::new(),
+            console: None,
         })
     }
 
@@ -434,6 +436,16 @@ impl<W: SessionWorker> SessionHub<W> {
         }
         // Use opi-hub generation (replacement supervisor restarts count at 1)
         self.complete_in_flight_with(session, pending.generation, &outcome, answer)?;
+        // A verify that ran code cleared the exit already (verify_ran)
+        let flashed = pending.reads_status
+            && !pending.keeps_flashed
+            && matches!(
+                outcome,
+                CommandOutcome::Succeeded(_) | CommandOutcome::FinishedWithError(..)
+            );
+        if flashed {
+            self.runtime_mut(session)?.forget_exit();
+        }
         let (owned, execution) = match outcome {
             CommandOutcome::Succeeded(execution)
             | CommandOutcome::FinishedWithError(execution, _) => (pending.owned, execution),
@@ -802,7 +814,7 @@ impl<W: SessionWorker> SessionHub<W> {
     /// Apply reset the hub did not command (one state change)
     ///
     /// Epoch rises, RTT handle dropped, refused comparators leave sets
-    fn apply_reset(
+    pub(super) fn apply_reset(
         &mut self,
         session: SessionId,
         reported: CoreExecution,
@@ -812,9 +824,7 @@ impl<W: SessionWorker> SessionHub<W> {
         runtime.external_resets += 1;
         runtime.rtt.drop_handle();
         // Before the console report of this reply (its exit is newer)
-        if let Some(console) = runtime.semihosting.as_mut() {
-            console.exit = None;
-        }
+        runtime.forget_exit();
         for refused in refused {
             let unit = match refused.unit {
                 Comparator::Breakpoint => {

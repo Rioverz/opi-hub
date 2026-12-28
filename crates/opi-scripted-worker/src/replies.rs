@@ -728,6 +728,7 @@ impl ScriptedAdapter {
                         Some(WorkerReply::Ack {
                             stop_reason: Some(StopReason::Watchpoint),
                             watchpoints: self.watched.clone(),
+                            semihosting: None,
                         })
                     }
                     other => Some(other),

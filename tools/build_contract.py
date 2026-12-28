@@ -34,7 +34,7 @@ FIXTURES = CONTRACTS / "fixtures"
 
 API_VERSION = "0.4.0"          # RPC_API_VERSION, pre-1.0 caret (docs/CONTRACTS.md section 2)
 JSONRPC_VERSION = "2.0"
-WORKER_IPC_VERSION = 27
+WORKER_IPC_VERSION = 28
 # What a verify did to the target, worker to hub only
 VERIFY_EFFECT = {"type": "string", "enum": ["none", "algorithm", "host_sequence"]}
 # Largest kHz whose Hz fit 32 bits (MAX_SPEED_KHZ in opi-protocol)
@@ -2134,8 +2134,9 @@ METHODS: list[tuple] = [
      "halt seen. Other calls are not served and are counted in "
      "unsupported. A firmware exit halts the core "
      "with stop reason semihosting_exit and sets exit, the exit of the "
-     "current run: a reset, run, step or flash clears it, and so does a "
-     "reset the hub did not start once a status poll sees it (Cortex-M "
+     "current run: a reset, run or step clears it, and so does a program or "
+     "erase that was not refused or cancelled, or a verify that may have run "
+     "code, and so does a reset the hub did not start once a status poll sees it (Cortex-M "
      "only). from, max_bytes, "
      "wait_ms, idle_ms, next, lost and stopped work as in rtt.read; text "
      "is of one stream, and stopped epoch means the next text is of the "
@@ -2246,7 +2247,9 @@ WORKER_COMMANDS = [
                     # Optional probe clock set first (since IPC version 15)
                     "speed_khz": SPEED_KHZ,
                     # Console calls answered (since IPC version 20)
-                    "semihosting": {"type": "boolean"}},
+                    "semihosting": {"type": "boolean"},
+                    # Rebuild whose client ran the core (since IPC version 28)
+                    "client_running": {"type": "boolean"}},
          # Transport optional since IPC version 7 (absent: probe-rs picks)
          ["under_reset"]),
     _cmd("detach"),
@@ -2392,7 +2395,9 @@ WORKER_REPLIES = [
     # Generic success (stop_reason only when core stopped)
     # watchpoints: matched at a halt or step, in set order (IPC version 24)
     _rep("ack", {"stop_reason": WORKER_STOP_REASON,
-                 "watchpoints": WORKER_MATCHED}),
+                 "watchpoints": WORKER_MATCHED,
+                 # Halt on a semihosting call (since IPC version 28)
+                 "semihosting": WORKER_SEMIHOSTING}),
     _rep("memory", {"address": U64, "data": BYTES_B64}, ["address", "data"]),
     _rep("register", {"name": {"type": "string"}, "value": U64,
                       "available": {"type": "boolean"}},

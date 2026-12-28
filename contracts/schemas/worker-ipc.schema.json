@@ -51,6 +51,9 @@
         {
           "additionalProperties": false,
           "properties": {
+            "client_running": {
+              "type": "boolean"
+            },
             "command": {
               "const": "attach"
             },
@@ -817,7 +820,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 27
+          "const": 28
         }
       },
       "required": [
@@ -1036,6 +1039,79 @@
           "properties": {
             "reply": {
               "const": "ack"
+            },
+            "semihosting": {
+              "additionalProperties": false,
+              "properties": {
+                "calls": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "exit": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "exit_status": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "reason": {
+                      "description": "ADP code of a failure",
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "subcode": {
+                      "maximum": 4294967295,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ],
+                  "type": "object"
+                },
+                "pieces": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bytes": {
+                        "contentEncoding": "base64",
+                        "description": "base64-encoded bytes",
+                        "type": "string"
+                      },
+                      "stream": {
+                        "enum": [
+                          "stdout",
+                          "stderr"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "stream",
+                      "bytes"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "unsupported": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "calls",
+                "unsupported"
+              ],
+              "type": "object"
             },
             "stop_reason": {
               "enum": [
@@ -1960,7 +2036,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 27
+          "const": 28
         }
       },
       "required": [

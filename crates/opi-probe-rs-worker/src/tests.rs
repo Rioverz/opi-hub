@@ -3075,7 +3075,8 @@ fn a_run_resumes_only_a_halted_core() {
             reply,
             WorkerReply::Ack {
                 stop_reason: None,
-                watchpoints: Vec::new()
+                watchpoints: Vec::new(),
+                semihosting: None
             },
             "{status:?}"
         );
@@ -3127,6 +3128,7 @@ fn a_halt_asks_only_a_core_that_is_not_halted() {
         let ack = WorkerReply::Ack {
             stop_reason,
             watchpoints,
+            semihosting: None,
         };
         assert_eq!(reply, ack, "{status:?}");
         assert_eq!(core.calls, [CoreStep::Status; 2], "{status:?}");
@@ -3147,6 +3149,7 @@ fn a_halt_asks_only_a_core_that_is_not_halted() {
         let ack = WorkerReply::Ack {
             stop_reason,
             watchpoints,
+            semihosting: None,
         };
         assert_eq!(reply, ack, "{status:?}");
         assert_eq!(
@@ -3297,7 +3300,8 @@ fn a_reset_with_a_held_rtt_block_halts_clears_it_then_resets() {
         reply,
         WorkerReply::Ack {
             stop_reason: None,
-            watchpoints: Vec::new()
+            watchpoints: Vec::new(),
+            semihosting: None
         }
     );
     assert_eq!(core.calls, [CoreStep::Reset]);
@@ -3308,7 +3312,8 @@ fn a_reset_with_a_held_rtt_block_halts_clears_it_then_resets() {
         reply,
         WorkerReply::Ack {
             stop_reason: None,
-            watchpoints: Vec::new()
+            watchpoints: Vec::new(),
+            semihosting: None
         }
     );
     assert_eq!(
@@ -3573,6 +3578,7 @@ fn a_reset_halt_with_a_held_rtt_block_clears_it_and_stays_halted() {
     let halted = WorkerReply::Ack {
         stop_reason: Some(opi_protocol::StopReason::Reset),
         watchpoints: Vec::new(),
+        semihosting: None,
     };
     let mut core = ScriptedCore::default();
     let reply = crate::adapter::reset_halt(&mut core, ASKED_HALT, None).unwrap();
@@ -4412,6 +4418,7 @@ fn a_failed_debug_unit_write_is_an_error_and_reports_no_reset() {
 }
 
 // Each command that resets on purpose clears latch, even refused
+// (a flash that never started reset nothing, so it keeps it)
 // No session, each answers before any probe opens, others keep it
 #[test]
 fn every_commanded_reset_clears_a_latched_reset_even_when_refused() {
@@ -4422,29 +4429,10 @@ fn every_commanded_reset_clears_a_latched_reset_even_when_refused() {
             under_reset: false,
             speed_khz: None,
             semihosting: false,
+            client_running: false,
         },
         WorkerCommand::Reset,
         WorkerCommand::ResetHalt { timeout_ms: 10 },
-        WorkerCommand::FlashProgram {
-            chip_erase: false,
-            image_path: "no-such-image.bin".into(),
-            format: ImageFormat::Raw,
-            base_address: Some(0x0800_0000),
-            verify: false,
-            runs: Vec::new(),
-            reset: ResetAfterProgram::Run,
-            skip_erase: false,
-            restore_unwritten: false,
-            preverify: false,
-            disable_double_buffering: false,
-            skip_sections: Vec::new(),
-        },
-        WorkerCommand::FlashErase {
-            erase_all: false,
-            region: FlashRegion::Main,
-            authorize_destructive: false,
-            range: None,
-        },
     ];
     for command in commands {
         let name = format!("{command:?}");
@@ -4599,7 +4587,8 @@ fn a_register_command_on_a_running_fake_core_sends_no_register_access() {
                 written,
                 WorkerReply::Ack {
                     stop_reason: None,
-                    watchpoints: Vec::new()
+                    watchpoints: Vec::new(),
+                    semihosting: None
                 }
             );
             assert!(read_count > REFUSED_READ_CHECKS, "{read_count}");
@@ -4653,6 +4642,7 @@ fn a_step_reply_refuses_only_the_debugger_halt_text_and_keeps_probe_errors() {
         WorkerReply::Ack {
             stop_reason: Some(opi_protocol::StopReason::Step),
             watchpoints: Vec::new(),
+            semihosting: None,
         }
     );
     let refused = step_reply(Err(DebugError::Other(STEP_NOT_HALTED.into())));
@@ -6261,6 +6251,7 @@ fn the_flashed_block_is_the_last_flash_result_that_named_one() {
     let ack = WorkerReply::Ack {
         stop_reason: None,
         watchpoints: Vec::new(),
+        semihosting: None,
     };
     assert_eq!(previous_block(&elf_a, None), held);
     assert_eq!(

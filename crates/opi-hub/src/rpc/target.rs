@@ -179,6 +179,7 @@ impl ProbeClaim {
             under_reset,
             speed_khz,
             semihosting,
+            client_running: false,
         };
         let command = attach(selection.target());
         // User target file entry name, logged once session exists

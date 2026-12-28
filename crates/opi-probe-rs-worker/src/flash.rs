@@ -845,6 +845,20 @@ pub(crate) fn verify_reply(result: Result<(), FlashError>, effects: &TargetEffec
     }
 }
 
+/// Whether a program or erase was refused, or cancelled before its safe point
+///
+/// It left the core as it was
+pub(crate) fn flash_refused(reply: &WorkerReply) -> bool {
+    matches!(
+        reply,
+        WorkerReply::Cancelled { .. }
+            | WorkerReply::Error {
+                target_state_uncertain: Known,
+                ..
+            }
+    )
+}
+
 /// Set what a verify did on its result or error reply
 pub(crate) fn with_verify_effect(mut reply: WorkerReply, effect: VerifyEffect) -> WorkerReply {
     if let WorkerReply::FlashResult { verify_effect, .. }

@@ -158,11 +158,18 @@ impl SessionLoss {
     }
 }
 
-// Attach command with under_reset false (other commands as given)
-// A rebuild never resets the target, whatever the first attach asked
-fn without_reset(mut attach: Option<WorkerCommand>) -> Option<WorkerCommand> {
-    if let Some(WorkerCommand::Attach { under_reset, .. }) = attach.as_mut() {
+// Attach command of a rebuild, never with a reset (others as given)
+// Tells a semihosting worker whether the client had the core running
+fn rebuild_attach(mut attach: Option<WorkerCommand>, core_running: bool) -> Option<WorkerCommand> {
+    if let Some(WorkerCommand::Attach {
+        under_reset,
+        semihosting,
+        client_running,
+        ..
+    }) = attach.as_mut()
+    {
         *under_reset = false;
+        *client_running = *semihosting && core_running;
     }
     attach
 }
@@ -492,12 +499,17 @@ impl<W: SessionWorker> SessionHub<W> {
                 runtime.phase = SessionPhase::Recovering;
                 // Lost worker may have run the core
                 runtime.rtt.forget_halt();
+                // Nobody knows what a lost flash did to the core
+                if after_flash {
+                    runtime.forget_exit();
+                }
                 self.emit(session, SessionEventKind::Recovery { cause })?;
                 self.emit_state_change(session)?;
                 let runtime = self.runtime(session)?;
+                let running = !after_flash && runtime.execution == CoreExecution::Running;
                 Ok(Some(RebuildPlan {
                     probe: runtime.probe.clone(),
-                    attach: without_reset(runtime.attach.clone()),
+                    attach: rebuild_attach(runtime.attach.clone(), running),
                     after_flash,
                     old: runtime.worker.clone(),
                     serial: runtime.probe_serial.clone(),
@@ -570,7 +582,7 @@ impl<W: SessionWorker> SessionHub<W> {
         session: SessionId,
         replacement: W,
         reattach: Option<Result<WorkerReply, WorkerError>>,
-        reported: Option<Result<WorkerReply, WorkerError>>,
+        mut reported: Option<Result<WorkerReply, WorkerError>>,
         after_flash: bool,
         door: Option<(SocketAddr, bool)>,
         withheld: Option<GdbDoorWithheld>,
@@ -599,6 +611,7 @@ impl<W: SessionWorker> SessionHub<W> {
                 reattach,
             )
         };
+        let console = reported.as_mut().and_then(take_semihosting);
         // Detach when status loses replacement (no second rebuild)
         let (verified, reported) = match (verified, reported.map(status_of)) {
             (Ok(_), Some(Err(error))) => (
@@ -647,31 +660,27 @@ impl<W: SessionWorker> SessionHub<W> {
                     reported
                 }
             });
-            runtime.execution =
-                CoreExecution::attached(without_reset(runtime.attach.clone()).as_ref(), reported);
+            let rebuilt = CoreExecution::attached(
+                rebuild_attach(runtime.attach.clone(), false).as_ref(),
+                reported,
+            );
+            runtime.core_rebuilt(rebuilt, after_flash);
             // Lost command may have run the core (hub cannot know)
             runtime.not_run_since_reset = false;
         }
         // Reset poll and RTT run
         runtime.poll_due = false;
         runtime.rtt.end_run();
-        // An attach under reset starts a new run (its exit is not kept)
-        let under_reset = matches!(
-            runtime.attach,
-            Some(WorkerCommand::Attach {
-                under_reset: true,
-                ..
-            })
-        );
-        if under_reset && let Some(console) = runtime.semihosting.as_mut() {
-            console.exit = None;
-        }
         // Forget comparators the new attach dropped
         // Kept after a failed clear, so a client can still clear its own
         if !watchpoints_may_stay {
             runtime.watchpoints.clear();
         }
         runtime.breakpoints.clear();
+        // Text and exit of the first status, not after a lost flash
+        if let Some(report) = console.filter(|_| state == SessionState::Connected && !after_flash) {
+            self.push_semihosting(session, &report);
+        }
         // Door recorded last, so the one state change carries it
         let recorded = door
             .filter(|_| state == SessionState::Connected)

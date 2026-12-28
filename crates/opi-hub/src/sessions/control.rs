@@ -694,9 +694,7 @@ impl<W: SessionWorker> SessionHub<W> {
         runtime.rtt.verify_ran();
         runtime.rtt.core_ran();
         runtime.not_run_since_reset = false;
-        if let Some(console) = runtime.semihosting.as_mut() {
-            console.exit = None;
-        }
+        runtime.forget_exit();
         Ok(())
     }
 

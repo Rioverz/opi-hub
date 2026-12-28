@@ -154,21 +154,6 @@ pub(crate) fn status_of(
     status_report(reply).map(|report| report.map(|report| report.execution))
 }
 
-/// Status exchange result that also takes the matched watchpoints
-///
-///   return: as [`status_of`], matched set on a status reply
-pub(crate) fn status_noting_matched(
-    reply: Result<WorkerReply, WorkerError>,
-    matched: &mut Option<Vec<u64>>,
-) -> Result<Option<CoreExecution>, WorkerError> {
-    status_report(reply).map(|report| {
-        report.map(|report| {
-            *matched = Some(report.watchpoints);
-            report.execution
-        })
-    })
-}
-
 /// Console report a status reply carries (taken out of the reply)
 pub(crate) fn take_semihosting(
     reply: &mut Result<WorkerReply, WorkerError>,

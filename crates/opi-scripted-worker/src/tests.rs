@@ -980,6 +980,7 @@ fn a_released_reattach_hold_answers_the_attach() {
             under_reset: false,
             speed_khz: None,
             semihosting: false,
+            client_running: false,
         };
         let header = opi_protocol::EnvelopeHeader {
             version: opi_protocol::WORKER_IPC_VERSION,
@@ -1503,6 +1504,7 @@ fn after_detach_rtt_is_not_attached_and_a_new_attach_starts_without_a_handle() {
             under_reset: false,
             speed_khz: None,
             semihosting: false,
+            client_running: false,
         },
     );
     assert!(!matches!(attach, WorkerReply::Error { .. }), "{attach:?}");
@@ -1917,6 +1919,7 @@ fn an_image_flood_starts_again_at_line_0_after_a_reset_halt_and_run() {
         under_reset: true,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     };
     assert!(matches!(
         adapter.execute(under_reset),
@@ -1957,6 +1960,7 @@ fn a_self_halted_scripted_core_steps_without_a_status_read() {
         WorkerReply::Ack {
             stop_reason: Some(StopReason::Step),
             watchpoints: Vec::new(),
+            semihosting: None,
         }
     );
 }
@@ -2026,6 +2030,7 @@ fn attach_f072() -> WorkerCommand {
         under_reset: false,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     }
 }
 

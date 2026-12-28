@@ -4,11 +4,11 @@ use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
 use opi_protocol::{
-    ResetAfterProgram, SemihostingExit, SemihostingPiece, SemihostingReport, SemihostingStream,
-    StopReason, WorkerCommand, WorkerReply,
+    SemihostingExit, SemihostingPiece, SemihostingReport, SemihostingStream, StopReason,
+    WorkerCommand, WorkerReply,
 };
 use probe_rs::semihosting::SemihostingCommand;
-use probe_rs::{BreakpointCause, Core, CoreStatus, HaltReason};
+use probe_rs::{BreakpointCause, Core, CoreStatus, HaltReason, MemoryInterface};
 
 /// Calls one status read answers at most
 pub(crate) const SEMIHOSTING_CALLS_PER_POLL: u32 = 16;
@@ -19,6 +19,9 @@ pub(crate) const SEMIHOSTING_BYTES_PER_POLL: usize = 4096;
 /// Handles given for `:tt` opened to write and to append
 pub(crate) const STDOUT_HANDLE: NonZeroU32 = NonZeroU32::MIN;
 pub(crate) const STDERR_HANDLE: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
+
+/// `BKPT 0xAB`, the call instruction of a Cortex-M
+const CALL_INSTRUCTION: u16 = 0xBEAB;
 
 const CONSOLE_PATH: &str = ":tt";
 /// File a C library opens to learn which extensions are served
@@ -43,6 +46,8 @@ pub(crate) struct Console {
     exited: bool,
     // No status since attach
     fresh: bool,
+    // No status since the attach of a rebuild whose client ran the core
+    left_running: bool,
     // PC written since the last run, step or reset
     pc_written: bool,
     // Breakpoint addresses the client set, bit 0 clear
@@ -65,19 +70,26 @@ impl Console {
     /// After a verify reply, a verify that ran code left the core halted
     pub(crate) fn verified(&mut self, reply: &WorkerReply) {
         if reply.verify_touched() {
-            self.client_run = false;
-            self.exited = false;
-            self.pc_written = false;
+            self.restart(false);
         }
     }
 
     /// Track who runs core, called before every command
     pub(crate) fn note(&mut self, command: &WorkerCommand) {
         match command {
-            WorkerCommand::Attach { semihosting, .. } => {
+            WorkerCommand::Attach {
+                semihosting,
+                client_running,
+                ..
+            } => {
+                let left_running = *semihosting && *client_running;
                 *self = Self {
                     enabled: *semihosting,
-                    fresh: true,
+                    client_run: left_running,
+                    fresh: !left_running,
+                    left_running,
+                    // Firmware opened its console before the loss, not again
+                    open: [u32::from(left_running); 2],
                     ..Self::default()
                 };
             }
@@ -90,31 +102,16 @@ impl Console {
                 self.client_run = false;
                 self.exited = false;
             }
-            WorkerCommand::Reset
-            | WorkerCommand::FlashProgram {
-                reset: ResetAfterProgram::Run,
-                ..
-            } => {
-                self.client_run = true;
-                self.exited = false;
-                self.pc_written = false;
-            }
+            WorkerCommand::Reset => self.restart(true),
             // Core stays where it is, so an exit halt keeps its reason
             WorkerCommand::Halt { .. } => self.client_run = false,
-            WorkerCommand::Detach
-            | WorkerCommand::ResetHalt { .. }
-            | WorkerCommand::FlashProgram {
-                reset: ResetAfterProgram::Halt,
-                ..
-            }
+            WorkerCommand::Detach | WorkerCommand::ResetHalt { .. } => self.restart(false),
+            // A flash is judged by its reply (flashed)
+            WorkerCommand::FlashProgram { .. }
             | WorkerCommand::FlashErase { .. }
-            | WorkerCommand::FlashEraseRange { .. } => {
-                self.client_run = false;
-                self.exited = false;
-                self.pc_written = false;
-            }
+            | WorkerCommand::FlashEraseRange { .. }
             // A verify that ran code ends the run after its reply
-            WorkerCommand::FlashVerify { .. }
+            | WorkerCommand::FlashVerify { .. }
             | WorkerCommand::Hello { .. }
             | WorkerCommand::Detect { .. }
             | WorkerCommand::Status
@@ -136,6 +133,25 @@ impl Console {
             | WorkerCommand::LoadDebugInfo { .. }
             | WorkerCommand::StackTrace { .. } => {}
         }
+    }
+
+    /// Take the reply of a program or erase that got past its refusals
+    pub(crate) fn flashed(&mut self, reply: &WorkerReply) {
+        self.restart(matches!(
+            reply,
+            WorkerReply::FlashResult {
+                restarted: true,
+                ..
+            }
+        ));
+    }
+
+    // Core left its call and exit
+    //   client_run: the client's reset runs it
+    fn restart(&mut self, client_run: bool) {
+        self.client_run = client_run;
+        self.exited = false;
+        self.pc_written = false;
     }
 
     /// Outside reset seen, core no longer stands on the exit
@@ -173,6 +189,43 @@ impl Console {
             return false;
         }
         self.enabled && self.client_run && !self.pc_written && call_of(status).is_some()
+    }
+
+    /// Whether the first status after a rebuild finds a core halted that
+    /// the client had running
+    ///
+    /// True once at most, never for a halt that shows its call
+    pub(crate) fn found_halted(&mut self, status: CoreStatus) -> bool {
+        std::mem::take(&mut self.left_running)
+            && matches!(status, CoreStatus::Halted(_))
+            && call_of(status).is_none()
+    }
+
+    /// Run a core the lost worker left on a call, so the call halts it again
+    ///
+    /// Any other halt stays, it is a stop the client was never told
+    ///   return: status to report
+    pub(crate) fn run_on(
+        &mut self,
+        core: &mut Core<'_>,
+        status: CoreStatus,
+    ) -> Result<CoreStatus, probe_rs::Error> {
+        let id = core.program_counter().id();
+        let pc: u64 = core.read_core_reg(id)?;
+        let on_call = core.core_type().is_cortex_m()
+            && core
+                .read_word_16(pc)
+                .is_ok_and(|instruction| instruction == CALL_INSTRUCTION);
+        if !on_call {
+            self.client_run = false;
+            return Ok(status);
+        }
+        // Without a PC write probe-rs run (armv7m.rs, pc_written) steps over
+        // a breakpoint the attach read, and drops the call
+        core.write_core_reg(id, pc)?;
+        core.run()?;
+        let status = core.status()?;
+        self.serve(core, status)
     }
 
     /// Answer calls until core runs, halts otherwise or a bound stops
@@ -225,27 +278,48 @@ impl Console {
             return Ok(());
         }
         match call_of(core.status()?) {
-            None | Some(SemihostingCommand::ExitSuccess | SemihostingCommand::ExitError(_)) => {}
-            Some(command) => {
+            Some(command) if !is_exit(command) => {
                 self.answer(core, command);
             }
+            Some(_) | None => {}
         }
         Ok(())
     }
 
-    /// Stop reason of a core that already stands on a call (None else)
+    /// Halt reply of a core that already stands on a call (None else)
     ///
     /// A halt request there can hide the call from the next status, and
     /// probe-rs then decodes it again with its operation number gone
-    pub(crate) fn holds(&self, core: &mut Core<'_>) -> Result<Option<StopReason>, probe_rs::Error> {
-        if !self.enabled || call_of(core.status()?).is_none() {
+    /// An exit not told yet goes with the reply
+    pub(crate) fn holds(
+        &mut self,
+        core: &mut Core<'_>,
+    ) -> Result<Option<WorkerReply>, probe_rs::Error> {
+        if !self.enabled {
             return Ok(None);
         }
-        Ok(Some(if self.exited {
-            StopReason::SemihostingExit
-        } else {
-            StopReason::Breakpoint
+        let Some(command) = call_of(core.status()?) else {
+            return Ok(None);
+        };
+        // After a PC write the core may have left the call
+        if !self.exited && !self.pc_written && is_exit(command) {
+            self.exited = matches!(self.answer(core, command), Handled::Exit);
+        }
+        Ok(Some(WorkerReply::Ack {
+            stop_reason: Some(if self.exited {
+                StopReason::SemihostingExit
+            } else {
+                StopReason::Breakpoint
+            }),
+            watchpoints: Vec::new(),
+            semihosting: self.take_report(),
         }))
+    }
+
+    // Text, counts and exit not told yet (None without any)
+    fn take_report(&mut self) -> Option<SemihostingReport> {
+        let held = std::mem::take(&mut self.held);
+        (held != SemihostingReport::default()).then_some(held)
     }
 
     /// Status reply with the text held and the exit as stop reason
@@ -260,7 +334,6 @@ impl Console {
         else {
             return reply;
         };
-        let held = std::mem::take(&mut self.held);
         WorkerReply::Status {
             run_state,
             stop_reason: stop_reason.map(|reason| {
@@ -271,7 +344,7 @@ impl Console {
                 }
             }),
             reset_seen,
-            semihosting: (held != SemihostingReport::default()).then_some(held),
+            semihosting: self.take_report(),
             watchpoints,
         }
     }
@@ -327,7 +400,8 @@ impl Console {
                 return Ok(Some(Handled::Exit));
             }
             SemihostingCommand::WriteConsole(request) => {
-                let bytes = request.read(core)?.into_bytes();
+                // A character can come one byte per call, so opi-hub decodes
+                let bytes = request.read_bytes(core)?;
                 read = bytes.len();
                 self.push(SemihostingStream::Stdout, bytes);
             }
@@ -441,6 +515,14 @@ fn call_of(status: CoreStatus) -> Option<SemihostingCommand> {
         }
         _ => None,
     }
+}
+
+// Whether a call is the firmware's exit
+fn is_exit(command: SemihostingCommand) -> bool {
+    matches!(
+        command,
+        SemihostingCommand::ExitSuccess | SemihostingCommand::ExitError(_)
+    )
 }
 
 // Stream of a console handle

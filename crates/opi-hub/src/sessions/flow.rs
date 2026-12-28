@@ -823,15 +823,17 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
     };
     // Read status on held slot after flash (nothing runs between)
     // Reply stands regardless (status loss recovered after, as for poll)
-    let mut console = None;
+    let mut console = pending.console.take();
     // A halt or step reply names the matched ones, a status read again
     let acked = std::mem::take(&mut pending.acked);
     let mut matched = (!acked.is_empty()).then_some(acked);
     let read_status = pending.reads_status && !expired;
+    let mut reset = None;
     let reported = read_status.then(|| {
-        let mut reply = pending.worker.execute(WorkerCommand::Status);
-        console = take_semihosting(&mut reply);
-        status_noting_matched(reply, &mut matched)
+        let read = read_after_flash(hub, session, &pending.worker, &outcome, restart);
+        (console, reset) = (read.console, read.reset);
+        matched = read.matched.or(matched.take());
+        read.reported
     });
     let status_loss = status_loss(session, &pending, reported.as_ref());
     // One RTT drain on held slot after halt that ran (owed if it waited)
@@ -857,7 +859,7 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
     let held = (restart == FlashRestart::VerifyKept)
         .then(|| hub.with(|h| h.runtime(session).map(|runtime| runtime.execution).ok()))
         .flatten();
-    let (outcome, reported) = with_status(outcome, reported, restart, held);
+    let (outcome, reported) = with_status(outcome, reported, restart, held, reset.is_some());
     // Flash not restarted leaves the core at its reset (set if halted)
     if after_flash && restart == FlashRestart::NotRestarted {
         pending.owned = Some(OwnedChange::AtReset);
@@ -867,14 +869,14 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
             h.rtt_refused(session, generation, error);
         }
         h.complete_command_with(session, pending, outcome, answer, matched)?;
+        if let Some(Ok(Some(reported))) = reported {
+            apply_flash_status(h, session, reported, reset.as_deref())?;
+        }
         if let Some(report) = console {
             h.push_semihosting(session, &report);
         }
         if owes {
             h.owe_catch_up(session)?;
-        }
-        if let Some(Ok(Some(reported))) = reported {
-            h.apply_status(session, reported)?;
         }
         match &caught_up {
             Some(drained) => h.finish_rtt(session, generation, drained, true),
@@ -966,6 +968,72 @@ fn note_flashed<W: SessionWorker>(
     let _ = hub.with(|h| h.rtt_flashed(session, FlashedBlock(flashed.0, cleared)));
 }
 
+/// Status read after a flash
+struct FlashStatus {
+    reported: Result<Option<CoreExecution>, WorkerError>,
+    /// Watchpoints that matched (none when the read gave no state)
+    matched: Option<Vec<u64>>,
+    console: Option<SemihostingReport>,
+    /// Comparators refused after the reset this read saw (none saw none)
+    reset: Option<Vec<Refused>>,
+}
+
+// Whether a flash left the core alone, so its status can show a reset
+fn left_core_alone(outcome: &CommandOutcome, restart: FlashRestart) -> bool {
+    restart == FlashRestart::VerifyKept
+        || (restart != FlashRestart::VerifyRan
+            && matches!(
+                outcome,
+                CommandOutcome::Refused(_) | CommandOutcome::Cancelled(_)
+            ))
+}
+
+// Status read on held slot after a flash (nothing runs between)
+// A reset it sees on a core left alone rearms, as after a poll
+fn read_after_flash<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    worker: &W,
+    outcome: &CommandOutcome,
+    restart: FlashRestart,
+) -> FlashStatus {
+    let mut reply = worker.execute(WorkerCommand::Status);
+    let console = take_semihosting(&mut reply);
+    let report = status_report(reply);
+    let reset = left_core_alone(outcome, restart)
+        && matches!(&report, Ok(Some(report)) if report.reset_seen);
+    // A session gone meanwhile has none to set, the caller ends its command
+    let rearmed = if reset {
+        rearm(hub, session, worker).unwrap_or_default()
+    } else {
+        Rearmed::default()
+    };
+    let (reported, matched) = match rearmed.lost.map_or(report, Err) {
+        Ok(Some(report)) => (Ok(Some(report.execution)), Some(report.watchpoints)),
+        Ok(None) => (Ok(None), None),
+        Err(error) => (Err(error), None),
+    };
+    FlashStatus {
+        reported,
+        matched,
+        console,
+        reset: reset.then_some(rearmed.refused),
+    }
+}
+
+// Core state read after a flash, with the reset it saw (none is as read)
+fn apply_flash_status<W: SessionWorker>(
+    h: &mut SessionHub<W>,
+    session: SessionId,
+    reported: CoreExecution,
+    reset: Option<&[Refused]>,
+) -> Result<(), SessionError> {
+    match reset {
+        Some(refused) => h.apply_reset(session, reported, refused),
+        None => h.apply_status(session, reported),
+    }
+}
+
 // Loss of the post-flash status read and its loss line
 // Line built here, written only if the rebuild starts
 fn status_loss<W: SessionWorker>(
@@ -1002,10 +1070,15 @@ fn with_status(
     reported: Option<Result<Option<CoreExecution>, WorkerError>>,
     restart: FlashRestart,
     held: Option<CoreExecution>,
+    reset_seen: bool,
 ) -> (
     CommandOutcome,
     Option<Result<Option<CoreExecution>, WorkerError>>,
 ) {
+    // The caller applies a reset the read saw, as a poll does
+    if reset_seen {
+        return (outcome, reported);
+    }
     let after = |reported: CoreExecution| match restart {
         FlashRestart::Restarted
         | FlashRestart::CoreKept

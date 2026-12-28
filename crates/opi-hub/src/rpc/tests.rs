@@ -3392,7 +3392,8 @@ fn detach_replies_render_as_the_detach_result() {
             7,
             WorkerReply::Ack {
                 stop_reason: None,
-                watchpoints: Vec::new()
+                watchpoints: Vec::new(),
+                semihosting: None
             },
             &none
         )
@@ -3418,7 +3419,8 @@ fn worker_replies_render_as_their_frozen_results() {
             7,
             WorkerReply::Ack {
                 stop_reason: None,
-                watchpoints: Vec::new()
+                watchpoints: Vec::new(),
+                semihosting: None
             },
             &none
         )
@@ -3517,7 +3519,8 @@ fn replies_a_method_cannot_produce_are_protocol_faults() {
             12,
             WorkerReply::Ack {
                 stop_reason: None,
-                watchpoints: Vec::new()
+                watchpoints: Vec::new(),
+                semihosting: None
             },
             &none
         ),
@@ -6556,6 +6559,7 @@ fn installed() -> (
             under_reset: false,
             speed_khz: None,
             semihosting: false,
+            client_running: false,
         };
         hub.lock()
             .unwrap()
@@ -7056,6 +7060,7 @@ fn session_wire_matches_the_recorded_bytes() {
         under_reset: false,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     };
     let reservation = test_driver::reserve_probe(&mut hub, "p").unwrap();
     let record = select_probe(test_driver::discover(&mut hub).unwrap(), "p").unwrap();
@@ -7632,6 +7637,7 @@ fn halting_test_hub() -> (
         under_reset: false,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     };
     let session =
         test_driver::attach_target(&*hub, "p", &ConnectionCredential::issue(), attach).unwrap();
@@ -11747,6 +11753,7 @@ pub(crate) fn held_read(
         under_reset: false,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     });
     assert!(
         matches!(attached, Ok(WorkerReply::Attached { .. })),
@@ -12101,6 +12108,7 @@ fn rtt_test_hub(
         under_reset: false,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     };
     let session = test_driver::attach_target(&*hub, "p", &owner, attach).unwrap();
     if subscribed {
@@ -13844,6 +13852,7 @@ fn a_state_change_and_the_snapshot_carry_the_flash_step() {
         under_reset: false,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     };
     let session = test_driver::attach_target(&mut hub, "p", &owner, attach).unwrap();
     let (snapshots, mut subscription) = hub.subscribe(&owner);
@@ -17425,6 +17434,7 @@ fn closing_hub_worker(scenario: &str, marks: &crate::worker::ProbeMarks) -> work
         under_reset: false,
         speed_khz: Some(CLOSING_CLOCK_KHZ),
         semihosting: false,
+        client_running: false,
     });
     assert!(
         matches!(attached, Ok(WorkerReply::Attached { .. })),
@@ -17873,6 +17883,7 @@ fn a_poll_that_served_a_semihosting_call_is_followed_at_once() {
             under_reset: false,
             speed_khz: None,
             semihosting: true,
+            client_running: false,
         };
         let session = test_driver::attach_target(&mut hub, "a", &owner, attach).unwrap();
         workers
