@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use object::LittleEndian;
 use object::elf::{
-    ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFMAG, EM_ARM, EM_RISCV, EM_XTENSA, FileHeader32,
-    SHT_ARM_ATTRIBUTES, Tag_File,
+    ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, ELFMAG, EM_AARCH64, EM_ARM, EM_RISCV,
+    EM_XTENSA, FileHeader32, SHT_ARM_ATTRIBUTES, Tag_File,
 };
 use object::read::elf::{AttributesSection, FileHeader, SectionHeader};
 use object::{Object, ObjectSection};
@@ -1471,20 +1471,28 @@ pub(crate) fn check_elf(data: &[u8], cores: &[CoreType]) -> Result<(), Box<Worke
             Known,
         )
     };
+    // Cortex-A and Cortex-R targets: class and machine only
+    let class_only = cores.iter().any(|core| takes_any_arch(*core));
     let encoding = head[EI_DATA];
-    if encoding != ELFDATA2LSB {
+    let big_endian = class_only && encoding == ELFDATA2MSB;
+    if encoding != ELFDATA2LSB && !big_endian {
         return Err(Box::new(refuse(format!(
             "ELF data encoding {encoding} is not little-endian"
         ))));
     }
     let class = head[EI_CLASS];
-    let machine = u16::from_le_bytes([head[E_MACHINE], head[E_MACHINE + 1]]);
+    let machine = [head[E_MACHINE], head[E_MACHINE + 1]];
+    let machine = if big_endian {
+        u16::from_be_bytes(machine)
+    } else {
+        u16::from_le_bytes(machine)
+    };
     if !cores.iter().any(|core| header_runs(*core, class, machine)) {
         let image = format!("ELF e_machine {machine} class {class}");
         return Err(Box::new(refuse(refused_on(cores, &image))));
     }
     // Build attributes and ELF32 parse are Arm only
-    if machine != EM_ARM {
+    if class_only || machine != EM_ARM {
         return Ok(());
     }
     let header = FileHeader32::<LittleEndian>::parse(data)
@@ -1551,8 +1559,16 @@ pub(crate) fn cpu_arch(section: &[u8]) -> object::Result<Option<CpuArch>> {
     Ok(arch.map(|arch| CpuArch { arch, profile }))
 }
 
+// Whether the core takes an ELF of any Arm architecture and byte order
+fn takes_any_arch(core: CoreType) -> bool {
+    matches!(core, CoreType::Armv7a | CoreType::Armv7r | CoreType::Armv8a)
+}
+
 // Whether core type runs ELF of this class and machine
 fn header_runs(core: CoreType, class: u8, machine: u16) -> bool {
+    if core == CoreType::Armv8a && (class, machine) == (ELFCLASS64, EM_AARCH64) {
+        return true;
+    }
     let runs = match core {
         CoreType::Armv6m
         | CoreType::Armv7m
@@ -1583,6 +1599,7 @@ pub(crate) fn core_runs(core: CoreType, arch: u64, profile: Option<u64>) -> bool
             CPU_ARCH_V8_M_MAIN,
             CPU_ARCH_V8_1_M_MAIN,
         ],
+        // check_elf returns before it asks about A and R cores
         CoreType::Armv7a
         | CoreType::Armv7r
         | CoreType::Armv8a
