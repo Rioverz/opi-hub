@@ -250,11 +250,6 @@ pub enum WorkerCommand {
         /// Only the sectors that meet this range (none erases the region)
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<FlashRange>,
-        /// Keep the bytes of those sectors outside the range
-        ///
-        /// probe-rs `restore`
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        restore_unwritten: bool,
         /// Every flash region, not only main (probe-rs `erase_all`)
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         erase_all: bool,

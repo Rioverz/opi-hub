@@ -85,7 +85,6 @@ fn rows() -> Vec<Row> {
         region,
         authorize_destructive,
         range: None,
-        restore_unwritten: false,
     };
     let mut rows = vec![
         // Shared runtime answers (cancel of nothing answers at once, stops none)

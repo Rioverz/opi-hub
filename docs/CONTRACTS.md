@@ -476,7 +476,7 @@ Each is a contract fact of 1.0.
   in its boot ROM, where the core cannot be debugged.
 - **Erasing a range:** `flash.erase` takes `start` and `end` (`end` is the first address after the range) with region
   `main`. The sectors the range touches are erased whole, and the result's `warnings` name them. The range must lie in
-  main flash. `restore_unwritten: true` reads the bytes of those sectors outside the range first and writes them back.
+  main flash. The bytes of those sectors outside the range are erased too.
   The erase token carries the same `range`, so a token for one range never erases another, nor the whole region. With
   no range the erase is as before.
 - **Chip erase and full erase:** `flash.program` takes `chip_erase` (probe-rs's `--chip-erase`), and it is refused

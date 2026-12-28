@@ -5,7 +5,7 @@ use opi_protocol::TargetStateKnowledge::Known;
 use opi_protocol::{FlashRange, ResetAfterProgram, VerifyEffect, WorkerErrorCode, WorkerReply};
 use opi_worker_runtime::Running;
 use probe_rs::config::Registry;
-use probe_rs::flashing::{EraseOptions, FlashProgress, erase_all_reporting, erase_with_options};
+use probe_rs::flashing::{EraseOptions, FlashProgress, erase_all_reporting, erase_reporting};
 use probe_rs::{CoreStatus, Session, Target};
 use probe_rs_debug::{DebugError, SteppingMode};
 
@@ -269,34 +269,28 @@ pub(crate) fn flash_erase_sectors(
     session: &mut Session,
     running: &Running<'_>,
     range: FlashRange,
-    restore: bool,
     user_file: bool,
 ) -> WorkerReply {
     let FlashRange { start, end } = range;
     let sectors = sectors_of(session.target(), &(start..end));
     let length = end.saturating_sub(start);
-    let mut reply = flash_erase_range(session, running, start, length, restore, user_file);
-    let mut line = format!(
+    let mut reply = flash_erase_range(session, running, start, length, user_file);
+    let line = format!(
         "erased whole sectors {:#010x}..{:#010x}",
         sectors.start, sectors.end
     );
-    if restore {
-        line.push_str(", bytes outside the range written back");
-    }
     attach_chunk_warnings(&mut reply, vec![line]);
     reply
 }
 
 /// Range erase of the boot flash sectors the range meets
 ///
-///   restore: write back the bytes of those sectors outside the range
 ///   `user_file`: the target comes from a user target file
 pub(crate) fn flash_erase_range(
     session: &mut Session,
     running: &Running<'_>,
     address: u64,
     length: u64,
-    restore: bool,
     user_file: bool,
 ) -> WorkerReply {
     let range = match erase_range_of(&session.target().memory_map, address, length) {
@@ -317,11 +311,9 @@ pub(crate) fn flash_erase_range(
     }
     // Reports count whole sectors, so their total does too
     let sectors = sectors_of(session.target(), &range);
-    let erased_with =
-        |progress: &mut FlashProgress<'_>, _: &Range<u64>, mut options: EraseOptions| {
-            options.restore = restore;
-            probed(|| erase_with_options(session, progress, range.start, range.end, options))
-        };
+    let erased_with = |progress: &mut FlashProgress<'_>, _: &Range<u64>, options: EraseOptions| {
+        probed(|| erase_reporting(session, progress, range.start, range.end, options))
+    };
     erase_kept(&[sectors], |report| send(running, report), erased_with)
 }
 
@@ -335,7 +327,7 @@ fn erase_reported(
     // One range erased by probe-rs with the options chosen
     let erased_with =
         |progress: &mut FlashProgress<'_>, range: &Range<u64>, options: EraseOptions| {
-            probed(|| erase_with_options(session, progress, range.start, range.end, options))
+            probed(|| erase_reporting(session, progress, range.start, range.end, options))
         };
     erase_kept(ranges, |report| send(running, report), erased_with)
 }

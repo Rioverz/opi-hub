@@ -6,10 +6,9 @@
       "end": 136314880,
       "start": 136183808
     },
-    "region": "main",
-    "restore_unwritten": true
+    "region": "main"
   },
   "generation": 1,
   "request_id": 39,
-  "version": 26
+  "version": 27
 }

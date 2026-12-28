@@ -134,7 +134,6 @@ fn a_full_erase_needs_authorization_and_says_when_it_failed_before_its_first_era
         region: FlashRegion::Main,
         authorize_destructive,
         range: None,
-        restore_unwritten: false,
         erase_all: true,
     };
     let (code, _, message) = refusal(adapter.execute(erase(false)));

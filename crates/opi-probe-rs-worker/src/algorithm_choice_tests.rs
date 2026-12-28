@@ -107,7 +107,6 @@ fn erase(erase_all: bool, range: Option<FlashRange>) -> WorkerCommand {
         region: FlashRegion::Main,
         authorize_destructive: true,
         range,
-        restore_unwritten: false,
         erase_all,
     }
 }

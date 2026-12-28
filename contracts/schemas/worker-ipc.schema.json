@@ -544,9 +544,6 @@
                 "external"
               ],
               "type": "string"
-            },
-            "restore_unwritten": {
-              "type": "boolean"
             }
           },
           "required": [
@@ -820,7 +817,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 26
+          "const": 27
         }
       },
       "required": [
@@ -1963,7 +1960,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 26
+          "const": 27
         }
       },
       "required": [

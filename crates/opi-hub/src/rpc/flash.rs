@@ -1,7 +1,5 @@
 //! Flash methods (params checked into worker commands)
 
-use std::io::Write as _;
-
 use opi_protocol::{
     FlashRange, ImageRun, ResetAfterProgram, UploadId, UserFileAcceptance, WorkerErrorCode,
 };
@@ -528,13 +526,6 @@ pub(super) fn erase(
             "start and end need region main",
         )));
     }
-    let restore_unwritten = optional_bool(id, params, "restore_unwritten")?;
-    if restore_unwritten && range.is_none() {
-        return Err(Box::new(invalid_params(
-            id.clone(),
-            "restore_unwritten needs start and end",
-        )));
-    }
     let erase_all = optional_bool(id, params, "erase_all")?;
     if erase_all && (range.is_some() || region != FlashRegion::Main) {
         return Err(Box::new(invalid_params(
@@ -550,7 +541,6 @@ pub(super) fn erase(
             region,
             authorize_destructive: true,
             range,
-            restore_unwritten,
             erase_all,
         },
         Some(MutationGrant {

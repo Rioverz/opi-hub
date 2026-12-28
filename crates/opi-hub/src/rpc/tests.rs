@@ -7100,7 +7100,6 @@ fn session_wire_matches_the_recorded_bytes() {
             region: FlashRegion::Main,
             authorize_destructive: true,
             range: None,
-            restore_unwritten: false,
         }),
     )
     .unwrap();

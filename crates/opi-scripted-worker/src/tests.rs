@@ -441,7 +441,6 @@ fn flash_replies_say_whether_a_program_verified() {
         region: FlashRegion::Main,
         authorize_destructive: true,
         range: None,
-        restore_unwritten: false,
     };
     for (command, expected) in [
         (program(false), FlashOutcome::Programmed),
@@ -480,7 +479,6 @@ fn a_wrong_image_program_is_refused_known_and_the_rest_is_attached() {
         region: FlashRegion::Main,
         authorize_destructive: true,
         range: None,
-        restore_unwritten: false,
     };
     assert!(
         matches!(
@@ -685,7 +683,6 @@ fn a_flash_reply_says_restarted_only_after_a_run_reset_that_succeeded() {
         region: FlashRegion::Main,
         authorize_destructive: true,
         range: None,
-        restore_unwritten: false,
     };
     let load = || {
         gdb_load(
@@ -1088,7 +1085,6 @@ fn an_unauthorised_erase_before_attach_is_refused_as_ungated() {
         region: FlashRegion::Main,
         authorize_destructive: false,
         range: None,
-        restore_unwritten: false,
     });
     assert!(
         matches!(
@@ -1129,7 +1125,6 @@ fn a_flash_cancelled_before_its_safe_point_stops_there() {
             region: FlashRegion::Main,
             authorize_destructive: true,
             range: None,
-            restore_unwritten: false,
         },
     ];
     for command in flashes {
@@ -1415,7 +1410,6 @@ fn a_reset_reset_halt_flash_or_erase_drops_the_scripted_rtt_handle() {
             region: FlashRegion::Main,
             authorize_destructive: true,
             range: None,
-            restore_unwritten: false,
         },
     ];
     for command in dropping {
@@ -1461,7 +1455,6 @@ fn a_flash_cancelled_at_its_safe_point_still_drops_the_scripted_rtt_handle() {
             region: FlashRegion::Main,
             authorize_destructive: true,
             range: None,
-            restore_unwritten: false,
         },
     ];
     for command in flashes {

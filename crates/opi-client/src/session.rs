@@ -683,7 +683,6 @@ impl<'client> Session<'client> {
             region,
             start: None,
             end: None,
-            restore_unwritten: None,
             erase_all: None,
             erase_token,
             accept_failed_checks,
@@ -693,13 +692,11 @@ impl<'client> Session<'client> {
 
     /// Erase the main flash sectors that meet `range`
     ///
-    /// Bytes of those sectors outside the range are erased too, unless
-    /// `restore_unwritten` has them written back
+    /// Bytes of those sectors outside the range are erased too
     /// Token from `EraseToken::for_range` with the same range
     pub async fn erase_range(
         &self,
         range: FlashRange,
-        restore_unwritten: bool,
         erase_token: Option<EraseToken>,
         accept_failed_checks: Option<UserFileAcceptance>,
     ) -> Result<FlashResult, ClientError> {
@@ -709,7 +706,6 @@ impl<'client> Session<'client> {
             region: FlashRegion::Main,
             start: Some(range.start),
             end: Some(range.end),
-            restore_unwritten: restore_unwritten.then_some(true),
             erase_all: None,
             erase_token,
             accept_failed_checks,
@@ -732,7 +728,6 @@ impl<'client> Session<'client> {
             region: FlashRegion::Main,
             start: None,
             end: None,
-            restore_unwritten: None,
             erase_all: Some(true),
             erase_token,
             accept_failed_checks,

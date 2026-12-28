@@ -1,0 +1,1 @@
+A `flash.erase` or a GDB `vFlashErase` that fails after probe-rs started to erase now says that the region may be partly erased. When only putting the core back failed, it says the region is erased. Before, the error said `erase failed` in each case and could say `erased nothing`. For `vFlashErase` the text is in the hub log.

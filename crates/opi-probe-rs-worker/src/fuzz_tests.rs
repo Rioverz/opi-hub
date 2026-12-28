@@ -131,7 +131,6 @@ fn admitted_shapes() -> Vec<(Option<Vec<u8>>, WorkerCommand)> {
             region,
             authorize_destructive: true,
             range: None,
-            restore_unwritten: false,
         };
         shapes.push((None, command));
     }

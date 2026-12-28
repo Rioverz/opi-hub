@@ -278,11 +278,9 @@ fn log_options(path: Option<&Path>, command: &WorkerCommand) -> io::Result<()> {
         }
         WorkerCommand::FlashErase {
             range: Some(FlashRange { start, end }),
-            restore_unwritten,
             ..
         } => {
-            let restore = if *restore_unwritten { " restore" } else { "" };
-            log(path, &format!("erase_sectors {start} {end}{restore}"))?;
+            log(path, &format!("erase_sectors {start} {end}"))?;
         }
         WorkerCommand::FlashErase {
             erase_all: true, ..

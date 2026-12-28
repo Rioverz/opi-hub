@@ -125,7 +125,6 @@ pub(crate) fn every_worker_command() -> Vec<WorkerCommand> {
             region: FlashRegion::Main,
             authorize_destructive: false,
             range: None,
-            restore_unwritten: false,
         },
         WorkerCommand::Cancel {
             target_request_id: 1,

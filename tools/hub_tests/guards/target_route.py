@@ -355,11 +355,11 @@ def adapter_arm_mutants(adapter: str, attached: str) -> list[tuple[str, Path, st
     no_range_erase_check = replaced_once(attached, check + range_next, range_next)
     verify_next = "    // A reset the verify makes"
     no_verify_check = replaced_once(attached, check + verify_next, verify_next)
-    own_range_erase = replaced_once(attached, "flash_erase_range(session, running, start, length, restore, user_file)",
+    own_range_erase = replaced_once(attached, "flash_erase_range(session, running, start, length, user_file)",
                                     "erase_reported(session, running, &[start..end])")
     swapped_erase = replaced_once(adapter, "flash_erase_all(session, running, user_file)",
                                   "flash_erase(session, running, user_file)")
-    bare_erase = replaced_once(adapter, "flash_erase_sectors(session, running, range, restore_unwritten, user_file)",
+    bare_erase = replaced_once(adapter, "flash_erase_sectors(session, running, range, user_file)",
                                "erase_reply()")
     dropped = "    let _ = running.safe_point();\n"
     dropped_program_check = replaced_once(attached, check + "    let options",

@@ -177,6 +177,6 @@ fn a_status_reply_carries_reset_seen_and_is_refused_without_it() {
     ] {
         assert!(reply(&refused).is_err(), "{refused}");
     }
-    // IPC version that carries the verify effect
-    assert_eq!(opi_protocol::WORKER_IPC_VERSION, 26);
+    // IPC version that drops restore_unwritten from the erase command
+    assert_eq!(opi_protocol::WORKER_IPC_VERSION, 27);
 }
