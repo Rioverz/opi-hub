@@ -19,6 +19,7 @@ fn attach_command() -> WorkerCommand {
         under_reset: false,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     }
 }
 
@@ -2401,6 +2402,7 @@ fn an_attach_leaves_the_core_halted_under_reset_and_unknown_otherwise() {
         under_reset,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     };
     assert_eq!(
         CoreExecution::after_attach(Some(&attach(true))),
@@ -2478,7 +2480,8 @@ fn a_status_keeps_the_first_halt_reason_and_maps_every_reply() {
     assert!(matches!(
         status_of(Ok(WorkerReply::Ack {
             stop_reason: None,
-            watchpoints: Vec::new()
+            watchpoints: Vec::new(),
+            semihosting: None
         })),
         Err(WorkerError::Malformed(_))
     ));
@@ -2527,6 +2530,7 @@ fn an_attach_reports_what_the_worker_status_says_without_an_extra_event() {
         under_reset: true,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     };
     for (attach, status, expected) in [
         // Hot attach to already halted core
@@ -2891,6 +2895,7 @@ fn the_hub_poll_claims_only_a_running_session_with_a_free_slot_and_needs_no_leas
     hub.workers.script().set_status(Ok(WorkerReply::Ack {
         stop_reason: None,
         watchpoints: Vec::new(),
+        semihosting: None,
     }));
     test_driver::handle_loss(&mut hub, session, HubLoss::WorkerCrashed).unwrap();
     assert_eq!(state_of(&hub, session), SessionState::Detached);
@@ -3581,6 +3586,7 @@ fn an_on_demand_status_refusal_changes_nothing_and_a_malformed_one_never_invents
     hub.workers.script().set_status(Ok(WorkerReply::Ack {
         stop_reason: None,
         watchpoints: Vec::new(),
+        semihosting: None,
     }));
     test_driver::refresh_status(&mut hub, session, &owner).unwrap();
     assert_eq!(state_of(&hub, session), SessionState::Detached);
@@ -3728,6 +3734,7 @@ fn every_status_merge_keeps_the_first_halt_reason_and_takes_any_other_report() {
         WorkerReply::Ack {
             stop_reason: Some(StopReason::UserHalt),
             watchpoints: Vec::new(),
+            semihosting: None,
         },
         WorkerReply::Detached {
             initial_state: opi_protocol::DetachState::Halted,
@@ -3757,6 +3764,7 @@ fn an_attach_status_maps_every_report_and_a_lost_one_frees_the_probe() {
         under_reset: true,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     };
     let owner = ConnectionCredential::issue();
     let attach_with = |command: WorkerCommand, status: Result<WorkerReply, WorkerError>| {
@@ -3808,6 +3816,7 @@ fn an_attach_status_maps_every_report_and_a_lost_one_frees_the_probe() {
         Ok(WorkerReply::Ack {
             stop_reason: None,
             watchpoints: Vec::new(),
+            semihosting: None,
         }),
         Err(WorkerError::Typed {
             code: WorkerErrorCode::CoreStateUnknown,
@@ -3940,6 +3949,7 @@ fn a_bad_rebuild_status_detaches_once(owner: &ConnectionCredential) {
         Ok(WorkerReply::Ack {
             stop_reason: None,
             watchpoints: Vec::new(),
+            semihosting: None,
         }),
         Err(WorkerError::Typed {
             code: WorkerErrorCode::CoreStateUnknown,
@@ -4084,10 +4094,12 @@ fn every_effect_reply_and_execution_pair_keeps_its_answer() {
     let ack_step = WorkerReply::Ack {
         stop_reason: Some(StopReason::Step),
         watchpoints: Vec::new(),
+        semihosting: None,
     };
     let ack = WorkerReply::Ack {
         stop_reason: None,
         watchpoints: Vec::new(),
+        semihosting: None,
     };
     let other = WorkerReply::Shutdown;
     let running = Some(CoreExecution::Running);
@@ -7459,6 +7471,7 @@ fn flash_restart_of_reads_the_method_and_reply() {
     let ack = WorkerReply::Ack {
         stop_reason: None,
         watchpoints: Vec::new(),
+        semihosting: None,
     };
     let verify_failed = WorkerReply::FlashResult {
         bytes_written: 0,
@@ -11262,6 +11275,7 @@ fn attached_under_reset(
         under_reset: true,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     };
     let reservation = test_driver::reserve_probe(&mut *hub, "a").unwrap();
     let record = discovered(hub, reservation.selector());
@@ -11335,6 +11349,7 @@ fn a_subscribe_on_a_core_halted_at_reset_polls_no_rtt() {
                 under_reset,
                 speed_khz: None,
                 semihosting: false,
+                client_running: false,
             };
             let session = test_driver::attach_target(&mut hub, "a", &owner, attach).unwrap();
             hub.workers.script().rtt().attach = Some(Ok(rtt_channels(&[0, 1])));
@@ -11449,6 +11464,7 @@ fn a_halt_on_a_core_halted_at_reset_reads_no_rtt_after_it() {
         under_reset: true,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     };
     let session = test_driver::attach_target(&mut hub, "a", &owner, attach).unwrap();
     hub.workers.script().rtt().attach = Some(Ok(rtt_channels(&[0, 1])));
@@ -16088,6 +16104,7 @@ fn under_reset_attach() -> WorkerCommand {
         under_reset: true,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     }
 }
 
@@ -16243,6 +16260,7 @@ fn semihosting_attach_command() -> WorkerCommand {
         under_reset: false,
         speed_khz: None,
         semihosting: true,
+        client_running: false,
     }
 }
 
@@ -16450,6 +16468,502 @@ fn a_rebuilt_session_keeps_semihosting_and_its_text() {
     let (feed, unsupported, _) = hub.semihosting_feed(session).unwrap().unwrap();
     assert_eq!(unsupported, 1);
     assert_eq!(feed.with_ring(|ring| ring.window(0, 100).bytes), b"kept");
+}
+
+const ON_EXIT: CoreExecution = CoreExecution::Halted {
+    stop_reason: StopReason::SemihostingExit,
+};
+
+// Semihosting session halted on an exit the hub told
+fn session_on_an_exit(hub: &mut Scripted, owner: &ConnectionCredential) -> SessionId {
+    let session = semihosting_session(hub, owner);
+    hub.push_semihosting(session, &semihosting_report(&[], 0, Some(error_exit())));
+    hub.runtime_mut(session).unwrap().execution = ON_EXIT;
+    session
+}
+
+fn told_exit(hub: &Scripted, session: SessionId) -> Option<SemihostingExit> {
+    let (_, _, exit) = hub.semihosting_feed(session).unwrap().unwrap();
+    exit
+}
+
+fn halted_with(stop_reason: StopReason, semihosting: Option<SemihostingReport>) -> WorkerReply {
+    WorkerReply::Status {
+        run_state: WorkerRunState::Halted,
+        stop_reason: Some(stop_reason),
+        reset_seen: false,
+        semihosting,
+        watchpoints: Vec::new(),
+    }
+}
+
+// Flash that never started left the core on its exit, a finished one did
+// not, a reset clears the exit even when it is refused
+#[test]
+fn a_refused_or_cancelled_flash_keeps_the_exit() {
+    let range = WorkerCommand::FlashEraseRange {
+        address: 0x0800_0000,
+        length: 0x800,
+    };
+    let refused = || CommandOutcome::Refused(WorkerError::Expired);
+    let cancelled = || CommandOutcome::Cancelled(None);
+    let finished = || CommandOutcome::Succeeded(None);
+    // Finished, then its run reset failed
+    let failed = || {
+        let error = super::runtime::CodedError {
+            code: -32000,
+            data: opi_protocol::RpcErrorData::default(),
+        };
+        CommandOutcome::FinishedWithError(None, Box::new(error))
+    };
+    let grant = MutationGrant {
+        erase_token: Some(erase_token("STM32F072RB", FlashRegion::Main)),
+        acceptance: None,
+    };
+    for (method, command, keeps) in [
+        (Method::FlashProgram, program_command(), true),
+        (Method::FlashErase, main_erase(), true),
+        (Method::FlashErase, range, true),
+        (Method::DebugReset, WorkerCommand::Reset, false),
+    ] {
+        for (outcome, kept) in [
+            (refused(), keeps),
+            (cancelled(), keeps),
+            (finished(), false),
+            (failed(), false),
+        ] {
+            let row = format!("{command:?} {outcome:?}");
+            let mut hub = test_hub(vec![probe("a", Some("A"))]);
+            let owner = ConnectionCredential::issue();
+            let session = session_on_an_exit(&mut hub, &owner);
+            let pending = hub
+                .begin_authorized_command(session, &owner, method, &command, Some(&grant), None)
+                .unwrap();
+            hub.complete_command(session, pending, outcome).unwrap();
+            assert_eq!(told_exit(&hub, session), kept.then(error_exit), "{row}");
+        }
+    }
+}
+
+// A verify that kept the target left the core on its exit, one that ran
+// code did not
+#[test]
+fn a_verify_keeps_the_exit_unless_it_ran_code() {
+    use opi_protocol::VerifyEffect;
+    for (effect, kept) in [
+        (VerifyEffect::None, true),
+        (VerifyEffect::Algorithm, false),
+        (VerifyEffect::HostSequence, false),
+    ] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let session = session_on_an_exit(&mut hub, &owner);
+        let script = hub.workers.script();
+        script.set_status(Ok(halted_with(StopReason::SemihostingExit, None)));
+        script.set_program_reply(WorkerReply::FlashResult {
+            bytes_written: 0,
+            outcome: opi_protocol::FlashOutcome::Verified,
+            restarted: false,
+            rtt_control_block: None,
+            warnings: Vec::new(),
+            verify_effect: Some(effect),
+        });
+        let verify = WorkerCommand::FlashVerify {
+            image_path: "image.bin".into(),
+            format: opi_protocol::ImageFormat::Raw,
+            base_address: Some(0x0800_0000),
+            skip_sections: Vec::new(),
+        };
+        test_driver::execute_command(&mut hub, session, &owner, Method::FlashVerify, verify)
+            .unwrap();
+        let exit = kept.then(error_exit);
+        assert_eq!(told_exit(&hub, session), exit, "{effect:?}");
+    }
+}
+
+// Exit in a halt reply is told with that halt, no status is read for it
+#[test]
+fn a_halt_reply_brings_its_exit_without_a_status() {
+    for exit in [Some(success_exit()), None] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let session = semihosting_session(&mut hub, &owner);
+        hub.runtime_mut(session).unwrap().execution = CoreExecution::Running;
+        let halt = WorkerCommand::Halt { timeout_ms: 100 };
+        let from = sent_count(&hub);
+        let mut pending = hub
+            .begin_command(session, &owner, Method::DebugHalt, &halt)
+            .unwrap();
+        pending.keep_acked(&Ok(WorkerReply::Ack {
+            stop_reason: Some(StopReason::SemihostingExit),
+            watchpoints: Vec::new(),
+            semihosting: exit.map(|exit| semihosting_report(&[], 0, Some(exit))),
+        }));
+        end_command(
+            &mut &mut hub,
+            session,
+            pending,
+            Ok(Some(ON_EXIT)),
+            None,
+            FlashRestart::NotRestarted,
+            FlashedBlock(None, false),
+        )
+        .unwrap();
+        assert_eq!(told_exit(&hub, session), exit);
+        assert_eq!(execution_now(&hub, session), ON_EXIT);
+        assert!(
+            !sent_since(&hub, from).contains(&WorkerCommand::Status),
+            "{exit:?}"
+        );
+    }
+}
+
+// Only a core the client had running is told to go on, and only to a
+// worker that serves the console
+#[test]
+fn a_rebuild_tells_its_worker_whether_the_client_ran_the_core() {
+    let halted = CoreExecution::Halted {
+        stop_reason: StopReason::UserHalt,
+    };
+    for (execution, option, flash, expected) in [
+        (CoreExecution::Running, true, false, true),
+        (halted, true, false, false),
+        (CoreExecution::LockedUp, true, false, false),
+        (CoreExecution::Unknown, true, false, false),
+        (CoreExecution::Running, false, false, false),
+        (CoreExecution::Running, true, true, false),
+    ] {
+        let row = format!("{execution:?} {option} {flash}");
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let session = if option {
+            semihosting_session(&mut hub, &owner)
+        } else {
+            attached_session(&mut hub, &owner)
+        };
+        let runtime = hub.runtime_mut(session).unwrap();
+        runtime.execution = execution;
+        if !option {
+            runtime.attach = Some(attach_command());
+        }
+        let from = sent_count(&hub);
+        lose(&mut hub, session, &owner, flash);
+        let told: Vec<bool> = sent_since(&hub, from)
+            .iter()
+            .filter_map(|command| match command {
+                WorkerCommand::Attach { client_running, .. } => Some(*client_running),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [expected], "{row}");
+    }
+}
+
+// Worker lost during a flash or between commands, session rebuilt
+fn lose(hub: &mut Scripted, session: SessionId, owner: &ConnectionCredential, flash: bool) {
+    if flash {
+        hub.workers.script().set_lose_commands(true);
+        let program = program_command();
+        test_driver::execute_command(&mut *hub, session, owner, Method::FlashProgram, program)
+            .unwrap_err();
+    } else {
+        test_driver::handle_loss(&mut *hub, session, HubLoss::WorkerCrashed).unwrap();
+    }
+    assert_eq!(state_of(hub, session), SessionState::Connected);
+}
+
+// A new worker cannot see an exit the core stands on, so the hub keeps
+// exit and reason while the core is still halted, however it was attached
+#[test]
+fn a_rebuild_keeps_the_exit_of_a_core_still_halted_on_it() {
+    let halted = |stop_reason| CoreExecution::Halted { stop_reason };
+    let unknown = || halted_with(StopReason::Unknown, None);
+    let user = halted(StopReason::UserHalt);
+    for (before, flash, found, after, keeps) in [
+        (ON_EXIT, false, unknown(), ON_EXIT, true),
+        (
+            ON_EXIT,
+            false,
+            running_status(),
+            CoreExecution::Running,
+            false,
+        ),
+        (ON_EXIT, true, unknown(), halted(StopReason::Unknown), false),
+        (user, false, unknown(), halted(StopReason::Unknown), false),
+    ] {
+        for under_reset in [false, true] {
+            let row = format!("{before:?} {flash} {after:?} {under_reset}");
+            let mut hub = test_hub(vec![probe("a", Some("A"))]);
+            let owner = ConnectionCredential::issue();
+            let session = session_on_an_exit(&mut hub, &owner);
+            let runtime = hub.runtime_mut(session).unwrap();
+            runtime.execution = before;
+            if let Some(WorkerCommand::Attach {
+                under_reset: asked, ..
+            }) = &mut runtime.attach
+            {
+                *asked = under_reset;
+            }
+            runtime.facts.as_mut().unwrap().under_reset = under_reset;
+            hub.workers.script().set_status(Ok(found.clone()));
+            let (_, mut events) = hub.subscribe(&owner);
+            lose(&mut hub, session, &owner, flash);
+            assert_eq!(told_exit(&hub, session), keeps.then(error_exit), "{row}");
+            assert_eq!(execution_now(&hub, session), after, "{row}");
+            // The event that ends the rebuild already says so
+            let told = hub.poll(&mut events).unwrap();
+            let last = told.iter().rev().find_map(stored_status).unwrap();
+            assert_eq!(
+                (last.state, last.execution),
+                (SessionState::Connected, after),
+                "{row}"
+            );
+        }
+    }
+}
+
+// The lost command moved the core off its exit, so a halt after the
+// rebuild has another reason
+#[test]
+fn a_command_that_moves_the_core_and_is_lost_leaves_no_exit_after_the_rebuild() {
+    let halted = CoreExecution::Halted {
+        stop_reason: StopReason::Unknown,
+    };
+    let halt_reset = WorkerCommand::ResetHalt { timeout_ms: 100 };
+    for (method, command) in [
+        (Method::DebugRun, WorkerCommand::Run),
+        (Method::DebugStep, WorkerCommand::Step),
+        (Method::DebugReset, WorkerCommand::Reset),
+        (Method::DebugResetHalt, halt_reset),
+    ] {
+        for (found, expected) in [
+            (halted_with(StopReason::Unknown, None), halted),
+            (running_status(), CoreExecution::Running),
+        ] {
+            let row = format!("{command:?} {expected:?}");
+            let mut hub = test_hub(vec![probe("a", Some("A"))]);
+            let owner = ConnectionCredential::issue();
+            let session = session_on_an_exit(&mut hub, &owner);
+            let script = hub.workers.script();
+            script.set_status(Ok(found));
+            script.set_lose_commands(true);
+            test_driver::execute_command(&mut hub, session, &owner, method, command.clone())
+                .unwrap_err();
+            assert_eq!(state_of(&hub, session), SessionState::Connected, "{row}");
+            assert_eq!(told_exit(&hub, session), None, "{row}");
+            assert_eq!(execution_now(&hub, session), expected, "{row}");
+        }
+    }
+}
+
+// A lost read or halt left the core on its exit, also when the next
+// worker is lost too
+#[test]
+fn a_read_or_halt_that_is_lost_twice_keeps_the_exit() {
+    for (method, command) in [
+        (Method::DebugReadMemory, read_command()),
+        (Method::DebugHalt, WorkerCommand::Halt { timeout_ms: 100 }),
+    ] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let session = session_on_an_exit(&mut hub, &owner);
+        let script = hub.workers.script();
+        script.set_status(Ok(halted_with(StopReason::Unknown, None)));
+        script.set_lose_commands(true);
+        for _ in 0..2 {
+            test_driver::execute_command(&mut hub, session, &owner, method, command.clone())
+                .unwrap_err();
+            assert_eq!(state_of(&hub, session), SessionState::Connected);
+            assert_eq!(told_exit(&hub, session), Some(error_exit()), "{command:?}");
+            assert_eq!(execution_now(&hub, session), ON_EXIT, "{command:?}");
+        }
+    }
+}
+
+// Scripts how a flash ends
+type FlashEnding = fn(&WorkerScript);
+
+// Flash that left the core alone, by how it ended
+fn untouched_flashes() -> [(Method, WorkerCommand, FlashEnding); 5] {
+    let refused: FlashEnding = |script| script.set_refuse_flash(true);
+    [
+        (Method::FlashProgram, program_command(), refused),
+        (Method::FlashErase, main_erase(), refused),
+        (Method::FlashProgram, program_command(), |script| {
+            script.set_program_error(Some(WorkerError::Cancelled));
+        }),
+        (Method::FlashVerify, verify_command(), |_| {}),
+        (Method::FlashVerify, verify_command(), |script| {
+            script.set_verify_error(Some(WorkerError::Typed {
+                code: WorkerErrorCode::AccessFault,
+                message: "scripted read refusal".into(),
+                target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: true,
+                verify_effect: Some(opi_protocol::VerifyEffect::None),
+            }));
+        }),
+    ]
+}
+
+// Reset seen after such a flash: the exit is gone unless the new run
+// made one, and the breakpoints are set again
+#[test]
+fn a_reset_seen_after_a_flash_that_left_the_core_alone_clears_the_exit() {
+    let status = |stop_reason, reset_seen, exit| WorkerReply::Status {
+        run_state: WorkerRunState::Halted,
+        stop_reason: Some(stop_reason),
+        reset_seen,
+        semihosting: Some(semihosting_report(&[], 0, exit)),
+        watchpoints: Vec::new(),
+    };
+    let at_reset = CoreExecution::Halted {
+        stop_reason: StopReason::Reset,
+    };
+    for (method, command, ending) in untouched_flashes() {
+        for (reply, exit, execution, sets) in [
+            (
+                status(StopReason::SemihostingExit, false, None),
+                Some(error_exit()),
+                ON_EXIT,
+                1,
+            ),
+            (
+                status(StopReason::Breakpoint, true, None),
+                None,
+                at_reset,
+                2,
+            ),
+            (
+                status(StopReason::SemihostingExit, true, Some(success_exit())),
+                Some(success_exit()),
+                at_reset,
+                2,
+            ),
+            (
+                reset_reply(WorkerRunState::Running),
+                None,
+                CoreExecution::Running,
+                2,
+            ),
+        ] {
+            let row = format!("{method:?} {reply:?}");
+            let mut hub = test_hub(vec![probe("a", Some("A"))]);
+            let owner = ConnectionCredential::issue();
+            let session = session_on_an_exit(&mut hub, &owner);
+            let set = breakpoint_set(0x0800_0100);
+            let method_set = Method::DebugSetBreakpoint;
+            test_driver::execute_command(&mut hub, session, &owner, method_set, set.clone())
+                .unwrap();
+            let (generation, epoch) = epochs(&hub, session);
+            let script = Arc::clone(hub.workers.script());
+            ending(&script);
+            script.set_status(Ok(reply));
+            let token = (method == Method::FlashErase)
+                .then(|| erase_token("STM32F072RB", FlashRegion::Main));
+            let _ = test_driver::execute_authorized(
+                &mut hub,
+                session,
+                &owner,
+                method,
+                command.clone(),
+                token.as_ref(),
+            );
+            assert!(script.commands().contains(&command), "{row}: not sent");
+            assert_eq!(told_exit(&hub, session), exit, "{row}");
+            assert_eq!(execution_now(&hub, session), execution, "{row}");
+            let sets_sent = script.commands().iter().filter(|c| **c == set).count();
+            assert_eq!(sets_sent, sets, "{row}");
+            let resets = u64::from(sets == 2);
+            assert_eq!(epochs(&hub, session), (generation, epoch + resets), "{row}");
+        }
+    }
+}
+
+// The breakpoint set again after such a reset is lost with its worker
+// or refused: a rebuild or a set without it, and no old exit in both
+#[test]
+fn a_breakpoint_lost_or_refused_after_such_a_reset_leaves_no_exit() {
+    for lost in [true, false] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let session = session_on_an_exit(&mut hub, &owner);
+        let set = breakpoint_set(0x0800_0100);
+        test_driver::execute_command(&mut hub, session, &owner, Method::DebugSetBreakpoint, set)
+            .unwrap();
+        let (generation, _) = epochs(&hub, session);
+        let script = Arc::clone(hub.workers.script());
+        script.set_refuse_flash(true);
+        if lost {
+            script.lose_next_breakpoint();
+        } else {
+            script.set_refuse_breakpoints(true);
+        }
+        script.set_status(Ok(reset_reply(WorkerRunState::Halted)));
+        let program = program_command();
+        test_driver::execute_command(&mut hub, session, &owner, Method::FlashProgram, program)
+            .unwrap_err();
+        assert_eq!(state_of(&hub, session), SessionState::Connected, "{lost}");
+        let rebuilds = epochs(&hub, session).0 - generation;
+        assert_eq!(rebuilds, u64::from(lost));
+        assert_eq!(told_exit(&hub, session), None, "{lost}");
+        if !lost {
+            assert_eq!(hub.breakpoints(session).unwrap(), Vec::<u64>::new());
+        }
+    }
+}
+
+// The status read after a refused program is lost: nobody knows whether
+// the core still runs, so the new worker is not told that it did
+#[test]
+fn a_status_lost_after_a_refused_program_tells_the_new_worker_no_running_client() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = semihosting_session(&mut hub, &owner);
+    hub.runtime_mut(session).unwrap().execution = CoreExecution::Running;
+    let script = Arc::clone(hub.workers.script());
+    script.set_refuse_flash(true);
+    script.lose_next_status();
+    let from = sent_count(&hub);
+    let program = program_command();
+    test_driver::execute_command(&mut hub, session, &owner, Method::FlashProgram, program)
+        .unwrap_err();
+    assert_eq!(state_of(&hub, session), SessionState::Connected);
+    let told: Vec<bool> = sent_since(&hub, from)
+        .iter()
+        .filter_map(|command| match command {
+            WorkerCommand::Attach { client_running, .. } => Some(*client_running),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told, [false]);
+}
+
+// What the first status of a rebuild tells is not lost, except after a
+// lost flash, whose core state nobody knows
+#[test]
+fn the_first_status_of_a_rebuild_tells_its_text_and_exit() {
+    for flash in [false, true] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let session = semihosting_session(&mut hub, &owner);
+        hub.runtime_mut(session).unwrap().execution = CoreExecution::Running;
+        let report = semihosting_report(
+            &[(SemihostingStream::Stdout, b"after")],
+            1,
+            Some(success_exit()),
+        );
+        let status = halted_with(StopReason::SemihostingExit, Some(report));
+        hub.workers.script().set_status(Ok(status));
+        lose(&mut hub, session, &owner, flash);
+        let (feed, unsupported, exit) = hub.semihosting_feed(session).unwrap().unwrap();
+        let text = feed.with_ring(|ring| ring.window(0, 100).bytes);
+        let expected: (&[u8], u64, _) = if flash {
+            (b"", 0, None)
+        } else {
+            (b"after", 1, Some(success_exit()))
+        };
+        assert_eq!((&text[..], unsupported, exit), expected, "{flash}");
+    }
 }
 
 fn running_status() -> WorkerReply {

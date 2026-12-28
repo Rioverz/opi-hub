@@ -150,6 +150,8 @@ pub struct WorkerScript {
     detection: Mutex<Option<String>>,
     // Next status fails with core state uncertain (loss), then normal
     lose_status_once: Mutex<bool>,
+    // Next breakpoint set is lost
+    lose_breakpoint_once: Mutex<bool>,
     // Attaches left to fail and their code, then attach as set
     fail_attaches: Mutex<Option<(u32, WorkerErrorCode)>>,
     // Next watched command expires at the driver (not received), then normal
@@ -365,6 +367,11 @@ impl WorkerScript {
         *self.lose_status_once.lock().unwrap() = true;
     }
 
+    /// Lose the worker at the next breakpoint set
+    pub fn lose_next_breakpoint(&self) {
+        *self.lose_breakpoint_once.lock().unwrap() = true;
+    }
+
     /// Next `count` attaches fail with `code` (target known), then as set
     pub fn fail_next_attaches(&self, count: u32, code: WorkerErrorCode) {
         *self.fail_attaches.lock().unwrap() = (count > 0).then_some((count, code));
@@ -527,11 +534,16 @@ impl WorkerScript {
         })
     }
 
-    // Lost command error code (status once, flash and read while losing)
+    // Lost command error code (status and breakpoint once, flash, read,
+    // halt, run, step and reset while losing)
     // Flash fails as flash failure, read as access fault
     fn loses(&self, command: &WorkerCommand) -> Option<WorkerErrorCode> {
         if matches!(command, WorkerCommand::Status) {
             let lost = std::mem::take(&mut *self.lose_status_once.lock().unwrap());
+            return lost.then_some(WorkerErrorCode::CoreStateUnknown);
+        }
+        if matches!(command, WorkerCommand::BreakpointSet { .. }) {
+            let lost = std::mem::take(&mut *self.lose_breakpoint_once.lock().unwrap());
             return lost.then_some(WorkerErrorCode::CoreStateUnknown);
         }
         if !*self.lose_commands.lock().unwrap() {
@@ -543,14 +555,14 @@ impl WorkerScript {
             | WorkerCommand::FlashErase { .. }
             | WorkerCommand::FlashEraseRange { .. } => Some(WorkerErrorCode::FlashFailed),
             WorkerCommand::ReadMemory { .. } => Some(WorkerErrorCode::AccessFault),
-            WorkerCommand::Hello { .. }
-            | WorkerCommand::Attach { .. }
-            | WorkerCommand::Detach
-            | WorkerCommand::Halt { .. }
+            WorkerCommand::Halt { .. }
             | WorkerCommand::Run
             | WorkerCommand::Step
             | WorkerCommand::Reset
-            | WorkerCommand::ResetHalt { .. }
+            | WorkerCommand::ResetHalt { .. } => Some(WorkerErrorCode::CoreStateUnknown),
+            WorkerCommand::Hello { .. }
+            | WorkerCommand::Attach { .. }
+            | WorkerCommand::Detach
             | WorkerCommand::WriteMemory { .. }
             | WorkerCommand::ReadRegister { .. }
             | WorkerCommand::WriteRegister { .. }

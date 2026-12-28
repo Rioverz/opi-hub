@@ -51,6 +51,7 @@ fn attach_worker(worker: &WorkerSupervisor) {
             under_reset: false,
             speed_khz: None,
             semihosting: false,
+            client_running: false,
         },
         Duration::from_secs(2),
     );
@@ -198,6 +199,7 @@ fn scripted_worker_success() {
         WorkerReply::Ack {
             stop_reason: Some(StopReason::UserHalt),
             watchpoints: Vec::new(),
+            semihosting: None,
         }
     );
     worker.shutdown().unwrap();
@@ -1108,6 +1110,7 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
             WorkerReply::Ack {
                 stop_reason: Some(StopReason::UserHalt),
                 watchpoints: Vec::new(),
+                semihosting: None,
             }
         );
     }
@@ -1160,6 +1163,7 @@ fn the_scripted_worker_reports_each_stage_before_a_flash_result() {
             under_reset: false,
             speed_khz: None,
             semihosting: false,
+            client_running: false,
         },
     );
     assert!(matches!(
@@ -1231,6 +1235,7 @@ fn stale_generation_is_ignored_before_matching_reply() {
         WorkerReply::Ack {
             stop_reason: Some(StopReason::UserHalt),
             watchpoints: Vec::new(),
+            semihosting: None,
         }
     );
     assert_eq!(worker.generation(), generation);
@@ -1319,6 +1324,7 @@ fn scripted_worker_rejects_target_commands_until_attached() {
             under_reset: false,
             speed_khz: None,
             semihosting: false,
+            client_running: false,
         }),
         Err(WorkerError::Typed {
             code: WorkerErrorCode::AlreadyAttached,
@@ -1446,6 +1452,7 @@ fn scripted_worker_status_follows_the_core_run_state() {
         under_reset: true,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     });
     assert!(
         matches!(attached, Ok(WorkerReply::Attached { .. })),
@@ -1495,6 +1502,7 @@ fn scripted_worker_status_reports_a_scripted_self_halt() {
             under_reset: true,
             speed_khz: None,
             semihosting: false,
+            client_running: false,
         });
         assert!(
             matches!(attached, Ok(WorkerReply::Attached { .. })),

@@ -69,6 +69,7 @@ pub(crate) fn every_worker_command() -> Vec<WorkerCommand> {
             under_reset: false,
             speed_khz: None,
             semihosting: false,
+            client_running: false,
         },
         WorkerCommand::Detach,
         WorkerCommand::Halt { timeout_ms: 100 },

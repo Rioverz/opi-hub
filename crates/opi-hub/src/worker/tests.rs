@@ -339,16 +339,16 @@ fn progress_is_read_past_for_a_flash_and_malformed_for_anything_else() {
     assert_eq!(final_reply(&erase, result.clone()).unwrap(), Some(result));
 }
 
-// Hello at IPC 26 refused
+// Hello at IPC 27 refused
 #[test]
-fn a_hello_answered_at_the_previous_ipc_version_26_is_refused() {
-    assert_eq!(WORKER_IPC_VERSION, 27);
+fn a_hello_answered_at_the_previous_ipc_version_27_is_refused() {
+    assert_eq!(WORKER_IPC_VERSION, 28);
     let mut ready: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../contracts/fixtures/worker_reply_ready.json"
     ))
     .unwrap();
     assert!(reply_envelope(&ready.to_string()).is_ok(), "{ready}");
-    ready["version"] = 26.into();
+    ready["version"] = 27.into();
     assert!(
         matches!(
             reply_envelope(&ready.to_string()),
@@ -474,6 +474,7 @@ fn timing_lines_carry_every_field_and_the_outcome() {
         &Ok(WorkerReply::Ack {
             stop_reason: None,
             watchpoints: Vec::new(),
+            semihosting: None,
         }),
     );
     assert_eq!(
@@ -879,6 +880,7 @@ fn commands_get_their_frozen_class_deadline() {
         under_reset: true,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     };
     assert_eq!(
         FROZEN.for_command(&WorkerCommand::Detach),
@@ -932,6 +934,7 @@ fn frozen_deadlines_are_the_decided_values() {
         under_reset: false,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     };
     // A plain flash send with no idle gets the memory value
     assert_eq!(FROZEN.for_command(&program), Duration::from_secs(16));
@@ -1141,6 +1144,7 @@ fn no_cancel_line_is_written_without_the_watchs_yes() {
     let acked = WorkerReply::Ack {
         stop_reason: None,
         watchpoints: Vec::new(),
+        semihosting: None,
     };
     for (command, answer, watched) in [(erase_command(), flashed, true), (halt, acked, false)] {
         let (lines, input) = mpsc::channel();
@@ -3024,6 +3028,7 @@ fn attach_at(worker: &WorkerSupervisor, speed_khz: Option<u32>) {
         under_reset: false,
         speed_khz,
         semihosting: false,
+        client_running: false,
     });
     assert!(
         matches!(attached, Ok(WorkerReply::Attached { .. })),

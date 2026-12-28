@@ -44,6 +44,7 @@ fn attach_command() -> WorkerCommand {
         under_reset: false,
         speed_khz: None,
         semihosting: false,
+        client_running: false,
     }
 }
 
@@ -520,6 +521,7 @@ fn run_hint_cases() {
             under_reset,
             speed_khz: None,
             semihosting: false,
+            client_running: false,
         };
         let reservation = test_driver::reserve_probe(&mut hub, "a").unwrap();
         let record = probe("a");

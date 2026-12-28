@@ -1,0 +1,1 @@
+In a session attached with `semihosting: true`, a program or erase that is refused, or cancelled before it starts, now leaves the console and `exit` as they were. Before, a refused program could run a core you had halted, a refused erase could leave a running firmware halted at its next call, and `exit` was cleared.

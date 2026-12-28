@@ -109,7 +109,8 @@ fn worker_ack_replies_carry_a_frozen_stop_reason_or_none_and_refuse_any_other() 
         reply(&json!({"reply": "ack"})).unwrap(),
         WorkerReply::Ack {
             stop_reason: None,
-            watchpoints: Vec::new()
+            watchpoints: Vec::new(),
+            semihosting: None
         }
     );
     let reasons = [
@@ -128,6 +129,7 @@ fn worker_ack_replies_carry_a_frozen_stop_reason_or_none_and_refuse_any_other() 
             WorkerReply::Ack {
                 stop_reason: Some(reason),
                 watchpoints: Vec::new(),
+                semihosting: None,
             },
             "{wire}"
         );
@@ -177,6 +179,7 @@ fn a_status_reply_carries_reset_seen_and_is_refused_without_it() {
     ] {
         assert!(reply(&refused).is_err(), "{refused}");
     }
-    // IPC version that drops restore_unwritten from the erase command
-    assert_eq!(opi_protocol::WORKER_IPC_VERSION, 27);
+    // IPC version whose attach says the client had the core running, and
+    // whose halt reply carries a semihosting report
+    assert_eq!(opi_protocol::WORKER_IPC_VERSION, 28);
 }

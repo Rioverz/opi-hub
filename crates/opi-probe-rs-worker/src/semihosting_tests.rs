@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use opi_protocol::{
-    ImageFormat, RttReadBytes, RttScan, SemihostingExit, SemihostingReport, SemihostingStream,
-    StopReason, WorkerCommand, WorkerReply, WorkerRunState,
+    FlashRegion, ImageFormat, ResetAfterProgram, RttReadBytes, RttScan, SemihostingExit,
+    SemihostingReport, SemihostingStream, StopReason, WorkerCommand, WorkerReply, WorkerRunState,
 };
 use opi_worker_runtime::{Running, WorkerAdapter};
 use probe_rs::architecture::arm::ap::CSW;
@@ -25,6 +25,7 @@ use probe_rs::{MemoryInterface, Permissions};
 use crate::ProbeRsAdapter;
 use crate::algorithm_choice_tests::built_in;
 use crate::chip_erase_tests::HostFlash;
+use crate::tests::{flash, image_file};
 
 // Debug registers the simulated core answers
 const BP_CTRL: u32 = 0xE000_2000;
@@ -47,6 +48,7 @@ const S_HALT: u32 = 1 << 17;
 const S_RESET_ST: u32 = 1 << 25;
 const DFSR_HALTED: u32 = 1 << 0;
 const DFSR_BKPT: u32 = 1 << 1;
+const DFSR_DWTTRAP: u32 = 1 << 2;
 const DFSR_VCATCH: u32 = 1 << 3;
 const SYSRESETREQ: u32 = 1 << 2;
 const VC_CORERESET: u32 = 1 << 0;
@@ -123,7 +125,7 @@ enum Stop {
 }
 
 // Firmware as a list of stops, memory and the debug registers
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Board {
     memory: BTreeMap<u32, u8>,
     registers: [u32; REGISTERS],
@@ -145,6 +147,11 @@ pub(crate) struct Board {
     left: usize,
     // DHCSR writes asking for a halt
     halt_requests: u32,
+    // Running core gets to its next stop just before a halt request
+    stops_before_halt: bool,
+    // Halted core released, register written
+    releases: u32,
+    register_writes: u32,
     // Reads touching this address fail
     fails_at: Option<u32>,
     blocks: u32,
@@ -169,6 +176,9 @@ impl Board {
             answers: Vec::new(),
             left: 0,
             halt_requests: 0,
+            stops_before_halt: false,
+            releases: 0,
+            register_writes: 0,
             fails_at: None,
             blocks: BLOCK,
             texts: TEXT,
@@ -325,6 +335,7 @@ impl Board {
 
     // Core released from halt by a DHCSR write
     fn release(&mut self, step: bool) {
+        self.releases += 1;
         // A trap at the pc is hit again, the debugger must move the pc
         if self.on_trap() {
             self.dfsr |= DFSR_BKPT;
@@ -381,6 +392,9 @@ impl Board {
         }
         self.control = word & CONTROL_BITS;
         if self.control & C_HALT != 0 {
+            if self.stops_before_halt && !self.halted {
+                self.go();
+            }
             // A halted core also notes the request (as limit e assumes)
             self.halt_requests += 1;
             self.halted = true;
@@ -401,6 +415,7 @@ impl Board {
             }
         } else {
             self.registers[register] = self.transfer;
+            self.register_writes += 1;
         }
     }
 
@@ -476,8 +491,13 @@ impl MemoryInterface<ArmError> for Bench {
         Ok(())
     }
 
-    fn read_16(&mut self, _address: u64, _data: &mut [u16]) -> Result<(), ArmError> {
-        Err(ArmError::NotImplemented("read_16"))
+    fn read_16(&mut self, address: u64, data: &mut [u16]) -> Result<(), ArmError> {
+        let mut bytes = vec![0; data.len() * 2];
+        self.read_8(address, &mut bytes)?;
+        for (pair, value) in bytes.chunks_exact(2).zip(data) {
+            *value = u16::from_le_bytes([pair[0], pair[1]]);
+        }
+        Ok(())
     }
 
     fn read_8(&mut self, address: u64, data: &mut [u8]) -> Result<(), ArmError> {
@@ -715,15 +735,7 @@ pub(crate) fn attached(option: bool, running: bool) -> (ProbeRsAdapter, Bench) {
 // As `attached`, the board described by this target
 fn attached_as(target: Target, option: bool, running: bool) -> (ProbeRsAdapter, Bench) {
     let bench = Bench(Arc::new(Mutex::new(Board::new())));
-    let probe = Probe::from_specific_probe(Box::new(BenchProbe {
-        probe: Box::new(FakeProbe::new()),
-        bench: bench.clone(),
-    }));
-    let session = probe.attach(target, Permissions::default()).unwrap();
-    let mut adapter = ProbeRsAdapter {
-        session: Some(session),
-        ..ProbeRsAdapter::default()
-    };
+    let mut adapter = adapter_on(target, &bench);
     if running {
         let mut board = bench.board();
         board.halted = false;
@@ -732,17 +744,46 @@ fn attached_as(target: Target, option: bool, running: bool) -> (ProbeRsAdapter, 
         acked(&mut adapter, WorkerCommand::Halt { timeout_ms: 100 });
         bench.board().registers[PC] = RESET_PC;
     }
+    noted_attach(&mut adapter, option, false);
+    // The hub reads one status with its attach, no call is served by it
+    let (_, _, report) = status(&mut adapter);
+    assert!(report.is_none_or(|report| report.calls == 0));
+    (adapter, bench)
+}
+
+// Session and adapter of a new worker on this board
+fn adapter_on(target: Target, bench: &Bench) -> ProbeRsAdapter {
+    let probe = Probe::from_specific_probe(Box::new(BenchProbe {
+        probe: Box::new(FakeProbe::new()),
+        bench: bench.clone(),
+    }));
+    let session = probe.attach(target, Permissions::default()).unwrap();
+    ProbeRsAdapter {
+        session: Some(session),
+        ..ProbeRsAdapter::default()
+    }
+}
+
+fn noted_attach(adapter: &mut ProbeRsAdapter, semihosting: bool, client_running: bool) {
     adapter.console.note(&WorkerCommand::Attach {
         target: None,
         transport: None,
         under_reset: false,
         speed_khz: None,
-        semihosting: option,
+        semihosting,
+        client_running,
     });
-    // The hub reads one status with its attach, no call is served by it
-    let (_, _, report) = status(&mut adapter);
-    assert!(report.is_none_or(|report| report.calls == 0));
-    (adapter, bench)
+}
+
+// Worker after the loss of the one before, which had the option on
+fn rebuilt(lost: ProbeRsAdapter, bench: &Bench, client_running: bool) -> ProbeRsAdapter {
+    // A lost worker leaves the core as it is, a dropped session releases it
+    let left = bench.board().clone();
+    drop(lost);
+    *bench.board() = left;
+    let mut adapter = adapter_on(built_in("STM32F072RB"), bench);
+    noted_attach(&mut adapter, true, client_running);
+    adapter
 }
 
 // Board with this firmware, halted before its first stop, option on
@@ -1775,6 +1816,7 @@ fn an_exit_halts_with_its_status_until_the_next_run() {
             WorkerReply::Ack {
                 stop_reason: Some(StopReason::SemihostingExit),
                 watchpoints: Vec::new(),
+                semihosting: None,
             }
         );
         let (state, reason, _) = status(&mut adapter);
@@ -1788,20 +1830,124 @@ fn an_exit_halts_with_its_status_until_the_next_run() {
     }
 }
 
-// Exit under a client halt was never reported, the next run passes it
+// Client halt on an exit call answers the exit once, the next run goes on
 #[test]
-fn an_exit_held_by_a_client_halt_is_passed_by_the_run() {
+fn an_exit_held_by_a_client_halt_is_told_by_the_halt() {
     let (mut adapter, bench) = loaded(|board| {
         board.call(SYS_EXIT, RUN_TIME_ERROR);
         board.write0("on");
     });
     acked(&mut adapter, WorkerCommand::Run);
-    halted_on_a_call(&mut adapter, &bench);
+    let asked = bench.board().halt_requests;
+    let (reason, report) = halt_answer(&mut adapter);
+    assert_eq!(reason, Some(StopReason::SemihostingExit));
+    let exit = report.and_then(|report| report.exit).expect("an exit");
+    assert_eq!((exit.success, exit.reason), (false, Some(RUN_TIME_ERROR)));
+    assert_eq!(bench.board().halt_requests, asked);
+    let again = (Some(StopReason::SemihostingExit), None);
+    assert_eq!(halt_answer(&mut adapter), again);
+    let (state, reason, report) = status(&mut adapter);
+    assert_eq!((state, reason), (WorkerRunState::Halted, again.0));
+    assert!(report.is_none_or(|report| report.exit.is_none()));
     acked(&mut adapter, WorkerCommand::Run);
     let (state, reason, told) = drained(&mut adapter);
     assert_eq!((state, reason), (WorkerRunState::Running, None));
     assert_eq!(told.exits, []);
     assert_eq!(told.text, [stdout(b"on")]);
+}
+
+// Core ran when the halt read it and got to its exit before the request
+#[test]
+fn an_exit_reached_while_a_halt_is_asked_is_told_by_the_halt() {
+    let (mut adapter, bench) = attached(true, true);
+    let asked = {
+        let mut board = bench.board();
+        board.call(SYS_EXIT, RUN_TIME_ERROR);
+        board.stops_before_halt = true;
+        board.halt_requests
+    };
+    let (reason, report) = halt_answer(&mut adapter);
+    assert_eq!(bench.board().halt_requests, asked + 1);
+    assert_eq!(reason, Some(StopReason::SemihostingExit));
+    let exit = report.and_then(|report| report.exit).expect("an exit");
+    assert_eq!((exit.success, exit.reason), (false, Some(RUN_TIME_ERROR)));
+    let (state, reason, report) = status(&mut adapter);
+    assert_eq!(
+        (state, reason),
+        (WorkerRunState::Halted, Some(StopReason::SemihostingExit))
+    );
+    assert!(report.is_none_or(|report| report.exit.is_none()));
+}
+
+// A write call reached that way is a breakpoint halt, the next run
+// prints its text once
+#[test]
+fn a_write_reached_while_a_halt_is_asked_is_printed_by_the_next_run() {
+    let (mut adapter, bench) = attached(true, true);
+    {
+        let mut board = bench.board();
+        board.write0("late");
+        board.stops_before_halt = true;
+    }
+    let (reason, report) = halt_answer(&mut adapter);
+    assert_eq!(reason, Some(StopReason::Breakpoint));
+    assert!(report.is_none(), "{report:?}");
+    acked(&mut adapter, WorkerCommand::Run);
+    let (state, _, told) = drained(&mut adapter);
+    assert_eq!(state, WorkerRunState::Running);
+    assert_eq!(told.text, [stdout(b"late")]);
+}
+
+// Reset button on a told exit, then a halt before any status: the new
+// run stands on its text, so neither halt nor status names the exit
+#[test]
+fn a_halt_after_a_reset_button_names_no_old_exit() {
+    let (mut adapter, bench) = loaded(|board| {
+        board.write0("boot");
+        board.call(SYS_EXIT, RUN_TIME_ERROR);
+    });
+    acked(&mut adapter, WorkerCommand::Run);
+    let (_, reason, _) = drained(&mut adapter);
+    assert_eq!(reason, Some(StopReason::SemihostingExit));
+    bench.board().reset();
+    let (reason, report) = halt_answer(&mut adapter);
+    assert_eq!(reason, Some(StopReason::Breakpoint));
+    assert!(report.is_none(), "{report:?}");
+    let WorkerReply::Status {
+        reset_seen,
+        stop_reason,
+        semihosting,
+        ..
+    } = adapter.execute(WorkerCommand::Status)
+    else {
+        panic!("no status");
+    };
+    assert!(reset_seen);
+    assert_eq!(stop_reason, Some(StopReason::Breakpoint));
+    assert!(semihosting.is_none_or(|report| report.exit.is_none()));
+}
+
+fn halt_answer(adapter: &mut ProbeRsAdapter) -> (Option<StopReason>, Option<SemihostingReport>) {
+    match adapter.execute(WorkerCommand::Halt { timeout_ms: 100 }) {
+        WorkerReply::Ack {
+            stop_reason,
+            semihosting,
+            ..
+        } => (stop_reason, semihosting),
+        other => panic!("no ack: {other:?}"),
+    }
+}
+
+// Client wrote the pc before its halt: the exit call may not run any more
+#[test]
+fn a_halt_after_a_moved_pc_tells_no_exit() {
+    let (mut adapter, _bench) = loaded(|board| board.call(SYS_EXIT, RUN_TIME_ERROR));
+    acked(&mut adapter, WorkerCommand::Run);
+    written(&mut adapter, "PC", Board::stop_address(0) + THUMB_BYTES);
+    assert_eq!(
+        halt_answer(&mut adapter),
+        (Some(StopReason::Breakpoint), None)
+    );
 }
 
 // Step off an exit reports the step, not the exit
@@ -2277,5 +2423,323 @@ fn a_verify_of_an_image_without_bytes_is_refused() {
             }
             other => panic!("not refused: {other:?}"),
         }
+    }
+}
+
+// Bytes of a character can come one per call, so none is decoded here
+#[test]
+fn console_bytes_that_are_not_utf8_are_passed_on_as_they_are() {
+    let (mut adapter, _bench) = loaded(|board| {
+        for byte in [b"\xc2", b"\xb0"] {
+            let letter = board.text(byte);
+            board.call(SYS_WRITEC, letter);
+        }
+        let text = board.text(b"a\xffb");
+        board.call(SYS_WRITE0, text);
+    });
+    acked(&mut adapter, WorkerCommand::Run);
+    let (_, _, told) = drained(&mut adapter);
+    assert_eq!(told.text, [stdout(b"\xc2\xb0a\xffb")]);
+}
+
+fn erase(authorize_destructive: bool) -> WorkerCommand {
+    WorkerCommand::FlashErase {
+        region: FlashRegion::Main,
+        authorize_destructive,
+        range: None,
+        erase_all: false,
+    }
+}
+
+// Flash command cancelled before it writes anything
+fn cancelled(adapter: &mut ProbeRsAdapter, command: WorkerCommand) -> WorkerReply {
+    Running::cancelled_flash(1, std::io::sink(), |running| {
+        adapter.execute_running(command, running)
+    })
+}
+
+// Program with a run reset that never started: a held call stays
+// unanswered, an exit keeps its reason and is not told again
+#[test]
+fn a_program_that_never_started_leaves_a_halted_core_on_its_call() {
+    const FLASH: u64 = 0x0800_0000;
+    const RAM: u64 = 0x2000_0000;
+    type Flash = fn(&mut ProbeRsAdapter) -> WorkerReply;
+    let refused_image: Flash = |adapter| flash(adapter, b"no elf", ImageFormat::Elf, None);
+    let outside: Flash = |adapter| flash(adapter, &[0; 8], ImageFormat::Raw, Some(RAM));
+    let stopped: Flash = |adapter| {
+        let path = image_file(&[0; 8]);
+        let command = WorkerCommand::FlashProgram {
+            chip_erase: false,
+            image_path: path.to_str().unwrap().into(),
+            format: ImageFormat::Raw,
+            base_address: Some(FLASH),
+            verify: false,
+            runs: Vec::new(),
+            reset: ResetAfterProgram::Run,
+            skip_erase: false,
+            restore_unwritten: false,
+            preverify: false,
+            disable_double_buffering: false,
+            skip_sections: Vec::new(),
+        };
+        let reply = cancelled(adapter, command);
+        let _ = std::fs::remove_file(&path);
+        reply
+    };
+    for (name, program) in [
+        ("image", refused_image),
+        ("outside", outside),
+        ("cancelled", stopped),
+    ] {
+        for exits in [false, true] {
+            let row = format!("{name} {exits}");
+            let (mut adapter, bench) = loaded(|board| {
+                if exits {
+                    board.call(SYS_EXIT, RUN_TIME_ERROR);
+                } else {
+                    board.write0("held");
+                }
+            });
+            acked(&mut adapter, WorkerCommand::Run);
+            let reason = if exits {
+                drained(&mut adapter);
+                StopReason::SemihostingExit
+            } else {
+                halted_on_a_call(&mut adapter, &bench);
+                StopReason::Breakpoint
+            };
+            let reply = program(&mut adapter);
+            let cancel = matches!(reply, WorkerReply::Cancelled { .. });
+            assert_eq!(cancel, name == "cancelled", "{row} {reply:?}");
+            assert!(
+                cancel || matches!(reply, WorkerReply::Error { .. }),
+                "{row}"
+            );
+            let (state, shown, told) = drained(&mut adapter);
+            assert_eq!(
+                (state, shown),
+                (WorkerRunState::Halted, Some(reason)),
+                "{row}"
+            );
+            assert_eq!((told.calls, told.exits.len()), (0, 0), "{row}");
+            assert_eq!(bench.board().answers, Vec::<u32>::new(), "{row}");
+        }
+    }
+}
+
+// Reset button pressed on an exit, then a flash that never started: the
+// next status still tells the reset
+#[test]
+fn a_flash_that_never_started_keeps_the_reset_seen_before_it() {
+    const RAM: u64 = 0x2000_0000;
+    for started in ["program refused", "erase refused", "erase cancelled"] {
+        let (mut adapter, bench) = loaded(|board| board.call(SYS_EXIT, APPLICATION_EXIT));
+        acked(&mut adapter, WorkerCommand::Run);
+        drained(&mut adapter);
+        bench.board().was_reset = true;
+        let reply = match started {
+            "program refused" => flash(&mut adapter, &[0; 8], ImageFormat::Raw, Some(RAM)),
+            "erase refused" => adapter.execute(erase(false)),
+            _ => cancelled(&mut adapter, erase(true)),
+        };
+        assert!(
+            matches!(
+                reply,
+                WorkerReply::Error { .. } | WorkerReply::Cancelled { .. }
+            ),
+            "{started}: {reply:?}"
+        );
+        match adapter.execute(WorkerCommand::Status) {
+            WorkerReply::Status { reset_seen, .. } => assert!(reset_seen, "{started}"),
+            other => panic!("no status: {other:?}"),
+        }
+    }
+}
+
+// Erase that never started leaves a running core served
+#[test]
+fn an_erase_that_never_started_leaves_a_running_core_served() {
+    let range = WorkerCommand::FlashEraseRange {
+        address: 0x0800_0000,
+        length: 0x800,
+    };
+    for (command, stopped) in [(erase(false), false), (erase(true), true), (range, true)] {
+        let row = format!("{command:?}");
+        let (mut adapter, bench) = loaded(|_| {});
+        acked(&mut adapter, WorkerCommand::Run);
+        let reply = if stopped {
+            cancelled(&mut adapter, command)
+        } else {
+            adapter.execute(command)
+        };
+        assert_eq!(
+            matches!(reply, WorkerReply::Cancelled { .. }),
+            stopped,
+            "{row} {reply:?}"
+        );
+        {
+            let mut board = bench.board();
+            board.write0("text");
+            board.go();
+        }
+        let (state, _, told) = drained(&mut adapter);
+        assert_eq!(state, WorkerRunState::Running, "{row}");
+        assert_eq!(told.text, [stdout(b"text")], "{row}");
+    }
+}
+
+// Core left on an exit the lost worker told: the next run stops on it
+// once more, the run after that goes on
+#[test]
+fn the_run_after_a_rebuild_on_an_exit_stops_on_it_once_more() {
+    let (mut lost, bench) = loaded(|board| board.call(SYS_EXIT, RUN_TIME_ERROR));
+    acked(&mut lost, WorkerCommand::Run);
+    drained(&mut lost);
+    let mut adapter = rebuilt(lost, &bench, false);
+    let (state, _, told) = drained(&mut adapter);
+    assert_eq!((state, told.exits.len()), (WorkerRunState::Halted, 0));
+    acked(&mut adapter, WorkerCommand::Run);
+    let (_, reason, told) = drained(&mut adapter);
+    assert_eq!(reason, Some(StopReason::SemihostingExit));
+    assert_eq!(told.exits.len(), 1);
+    acked(&mut adapter, WorkerCommand::Run);
+    let (state, _, told) = drained(&mut adapter);
+    assert_eq!((state, told.exits.len()), (WorkerRunState::Running, 0));
+}
+
+// Call the lost worker left is answered once, whether or not that worker
+// had read the halt (a read clears its cause)
+#[test]
+fn a_rebuild_answers_the_call_a_running_client_was_on() {
+    for cause in [DFSR_BKPT, 0] {
+        let (mut lost, bench) = loaded(|board| {
+            board.write0("one");
+            board.write0("two");
+        });
+        acked(&mut lost, WorkerCommand::Run);
+        bench.board().dfsr = cause;
+        let mut adapter = rebuilt(lost, &bench, true);
+        let (state, reason, told) = drained(&mut adapter);
+        assert_eq!((state, reason), (WorkerRunState::Running, None), "{cause}");
+        assert_eq!(told.text, [stdout(b"onetwo")], "{cause}");
+        assert_eq!((told.calls, told.unsupported), (2, 0), "{cause}");
+        assert_eq!(bench.board().answers, [SYS_WRITE0; 2], "{cause}");
+    }
+}
+
+// Any other halt found by a rebuild stays and is told: a stop the client
+// does not know, an instruction that cannot be read, a client that halted
+#[test]
+fn a_rebuild_runs_and_writes_nothing_on_any_other_halt() {
+    let call = Stop::Call {
+        operation: SYS_EXIT,
+        parameter: APPLICATION_EXIT,
+        opened_by: None,
+    };
+    for (name, stop, readable, client_running, cause, expected) in [
+        (
+            "breakpoint",
+            Stop::User,
+            true,
+            true,
+            DFSR_BKPT,
+            StopReason::Breakpoint,
+        ),
+        (
+            "watchpoint",
+            Stop::User,
+            true,
+            true,
+            DFSR_DWTTRAP,
+            StopReason::Watchpoint,
+        ),
+        ("no cause", Stop::User, true, true, 0, StopReason::Unknown),
+        ("unreadable", call, false, true, 0, StopReason::Unknown),
+        ("halted client", call, true, false, 0, StopReason::Unknown),
+        (
+            "halted, not read",
+            call,
+            true,
+            false,
+            DFSR_BKPT,
+            StopReason::Breakpoint,
+        ),
+    ] {
+        let (mut lost, bench) = loaded(|board| board.stop(stop));
+        acked(&mut lost, WorkerCommand::Run);
+        let before = {
+            let mut board = bench.board();
+            board.dfsr = cause;
+            board.registers
+        };
+        let mut adapter = rebuilt(lost, &bench, client_running);
+        let counts = {
+            let mut board = bench.board();
+            board.fails_at = (!readable).then(|| Board::stop_address(0));
+            (board.releases, board.register_writes)
+        };
+        for _ in 0..2 {
+            let (state, reason, report) = status(&mut adapter);
+            assert_eq!(
+                (state, reason),
+                (WorkerRunState::Halted, Some(expected)),
+                "{name}"
+            );
+            assert_eq!(report, None, "{name}");
+        }
+        let board = bench.board();
+        assert_eq!((board.releases, board.register_writes), counts, "{name}");
+        assert_eq!(board.registers, before, "{name}");
+    }
+}
+
+// Console opened before the loss is served only when the client ran the core
+#[test]
+fn a_rebuild_serves_the_open_console_of_a_running_client_only() {
+    for (client_running, halted, served) in [
+        (true, true, true),
+        (true, false, true),
+        (false, false, false),
+        (false, true, false),
+    ] {
+        let row = format!("{client_running} {halted}");
+        let mut opens = Vec::new();
+        let (mut lost, bench) = loaded(|board| {
+            opens.push(board.open(":tt", MODE_WRITE));
+            opens.push(board.open(":tt", MODE_APPEND));
+        });
+        acked(&mut lost, WorkerCommand::Run);
+        drained(&mut lost);
+        let writes = || {
+            let mut board = bench.board();
+            board.write(opens[0], b"out\n");
+            board.write(opens[1], b"err\n");
+            board.go();
+            board.dfsr = 0;
+        };
+        if halted {
+            writes();
+        }
+        let mut adapter = rebuilt(lost, &bench, client_running);
+        if !halted {
+            let (state, _, _) = status(&mut adapter);
+            assert_eq!(state, WorkerRunState::Running, "{row}");
+            writes();
+            bench.board().dfsr = DFSR_BKPT;
+        } else if !client_running {
+            let (state, _, report) = status(&mut adapter);
+            assert_eq!((state, report), (WorkerRunState::Halted, None), "{row}");
+            acked(&mut adapter, WorkerCommand::Run);
+        }
+        let (state, _, told) = drained(&mut adapter);
+        assert_eq!(state, WorkerRunState::Running, "{row}");
+        let text = if served {
+            vec![stdout(b"out\n"), stderr(b"err\n")]
+        } else {
+            vec![]
+        };
+        assert_eq!(told.text, text, "{row}");
+        assert_eq!(told.unsupported, if served { 0 } else { 2 }, "{row}");
     }
 }

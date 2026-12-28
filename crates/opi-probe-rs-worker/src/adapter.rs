@@ -38,7 +38,8 @@ use crate::failure::{
 use crate::families::TargetRegistry;
 use crate::flash::{
     ProgramFlags, ProgramImage, chip_erase_step, erase_all_regions, erase_mark, erase_refusal,
-    erase_sequence, has_flash_algorithm, longest_flash_step, read_memory, write_memory,
+    erase_sequence, flash_refused, has_flash_algorithm, longest_flash_step, read_memory,
+    write_memory,
 };
 use crate::pin::probe_rs_version;
 use crate::probe_time::{OPEN_TIME, PROBE_SCOPES, PROBE_TIME, probed};
@@ -356,6 +357,12 @@ impl WorkerAdapter for ProbeRsAdapter {
             self.erased.take()
         };
         self.console.note(&command);
+        let flash = matches!(
+            command,
+            WorkerCommand::FlashProgram { .. }
+                | WorkerCommand::FlashErase { .. }
+                | WorkerCommand::FlashEraseRange { .. }
+        );
         // Drop RTT handle whether command succeeds or fails
         let ends = command.ends_rtt_handle();
         let verify = matches!(command, WorkerCommand::FlashVerify { .. });
@@ -399,8 +406,12 @@ impl WorkerAdapter for ProbeRsAdapter {
             self.rtt = None;
             self.console.verified(&reply);
         }
+        let flash_kept = flash && flash_refused(&reply);
+        if flash && !flash_kept {
+            self.console.flashed(&reply);
+        }
         // Commanded reset is no news (reset latched before it is dropped)
-        if ends || verify_ran {
+        if (ends && !flash_kept) || verify_ran {
             self.reset_latch.clear();
         }
         self.rtt_last = last_rtt_block(forgets, self.rtt.as_ref().map(Rtt::ptr), self.rtt_last);
@@ -714,11 +725,18 @@ impl ProbeRsAdapter {
         match command {
             WorkerCommand::Halt { timeout_ms } => with_core_wait(session, |mut core| {
                 note_core_reset(&mut core, &mut self.reset_latch)?;
+                if self.reset_latch.is_set() {
+                    self.console.restarted();
+                }
                 // On a semihosting call the console knows the reason (its exit too)
-                if let Some(reason) = self.console.holds(&mut core)? {
-                    return Ok(WorkerReply::ack(Some(reason)));
+                if let Some(reply) = self.console.holds(&mut core)? {
+                    return Ok(reply);
                 }
                 let mut reply = halt(&mut core, Duration::from_millis(timeout_ms))?;
+                // The core may have reached a call before the halt did
+                if let Some(reply) = self.console.holds(&mut core)? {
+                    return Ok(reply);
+                }
                 if let WorkerReply::Ack { watchpoints, .. } = &mut reply {
                     // A halt names the watchpoints that matched, as a status does
                     *watchpoints = core.matched_hw_watchpoints();

@@ -352,6 +352,10 @@ pub(crate) fn target_status(
     }
     // Answers and resumes, so it runs as a write
     let read = match seen {
+        Some(status) if console.found_halted(status) => with_core(session, |mut core| {
+            let status = console.run_on(&mut core, status)?;
+            Ok(status_reply(status, core.matched_hw_watchpoints()))
+        }),
         Some(status) if console.serves(status) => with_core(session, |mut core| {
             let served = console.serve(&mut core, status)?;
             Ok(status_reply(served, core.matched_hw_watchpoints()))

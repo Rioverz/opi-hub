@@ -206,6 +206,38 @@ impl<W> Runtime<W> {
             console.feed.end();
         }
     }
+
+    // Told semihosting exit no longer describes the core
+    pub(super) fn forget_exit(&mut self) {
+        if let Some(console) = self.semihosting.as_mut() {
+            console.exit = None;
+        }
+    }
+
+    // Core state read by a replacement worker (lost flash keeps no exit)
+    pub(super) fn core_rebuilt(&mut self, rebuilt: CoreExecution, after_flash: bool) {
+        // Core still halted on the exit told before the loss, which a run,
+        // step or reset lost on its way ended
+        // The new worker cannot see it there, so the hub keeps it
+        let on_exit = !after_flash
+            && self
+                .semihosting
+                .as_ref()
+                .is_some_and(|console| console.exit.is_some())
+            && matches!(
+                (self.execution, rebuilt),
+                (
+                    CoreExecution::Halted {
+                        stop_reason: StopReason::SemihostingExit
+                    },
+                    CoreExecution::Halted { .. }
+                )
+            );
+        if !on_exit {
+            self.execution = rebuilt;
+            self.forget_exit();
+        }
+    }
 }
 
 /// Status exchange claimed on worker slot
@@ -364,13 +396,22 @@ pub(crate) struct PendingCommand<W> {
     pub(super) flash_step: Option<Duration>,
     // Watchpoints a halt or step reply says matched
     pub(super) acked: Vec<u64>,
+    // Console report a halt reply carries
+    pub(super) console: Option<SemihostingReport>,
 }
 
 impl<W> PendingCommand<W> {
-    /// Keep the watchpoints a halt or step reply says matched
+    /// Keep the watchpoints a halt or step reply says matched, and the
+    /// console report of a halt
     pub(crate) fn keep_acked(&mut self, replied: &Result<WorkerReply, WorkerError>) {
-        if let Ok(WorkerReply::Ack { watchpoints, .. }) = replied {
+        if let Ok(WorkerReply::Ack {
+            watchpoints,
+            semihosting,
+            ..
+        }) = replied
+        {
             self.acked.clone_from(watchpoints);
+            self.console.clone_from(semihosting);
         }
     }
 

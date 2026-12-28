@@ -145,6 +145,9 @@ pub enum WorkerCommand {
         /// Serve semihosting console calls of a core the client ran
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         semihosting: bool,
+        /// Rebuild of a semihosting session whose client had the core running
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        client_running: bool,
     },
     Detach,
     Halt {
@@ -608,6 +611,9 @@ pub enum WorkerReply {
         /// Halt and step: watchpoints that matched, in the order they were set
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         watchpoints: Vec<u64>,
+        /// Halt on a semihosting call: what no status told yet, its exit too
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        semihosting: Option<SemihostingReport>,
     },
     Attached {
         target: String,
@@ -820,6 +826,7 @@ impl WorkerReply {
         Self::Ack {
             stop_reason,
             watchpoints: Vec::new(),
+            semihosting: None,
         }
     }
 

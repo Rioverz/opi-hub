@@ -170,6 +170,7 @@ pub(crate) fn chunked(
 const ACK: WorkerReply = WorkerReply::Ack {
     stop_reason: None,
     watchpoints: Vec::new(),
+    semihosting: None,
 };
 
 // Stop point of a command never cancelled

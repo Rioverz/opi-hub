@@ -1,0 +1,1 @@
+A `debug.halt` that finds the core halted on its semihosting exit now answers `semihosting_exit`, and `semihosting.read` has the `exit`. Before, the answer was `breakpoint` and the exit was never told.
