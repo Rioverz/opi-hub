@@ -49,9 +49,11 @@ LAYERS = (
     ("log and files", ("lifecycle",), ()),
 )
 
+# Code only a test build has, on every system or on one
+TEST_ONLY = r"#\[cfg\((?:test|all\(test, [^()]*\))\)\]"
 # Inline test module start and declared test file
-TEST_BLOCK = re.compile(r"#\[cfg\(test\)\]\s*(?:pub(?:\([a-z]+\))? )?mod \w+ \{")
-TEST_FILE = re.compile(r"#\[cfg\(test\)\]\s*(?:pub(?:\([a-z]+\))? )?mod (\w+);")
+TEST_BLOCK = re.compile(TEST_ONLY + r"\s*(?:pub(?:\([a-z]+\))? )?mod \w+ \{")
+TEST_FILE = re.compile(TEST_ONLY + r"\s*(?:pub(?:\([a-z]+\))? )?mod (\w+);")
 PANIC = re.compile(r"\.unwrap\(\)|\.expect\(|\b(?:panic|unreachable|todo|unimplemented)!\(")
 CRATE_PATH = re.compile(r"\b(crate::|(?:super::)+)(\w+|\{)")
 REEXPORT = re.compile(r"(?m)^[ \t]*pub(?:\([a-z]+\))? use (\w+)::(\w+|\{)")
@@ -284,6 +286,9 @@ def panic_site_case(root: Path = ROOT) -> tuple[bool, str, int]:
         (".unwrap() in a comment", False, planted("\n// None::<u8>.unwrap();\n")),
         (".unwrap() in a string", False, planted('\nconst PLANTED: &str = "None::<u8>.unwrap()";\n')),
         (".unwrap() in a #[cfg(test)] module", False, planted(test_block)),
+        (".unwrap() in a #[cfg(all(test, unix))] module", False,
+         planted(test_block.replace("cfg(test)", "cfg(all(test, unix))"))),
+        (".unwrap() in a #[cfg(unix)] module", True, planted(test_block.replace("cfg(test)", "cfg(unix)"))),
     ])
 
 

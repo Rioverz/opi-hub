@@ -3329,6 +3329,55 @@ async fn program_upload_with_options_sends_restore_unwritten_and_the_acceptance_
     client.close().await;
 }
 
+// Each program call sends the verify it was given, and the acceptance if
+// it takes one
+#[tokio::test]
+async fn every_program_call_sends_its_verify_and_its_acceptance() {
+    let (_hub, client, frames) = on_hub("success", "agent-a").await;
+    let (session, _) =
+        bounded(client.attach(SCRIPTED_PROBE, Some("STM32F072RB"), None, true, None))
+            .await
+            .unwrap();
+    let image = [0x5a_u8, 0xa5, 0x5a, 0xa5];
+    let upload = bounded(client.upload(&image[..])).await.unwrap();
+    let raw = ImageFormat::Raw;
+    let (base, verify) = (Some(FLASH), Some(false));
+    let acceptance = || UserFileAcceptance {
+        target: "STM32F072RB".into(),
+        checks: vec![UserFileCheck::RegionsOverlap],
+    };
+    // The answers do not matter here, only what was sent
+    let _ = bounded(session.program(raw, image.to_vec(), base, verify)).await;
+    let _ = bounded(session.program_upload(raw, &upload, base, verify)).await;
+    let _ =
+        bounded(session.program_accepted(raw, image.to_vec(), base, verify, acceptance())).await;
+    let _ =
+        bounded(session.program_upload_accepted(raw, &upload, base, verify, acceptance())).await;
+    let sent: Vec<(Value, Value)> = frames
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(direction, _)| *direction == Direction::Sent)
+        .map(|(_, text)| serde_json::from_str::<Value>(text).unwrap())
+        .filter(|request| request["method"] == "flash.program")
+        .map(|request| {
+            let params = &request["params"];
+            (
+                params["verify"].clone(),
+                params["accept_failed_checks"].clone(),
+            )
+        })
+        .collect();
+    let accepted = serde_json::to_value(acceptance()).unwrap();
+    let unverified = |acceptance: &Value| (Value::Bool(false), acceptance.clone());
+    assert_eq!(
+        sent,
+        [&Value::Null, &Value::Null, &accepted, &accepted].map(unverified)
+    );
+    bounded(upload.discard()).await.unwrap();
+    client.close().await;
+}
+
 // A reader that fails at its first read
 struct FailingReader;
 

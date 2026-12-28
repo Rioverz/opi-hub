@@ -13343,8 +13343,8 @@ fn set_mark(state: &RpcState, session: &Value, at_ms: u64) {
         .unwrap();
 }
 
-// A matching image answers verified, writes nothing and sends only the
-// verify, never a program
+// A matching image answers verified, writes nothing, sends only the
+// verify, never a program, and is a verify in the action log
 #[tokio::test]
 async fn a_verify_of_a_matching_image_answers_verified_and_sends_only_the_verify() {
     let _one_start = SCRIPTED_STARTS.lock().await;
@@ -13352,6 +13352,8 @@ async fn a_verify_of_a_matching_image_answers_verified_and_sends_only_the_verify
     let _ = std::fs::remove_file(&log);
     let (state, owner, session) =
         verify_session(&["success", "--command-log", log.to_str().unwrap()]);
+    let (dir, folder) = crate::action_log::tests::state_folder();
+    let state = state.with_action_log_settings(folder, Settings::default());
     let reply = verify_reply(&state, &owner, &session);
     let result = &reply["result"];
     assert_eq!(result["outcome"], "verified", "{reply}");
@@ -13361,6 +13363,11 @@ async fn a_verify_of_a_matching_image_answers_verified_and_sends_only_the_verify
     let count = |tag: &str| lines.iter().filter(|line| line.as_str() == tag).count();
     assert_eq!(count("flash_verify"), 1, "{lines:?}");
     assert_eq!(count("flash_program"), 0, "{lines:?}");
+    let until = std::time::Instant::now() + crate::lifecycle::SESSION_LOG_EXIT_WAIT;
+    assert!(state.actions().flush_until(until).ended);
+    let actions = lines_of(&log_file(&dir));
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    assert_eq!(actions[0]["event"], "flash_verify", "{actions:?}");
 }
 
 // A mismatch is a verify_failed result, not an error
@@ -13672,8 +13679,20 @@ fn open_door(state: &RpcState, session: crate::SessionId) -> Option<crate::sessi
 }
 
 // Nothing listens on address any more
-fn refuses_connects(address: std::net::SocketAddr) -> bool {
-    std::net::TcpStream::connect_timeout(&address, DOOR_REACTION).is_err()
+// A child another test just forked holds a copy of the listener until its
+// exec, so a closed door may still take a connect for a moment
+fn assert_refuses_connects(address: std::net::SocketAddr) {
+    let until = std::time::Instant::now() + DOOR_REACTION;
+    loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        assert!(!left.is_zero(), "{address} still takes connects");
+        // A timeout is no refusal: an open door nobody serves fills its queue
+        let tried = std::net::TcpStream::connect_timeout(&address, left);
+        if tried.is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 // Reattached rebuild records a new door before its one state change
@@ -13704,7 +13723,7 @@ async fn a_rebuild_that_reattaches_records_a_door_before_its_state_change() {
         })
         .collect();
     assert_eq!(connected, [Some(new.address)], "{events:?}");
-    assert!(refuses_connects(old.address));
+    assert_refuses_connects(old.address);
     assert!(std::net::TcpStream::connect_timeout(&new.address, DOOR_REACTION).is_ok());
 }
 
@@ -13721,7 +13740,7 @@ async fn a_refused_reattach_drops_its_bound_door() {
         panic!("one bound door expected: {bound:?}");
     };
     assert_eq!(open_door(&state, session), None);
-    assert!(refuses_connects(address));
+    assert_refuses_connects(address);
 }
 
 // Session closed between bind and finish, at third hub access
@@ -13737,7 +13756,7 @@ async fn a_session_closed_during_the_rebuild_drops_its_bound_door() {
         panic!("one bound door expected: {bound:?}");
     };
     assert!(state.with_hub(|hub| hub.snapshots()).is_empty());
-    assert!(refuses_connects(address));
+    assert_refuses_connects(address);
 }
 
 // Rebuild on a thread with no runtime, as the status poll
@@ -18376,7 +18395,7 @@ fn a_recovering_detach_answers_at_one_stop_bound_and_the_probe_stays_releasing()
     assert!(attached.get("result").is_some(), "{attached}");
 }
 
-// AC3: busy_device says what holds the probe, what to do, and names it
+// busy_device says what holds the probe, what to do, and names it
 #[test]
 fn a_busy_probe_attach_gives_the_advice_and_names_the_probe() {
     let (state, workers) = scripted_state();

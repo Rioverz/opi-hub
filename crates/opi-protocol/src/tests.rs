@@ -4659,6 +4659,17 @@ fn an_erase_token_for_a_target_is_unverified_only_for_the_unverified_warning() {
             erase_sequence: false,
         }
     );
+    let range = FlashRange {
+        start: 0x0800_0000,
+        end: 0x0800_0800,
+    };
+    assert_eq!(
+        EraseToken::for_range(&target(None), range),
+        EraseToken {
+            range: Some(range),
+            ..EraseToken::for_target(&target(None), FlashRegion::Main)
+        }
+    );
     let unverified = EraseToken::for_target(
         &target(Some(IdentityWarning::IdentityUnverified)),
         FlashRegion::Option,
@@ -7745,13 +7756,14 @@ fn program_and_load_params_round_trip_the_bytes_or_the_upload_alone() {
     }
 }
 
-// A whole piece as a full upload.append request fits one message with
-// room to spare, and a connection may hold four uploads
+// A piece is 1 MiB, as a full upload.append request it fits one message
+// with room to spare, and a connection may hold four uploads
 #[test]
 fn a_whole_upload_piece_request_fits_one_message() {
     use base64::Engine as _;
     // JSON around the piece's text the client may add (method, ids, label)
     const REQUEST_ROOM_BYTES: usize = 4096;
+    assert_eq!(UPLOAD_PIECE_BYTES, 1024 * 1024);
     let piece_text = UPLOAD_PIECE_BYTES.div_ceil(3) * 4;
     assert!(piece_text + REQUEST_ROOM_BYTES <= MAX_REQUEST_MESSAGE_BYTES);
     let piece = vec![0xff_u8; UPLOAD_PIECE_BYTES];

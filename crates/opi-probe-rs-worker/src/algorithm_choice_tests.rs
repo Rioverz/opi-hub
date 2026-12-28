@@ -341,13 +341,20 @@ fn a_range_starting_at_the_end_of_a_region_is_not_in_that_region() {
     );
 }
 
-// A full erase that ends names the region it left out, no algorithm for it
+// A full erase that ends names the region it left out, no algorithm for it,
+// and reports the size of the other alone
 #[test]
 fn a_full_erase_names_the_region_it_did_not_hand_to_the_erase() {
     let target = with_algorithms(two_banks(), &[&[false], &[]]);
     let full = FullErase::of(&target);
     let effects = erase_report(false, &[algorithm_at(&target, 0x0800_0000)]);
-    let reply = erase_all_kept(&full, |_| {}, |_, _| (Ok(()), effects.clone()));
+    let mut sizes = Vec::new();
+    let reply = erase_all_kept(
+        &full,
+        |report| sizes.push((report.bytes_done, report.total_bytes)),
+        |_, _| (Ok(()), effects.clone()),
+    );
+    assert_eq!(sizes, [(0, 0x2_0000), (0x2_0000, 0x2_0000)]);
     assert_eq!(
         reply,
         WorkerReply::erased(vec![
