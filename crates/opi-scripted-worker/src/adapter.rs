@@ -78,6 +78,10 @@ pub(crate) struct ScriptedAdapter {
     pub(crate) console: ScriptedConsole,
     // Self halt reason (running core halts, seen by next status)
     pub(crate) self_halt: Option<StopReason>,
+    // Self halt waits for RTT text (--self-halt-after-text)
+    pub(crate) self_halt_after_text: bool,
+    // An RTT read returned text since the core last started
+    pub(crate) text_read: bool,
     // Lockup unless halted (seen by next status)
     // Relocks after every run or reset (as hardware does)
     pub(crate) lock_up: bool,
@@ -908,6 +912,8 @@ pub(crate) fn adapter(scenario: Scenario, args: &[String]) -> ScriptedAdapter {
         halted: None,
         console: ScriptedConsole::default(),
         self_halt: None,
+        self_halt_after_text: args.iter().any(|arg| arg == "--self-halt-after-text"),
+        text_read: false,
         lock_up: args.iter().any(|arg| arg == "--lock-up"),
         other_core: args.iter().any(|arg| arg == "--other-core"),
         refuse_run_after_breakpoint: args
