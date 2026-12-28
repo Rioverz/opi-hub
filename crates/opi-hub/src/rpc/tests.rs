@@ -4696,9 +4696,73 @@ fn doctor_names_only_usable_probes_and_otherwise_the_denied_one() {
     let finding = doctor(vec![denied()]);
     assert_eq!(finding["kind"], "permission", "{finding}");
     assert!(
-        !finding["message"].as_str().unwrap().contains("DENIED-1"),
+        finding["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Probe DENIED-1 is connected but "),
         "{finding}"
     );
+}
+
+// Each denied probe not held is named after the finding that decides
+// The host's advice comes once, a held probe gets no permission finding
+// Probes that share a selector give one finding, a free one no permission
+#[test]
+fn doctor_names_each_denied_probe_after_the_deciding_finding() {
+    let ok = |free: &[&str]| json!({"kind": "ok", "message": available(free)});
+    let held = json!({"kind": "busy_device", "message": doctor_text::HELD_ADVICE});
+    let first = |selector: &str| {
+        let host = opi_protocol::HostOs::current();
+        let unnamed = doctor_text::finding(&DiscoveryFailure::Permission("p".into()), host).1;
+        let named = unnamed.replacen("A probe", &format!("Probe {selector}"), 1);
+        json!({"kind": "permission", "message": named})
+    };
+    let later = |selector: &str| {
+        json!({"kind": "permission", "message": format!(
+            "Probe {selector} is connected but this user cannot open it either: the fix above applies."
+        )})
+    };
+    // f free, d and e denied, h held, x denied and held, F denied with the selector f
+    for (probes, expected) in [
+        ("fd", vec![ok(&["f"]), first("d")]),
+        ("df", vec![ok(&["f"]), first("d")]),
+        ("efd", vec![ok(&["f"]), first("e"), later("d")]),
+        ("fh", vec![ok(&["f"])]),
+        ("fx", vec![ok(&["f"])]),
+        ("fxd", vec![ok(&["f"]), first("d")]),
+        ("d", vec![first("d")]),
+        ("de", vec![first("d"), later("e")]),
+        ("dh", vec![first("d")]),
+        ("hd", vec![held.clone(), first("d")]),
+        ("hde", vec![held.clone(), first("d"), later("e")]),
+        ("xh", vec![held.clone()]),
+        ("dd", vec![first("d")]),
+        ("ded", vec![first("d"), later("e")]),
+        ("fF", vec![ok(&["f"])]),
+        ("Ff", vec![ok(&["f"])]),
+    ] {
+        let records: Vec<ProbeRecord> = probes
+            .chars()
+            .map(|name| {
+                let state = match name {
+                    'd' | 'e' | 'x' | 'F' => crate::ConnectionState::PermissionDenied,
+                    _ => crate::ConnectionState::Available,
+                };
+                listed(&name.to_ascii_lowercase().to_string(), state)
+            })
+            .collect();
+        let state = discovering_state(
+            shipped_catalog(),
+            ScriptedDiscoverySource::probes(records.clone()),
+        );
+        let _held: Vec<_> = records
+            .iter()
+            .filter(|probe| matches!(probe.selector.as_str(), "h" | "x"))
+            .map(|probe| state.lock().hub.reserve(probe).unwrap())
+            .collect();
+        let reply = call(&state, &mut Negotiation::Accepted, "hub.doctor", None);
+        assert_eq!(reply["result"]["findings"], json!(expected), "{probes}");
+    }
 }
 
 // Doctor message naming the free probes
@@ -4716,7 +4780,7 @@ fn doctor_of(state: &RpcState) -> Value {
 }
 
 // Doctor message for a listed first probe, then a failed discovery
-// Each must match doctor_text on this host
+// Each must match doctor_text on this host, the listed one names its probe
 fn doctor_messages(
     listed_state: crate::ConnectionState,
     failure: &DiscoveryFailure,
@@ -4733,7 +4797,7 @@ fn doctor_messages(
     let failed_text = doctor_of(&failed)["message"].clone();
     let host = opi_protocol::HostOs::current();
     let expected = doctor_text::finding(failure, host).1;
-    assert_eq!(listed_text, expected);
+    assert_eq!(listed_text, expected.replacen("A probe", "Probe FIRST", 1));
     assert_eq!(failed_text, expected);
     (listed_text, failed_text)
 }

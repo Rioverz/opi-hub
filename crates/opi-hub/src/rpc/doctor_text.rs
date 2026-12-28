@@ -7,7 +7,6 @@ use super::*;
 pub(super) const NO_DEVICE_ADVICE: &str = "No debug probe is connected.";
 pub(super) const HELD_ADVICE: &str = "A probe is connected but held by a session in this opi-hub: detach that \
                                       session or use it, then retry.";
-const PERMISSION_ADVICE: &str = "A probe is connected but cannot be opened: check the udev rules or driver permissions, then reconnect it.";
 const BUSY_ADVICE: &str = "A probe is connected but open in another program, or this user has no access to it: \
                            close that program or check the device's access rights, then retry.";
 const BACKEND_ADVICE: &str =
@@ -21,7 +20,7 @@ const UDEV_RULES: &str = include_str!("../../../../packaging/linux/60-opi.rules"
 pub(super) fn finding(error: &DiscoveryFailure, host: HostOs) -> (&'static str, String) {
     let advice = match error {
         DiscoveryFailure::NoDevice => NO_DEVICE_ADVICE.to_owned(),
-        DiscoveryFailure::Permission(_) => permission_advice(host),
+        DiscoveryFailure::Permission(_) => permission_advice("A probe", host),
         DiscoveryFailure::Busy(_) => BUSY_ADVICE.to_owned(),
         DiscoveryFailure::Backend(_) => BACKEND_ADVICE.to_owned(),
         // Driver fault (bare discovery selects nothing)
@@ -34,11 +33,29 @@ pub(super) fn finding(error: &DiscoveryFailure, host: HostOs) -> (&'static str, 
     (kind, advice)
 }
 
+/// One permission finding per denied probe, the full advice in the first only
+pub(super) fn denied<'a>(
+    selectors: impl Iterator<Item = &'a str>,
+    host: HostOs,
+) -> impl Iterator<Item = (&'static str, String)> {
+    selectors.enumerate().map(move |(index, selector)| {
+        let probe = format!("Probe {selector}");
+        let advice = if index == 0 {
+            permission_advice(&probe, host)
+        } else {
+            format!(
+                "{probe} is connected but this user cannot open it either: the fix above applies."
+            )
+        };
+        ("permission", advice)
+    })
+}
+
 // Permission advice with udev rule (only Linux reports denied probe)
-fn permission_advice(host: HostOs) -> String {
+fn permission_advice(probe: &str, host: HostOs) -> String {
     match host {
         HostOs::Linux => format!(
-            "A probe is connected but this user cannot open it: it needs the OPI udev rule.\n\
+            "{probe} is connected but this user cannot open it: it needs a udev rule.\n\
              An admin installs the rule, then unplugs and replugs the probe:\n\
              \n\
              sudo tee /etc/udev/rules.d/60-opi.rules > /dev/null <<'EOF'\n\
@@ -55,7 +72,9 @@ fn permission_advice(host: HostOs) -> String {
              setup page on probe.rs).\n\
              Then unplug and replug the probe and run opi doctor again."
         ),
-        HostOs::Windows | HostOs::Unsupported => PERMISSION_ADVICE.to_owned(),
+        HostOs::Windows | HostOs::Unsupported => format!(
+            "{probe} is connected but cannot be opened: check the udev rules or driver permissions, then reconnect it."
+        ),
     }
 }
 
