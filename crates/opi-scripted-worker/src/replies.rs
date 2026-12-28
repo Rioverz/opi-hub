@@ -260,6 +260,7 @@ impl ScriptedAdapter {
                     rtt_control_block: None,
                     warnings: Vec::new(),
                     verify_effect: Some(VerifyEffect::None),
+                    reset_halted: false,
                 })
             }
             // Program readback differs (written, known wrong)
@@ -273,6 +274,7 @@ impl ScriptedAdapter {
                     rtt_control_block: None,
                     warnings: Vec::new(),
                     verify_effect: None,
+                    reset_halted: false,
                 })
             }
             Scenario::LossOnDetach if matches!(command, WorkerCommand::Detach) => {
@@ -1320,7 +1322,8 @@ impl ScriptedAdapter {
                     .unwrap_or_else(|error| log_failed(&error));
                 (None, false)
             }
-            ResetAfterProgram::Halt => (Some(StopReason::Reset), false),
+            // The reset catch reads as a fault, the reply names the reset
+            ResetAfterProgram::Halt => (Some(StopReason::Fault), false),
         };
         // Failed reset halt also warns, last (as production)
         let mut warnings = self.second_region_warnings(base_address, runs, file_bytes);
@@ -1341,6 +1344,7 @@ impl ScriptedAdapter {
             rtt_control_block: None,
             warnings,
             verify_effect: None,
+            reset_halted: reset == ResetAfterProgram::Halt && halted.is_some(),
         }
     }
 
@@ -1372,6 +1376,7 @@ impl ScriptedAdapter {
             rtt_control_block: None,
             warnings,
             verify_effect: Some(effect),
+            reset_halted: false,
         }
     }
 

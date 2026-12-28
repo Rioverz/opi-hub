@@ -334,21 +334,22 @@ fn progress_is_read_past_for_a_flash_and_malformed_for_anything_else() {
         restarted: false,
         rtt_control_block: None,
         warnings: Vec::new(),
+        reset_halted: false,
         verify_effect: None,
     });
     assert_eq!(final_reply(&erase, result.clone()).unwrap(), Some(result));
 }
 
-// Hello at IPC 27 refused
+// Hello at IPC 28 refused
 #[test]
-fn a_hello_answered_at_the_previous_ipc_version_27_is_refused() {
-    assert_eq!(WORKER_IPC_VERSION, 28);
+fn a_hello_answered_at_the_previous_ipc_version_28_is_refused() {
+    assert_eq!(WORKER_IPC_VERSION, 29);
     let mut ready: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../contracts/fixtures/worker_reply_ready.json"
     ))
     .unwrap();
     assert!(reply_envelope(&ready.to_string()).is_ok(), "{ready}");
-    ready["version"] = 27.into();
+    ready["version"] = 28.into();
     assert!(
         matches!(
             reply_envelope(&ready.to_string()),
@@ -1138,6 +1139,7 @@ fn no_cancel_line_is_written_without_the_watchs_yes() {
         restarted: false,
         rtt_control_block: None,
         warnings: Vec::new(),
+        reset_halted: false,
         verify_effect: None,
     };
     let halt = WorkerCommand::Halt { timeout_ms: 100 };

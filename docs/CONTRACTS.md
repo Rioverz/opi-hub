@@ -316,11 +316,10 @@ Each is a contract fact of 1.0.
   not know.
 - **Halt reason after a program:**
   - A successful program whose reset or run actually occurred preserves the real startup halt reason.
-  - Erase, failed program and halt-after-program retain their existing meanings.
-  - An erase that keeps the core reports the status as read; a fallback erase reports `reset`; programs keep reporting
-    the cached flash-routine breakpoint as a halt.
-  - A failed run reset after a program answers -32028 while the status still reads `reset`.
-  - A program whose verify or run reset failed reports the status as read; a program asked to halt reports `reset`.
+  - A finished erase reports the status as read, whether it keeps the core or falls back.
+  - A failed run reset after a program answers -32028.
+  - A program whose verify or run reset failed reports the status as read; a program asked to halt reports `reset`
+    when its reset and halt succeeded, and the status as read when they failed.
 - **Debug info (`debug.load_debug_info`, added in 0.3.0):**
   - The call sends one ELF file, inline as `elf` or as an `upload` of the connection (exactly one of the two); the
     session's worker parses its debug info and keeps it for later calls. The result reports elf_bytes, the length of
@@ -538,7 +537,8 @@ Each is a contract fact of 1.0.
   the client does not know, gives no classification.
 - **`watchpoint_address`:** an optional integer on `session.status`, on `session.state_changed` and on the
   `session.operation` summary of a halt or step. `watchpoint_address` is the address of the watchpoint that stopped the
-  core, when the stop reason is `watchpoint` and the chip says which one matched.
+  core, when the stop reason is `watchpoint` and the chip says which one matched. If two watchpoints match in one halt,
+  only the first one set is named.
 - **`SessionId`:**
   - Its Rust representation is private, and its wire form is unchanged.
   - This is internal hardening, not a published-crate compatibility blocker.

@@ -774,6 +774,8 @@ pub(crate) fn program_reply(
         rtt_control_block,
         warnings: Vec::new(),
         verify_effect: None,
+        // Set by the reset after a finished program
+        reset_halted: false,
     }
 }
 
@@ -842,6 +844,7 @@ pub(crate) fn verify_reply(result: Result<(), FlashError>, effects: &TargetEffec
         rtt_control_block: None,
         warnings: line.map(str::to_owned).into_iter().collect(),
         verify_effect: effect,
+        reset_halted: false,
     }
 }
 

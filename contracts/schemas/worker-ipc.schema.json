@@ -820,7 +820,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 28
+          "const": 29
         }
       },
       "required": [
@@ -1273,6 +1273,9 @@
             },
             "reply": {
               "const": "flash_result"
+            },
+            "reset_halted": {
+              "type": "boolean"
             },
             "restarted": {
               "type": "boolean"
@@ -2036,7 +2039,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 28
+          "const": 29
         }
       },
       "required": [

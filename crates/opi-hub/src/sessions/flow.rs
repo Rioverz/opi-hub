@@ -638,8 +638,11 @@ fn drain_rtt<W: SessionWorker>(worker: &W, plan: RttDrainPlan) -> RttDrained {
 /// Whether a flash restarted the core (post-flash status meaning)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FlashRestart {
-    /// Not a flash or core stays as flash routine left it
+    /// Not a flash, or core as the flash left it (status as read)
     NotRestarted,
+    /// Flash did not restart the core and the worker says it sits at a
+    /// reset halt probe-rs reported Ok, with nothing run after
+    ResetHalted,
     /// Program finished and its run reset happened (status is new state)
     Restarted,
     /// Erase left core as it was (status is its state)
@@ -669,6 +672,7 @@ impl FlashRestart {
     /// What the method and worker reply say
     ///
     /// Only a flash result can say restarted
+    /// A reply that says the core sits at its reset halt comes first
     /// An erase kept the core when its flash result has no fallback warning
     /// A program asked to run that did not restart missed its run
     /// A verify kept the core when its reply says so, it stopped at its
@@ -691,6 +695,11 @@ impl FlashRestart {
             Ok(WorkerReply::FlashResult {
                 restarted: true, ..
             }) => Self::Restarted,
+            Ok(WorkerReply::FlashResult {
+                restarted: false,
+                reset_halted: true,
+                ..
+            }) => Self::ResetHalted,
             Ok(WorkerReply::FlashResult {
                 restarted: false,
                 warnings,
@@ -860,8 +869,8 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
         .then(|| hub.with(|h| h.runtime(session).map(|runtime| runtime.execution).ok()))
         .flatten();
     let (outcome, reported) = with_status(outcome, reported, restart, held, reset.is_some());
-    // Flash not restarted leaves the core at its reset (set if halted)
-    if after_flash && restart == FlashRestart::NotRestarted {
+    // At its reset only when the flash reply says so (set if halted)
+    if after_flash && restart == FlashRestart::ResetHalted {
         pending.owned = Some(OwnedChange::AtReset);
     }
     let (completed, taken) = free_taking(hub, session, take, |h| {
@@ -1062,7 +1071,7 @@ pub(crate) fn recover<W: SessionWorker>(
 }
 
 // Finished command state from status read, refusal or cancel kept
-// NotRestarted flash halted by reset (probe-rs resets and halts first)
+// Reset only from the flash reply, never from the halt reason
 // A verify that ran code keeps the status as read, with its halt reason
 // One that only read keeps a held reason such as reset, as a poll does
 fn with_status(
@@ -1080,12 +1089,13 @@ fn with_status(
         return (outcome, reported);
     }
     let after = |reported: CoreExecution| match restart {
-        FlashRestart::Restarted
+        FlashRestart::NotRestarted
+        | FlashRestart::Restarted
         | FlashRestart::CoreKept
         | FlashRestart::RunMissed
         | FlashRestart::VerifyRan => reported,
         FlashRestart::VerifyKept => held.map_or(reported, |held| held.after_status(reported)),
-        FlashRestart::NotRestarted => reported.halted_for(StopReason::Reset),
+        FlashRestart::ResetHalted => reported.halted_for(StopReason::Reset),
     };
     match (outcome, reported) {
         (CommandOutcome::Succeeded(_), Some(Ok(Some(reported)))) => {

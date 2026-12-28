@@ -502,6 +502,7 @@ impl WorkerAdapter for Reporting {
                 restarted: false,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                reset_halted: false,
                 verify_effect: None,
             }
         } else {
@@ -590,6 +591,7 @@ fn only_a_flash_writes_its_progress_and_before_its_reply() {
                     restarted: false,
                     rtt_control_block: None,
                     warnings: Vec::new(),
+                    reset_halted: false,
                     verify_effect: None,
                 }
             ),
@@ -841,6 +843,7 @@ impl WorkerAdapter for Flashing {
             restarted: false,
             rtt_control_block: None,
             warnings: Vec::new(),
+            reset_halted: false,
             verify_effect: None,
         };
         match self.plan {
@@ -1339,6 +1342,7 @@ impl WorkerAdapter for Cued {
             restarted: false,
             rtt_control_block: None,
             warnings: Vec::new(),
+            reset_halted: false,
             verify_effect: None,
         }
     }

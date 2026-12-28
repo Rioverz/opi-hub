@@ -7450,8 +7450,18 @@ fn flash_result(restarted: bool, warnings: &[&str]) -> WorkerReply {
         restarted,
         rtt_control_block: None,
         warnings: warnings.iter().map(|line| (*line).to_owned()).collect(),
+        reset_halted: false,
         verify_effect: None,
     }
+}
+
+// Flash result of a program that left the core at its reset halt
+fn flash_left_at_reset() -> WorkerReply {
+    let mut reply = flash_result(false, &[]);
+    if let WorkerReply::FlashResult { reset_halted, .. } = &mut reply {
+        *reset_halted = true;
+    }
+    reply
 }
 
 // Erase kept only on a result without fallback, restart as replied
@@ -7479,6 +7489,7 @@ fn flash_restart_of_reads_the_method_and_reply() {
         restarted: false,
         rtt_control_block: None,
         warnings: Vec::new(),
+        reset_halted: false,
         verify_effect: None,
     };
     let timeout = || Err(WorkerError::Timeout);
@@ -7590,6 +7601,7 @@ fn program_from_a_user_halt(
             restarted,
             rtt_control_block: None,
             warnings: Vec::new(),
+            reset_halted: reset == opi_protocol::ResetAfterProgram::Halt,
             verify_effect: None,
         });
     hub.workers.script().set_status(Ok(WorkerReply::Status {
@@ -11370,7 +11382,7 @@ fn a_subscribe_on_a_core_halted_at_reset_polls_no_rtt() {
             .unwrap();
             hub.workers
                 .script()
-                .set_program_reply(flash_result(false, &[]));
+                .set_program_reply(flash_left_at_reset());
             // The vector catch reads as a fault
             hub.workers
                 .script()
@@ -11615,6 +11627,9 @@ fn a_core_that_ran_since_its_reset_drains_on_subscribe() {
             SinceReset::FlashWithoutRestartStatusLostThenBreakpoint => {
                 later.push(breakpoint());
                 let mut commands = flash(&mut hub, false, refused());
+                hub.workers
+                    .script()
+                    .set_program_reply(flash_left_at_reset());
                 if let (_, WorkerCommand::FlashProgram { reset, .. }) = &mut commands[0] {
                     *reset = opi_protocol::ResetAfterProgram::Halt;
                 }
@@ -13435,6 +13450,7 @@ fn program_with_block(
         restarted: reset == opi_protocol::ResetAfterProgram::Run,
         rtt_control_block: block,
         warnings: Vec::new(),
+        reset_halted: reset == opi_protocol::ResetAfterProgram::Halt,
         verify_effect: None,
     });
     let command = match program_command() {
@@ -16566,6 +16582,7 @@ fn a_verify_keeps_the_exit_unless_it_ran_code() {
             restarted: false,
             rtt_control_block: None,
             warnings: Vec::new(),
+            reset_halted: false,
             verify_effect: Some(effect),
         });
         let verify = WorkerCommand::FlashVerify {
@@ -17358,6 +17375,7 @@ fn only_a_read_back_verify_keeps_the_halted_try_at_the_last_runs_header() {
         rtt_control_block: None,
         warnings,
         verify_effect: Some(effect),
+        reset_halted: false,
     };
     let failed = |verify_effect, target_state_uncertain| WorkerReply::Error {
         code: opi_protocol::WorkerErrorCode::FlashFailed,
@@ -17435,6 +17453,7 @@ fn a_verify_that_only_read_keeps_the_reason_of_a_reset_halt() {
             rtt_control_block: None,
             warnings: Vec::new(),
             verify_effect: Some(VerifyEffect::None),
+            reset_halted: false,
         })
     };
     let failed = Err(WorkerError::Typed {
@@ -17519,6 +17538,7 @@ fn a_verify_that_ran_code_takes_the_reason_read_after_it() {
         rtt_control_block: None,
         warnings: vec![opi_protocol::VERIFY_RAN_WARNING.to_owned()],
         verify_effect: Some(opi_protocol::VerifyEffect::Algorithm),
+        reset_halted: false,
     });
     execute(
         &mut hub,
@@ -17552,6 +17572,7 @@ fn a_verify_keeps_the_programs_elf_block_for_the_next_subscribe() {
                 rtt_control_block: None,
                 warnings: Vec::new(),
                 verify_effect: Some(opi_protocol::VerifyEffect::None),
+                reset_halted: false,
             });
         execute(
             &mut hub,
@@ -18119,6 +18140,7 @@ fn a_program_whose_run_reset_failed_leaves_no_halted_try() {
                 restarted: false,
                 rtt_control_block: Some(AXI_BLOCK),
                 warnings: Vec::new(),
+                reset_halted: false,
                 verify_effect: None,
             });
         let programmed = test_driver::execute_command(
@@ -18750,4 +18772,137 @@ fn a_channel_subscribed_mid_drain_leaves_the_halt_unread() {
     let sent = sent_since(&hub, from);
     assert_eq!(rtt_polls(&sent), [(0, RTT_DRAIN_BYTES_PER_TICK)]);
     assert_eq!(hub.rtt_read_halt(session), None);
+}
+
+// What the hub reads after a flash in the reset-halt rows
+enum Then {
+    Reset,
+    Read,
+    NotReset,
+}
+
+// What the worker answers a flash in the reset-halt rows
+enum FlashAnswer {
+    Reply(WorkerReply),
+    Failed(WorkerError),
+    Refused,
+}
+
+// Flash from a user halt whose status after it reads a breakpoint
+// Gives the stop reason after the flash and whether the hub holds the
+// core at its reset (nothing run since)
+fn flashed_from_a_user_halt(method: Method, answer: FlashAnswer) -> (CoreExecution, bool) {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = halted_flash_session(&mut hub, &owner);
+    let script = hub.workers.script().clone();
+    let erase = method == Method::FlashErase;
+    match answer {
+        FlashAnswer::Reply(reply) if erase => script.set_erase_reply(reply),
+        FlashAnswer::Reply(reply) => script.set_program_reply(reply),
+        FlashAnswer::Failed(error) => script.set_program_error(Some(error)),
+        FlashAnswer::Refused => script.set_refuse_flash(true),
+    }
+    script.set_status(Ok(WorkerReply::Status {
+        run_state: WorkerRunState::Halted,
+        stop_reason: Some(StopReason::Breakpoint),
+        reset_seen: false,
+        semihosting: None,
+        watchpoints: Vec::new(),
+    }));
+    let command = if erase {
+        main_erase()
+    } else {
+        let mut command = program_command();
+        if let WorkerCommand::FlashProgram { reset, .. } = &mut command {
+            *reset = opi_protocol::ResetAfterProgram::Halt;
+        }
+        command
+    };
+    let token = erase_token("STM32F072RB", FlashRegion::Main);
+    let token = erase.then_some(&token);
+    let _ = test_driver::execute_authorized(&mut hub, session, &owner, method, command, token);
+    (
+        execution_now(&hub, session),
+        hub.runtime(session).unwrap().not_run_since_reset,
+    )
+}
+
+// Flash result whose reset-halt fact is `reset_halted`
+fn flash_result_at(reset_halted: bool, warnings: &[&str]) -> WorkerReply {
+    WorkerReply::FlashResult {
+        bytes_written: 1,
+        outcome: opi_protocol::FlashOutcome::Programmed,
+        restarted: false,
+        rtt_control_block: None,
+        warnings: warnings.iter().map(|line| (*line).to_owned()).collect(),
+        verify_effect: None,
+        reset_halted,
+    }
+}
+
+// A flash reads `reset`, and holds the core at its reset, only when its
+// result says the core sits at a reset halt; any other result keeps the
+// halt reason the status read, and a reply with no result never says reset
+#[test]
+fn a_flash_reads_reset_only_when_its_reply_says_the_core_sits_at_its_reset() {
+    // Read: the status's reason; NotReset: any reason but reset (the
+    // hub may read no status after a reply with no fact)
+    use Then::{NotReset, Read, Reset};
+    let reset = CoreExecution::Halted {
+        stop_reason: StopReason::Reset,
+    };
+    let read = CoreExecution::Halted {
+        stop_reason: StopReason::Breakpoint,
+    };
+    let fallback = opi_protocol::FALLBACK_ERASE_WARNING;
+    let program = Method::FlashProgram;
+    let erase = Method::FlashErase;
+    for (row, method, answer, then) in [
+        // Program asked to halt, its reset halt worked or failed
+        (
+            "program at reset",
+            program,
+            FlashAnswer::Reply(flash_result_at(true, &[])),
+            Reset,
+        ),
+        (
+            "program, reset halt failed",
+            program,
+            FlashAnswer::Reply(flash_result_at(false, &["reset halt failed"])),
+            Read,
+        ),
+        // No fact
+        (
+            "program timed out",
+            program,
+            FlashAnswer::Failed(WorkerError::Timeout),
+            NotReset,
+        ),
+        ("program refused", program, FlashAnswer::Refused, NotReset),
+        // A finished erase ran its routine after any reset
+        (
+            "keep-core erase",
+            erase,
+            FlashAnswer::Reply(flash_result_at(false, &[])),
+            Read,
+        ),
+        (
+            "fallback erase",
+            erase,
+            FlashAnswer::Reply(flash_result_at(false, &[fallback])),
+            Read,
+        ),
+        ("erase refused", erase, FlashAnswer::Refused, NotReset),
+    ] {
+        let (execution, held) = flashed_from_a_user_halt(method, answer);
+        match then {
+            Reset => assert_eq!((execution, held), (reset, true), "{row}"),
+            Read => assert_eq!((execution, held), (read, false), "{row}"),
+            NotReset => {
+                assert_ne!(execution, reset, "{row}");
+                assert!(!held, "{row}");
+            }
+        }
+    }
 }

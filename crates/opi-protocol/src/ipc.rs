@@ -714,6 +714,10 @@ pub enum WorkerReply {
         /// What a verify did to the target (set on every verify reply)
         #[serde(default, skip_serializing_if = "Option::is_none")]
         verify_effect: Option<VerifyEffect>,
+        /// Core sits at a reset halt probe-rs reported Ok, nothing ran
+        /// on it after (absent: not known)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset_halted: bool,
     },
     /// Final reply of target command stopped at its safe point
     ///
@@ -864,6 +868,7 @@ impl WorkerReply {
             rtt_control_block: None,
             warnings,
             verify_effect: None,
+            reset_halted: false,
         }
     }
 

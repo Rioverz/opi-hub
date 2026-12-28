@@ -1564,6 +1564,7 @@ fn a_verify_mismatch_is_a_verify_failed_result_and_another_failure_an_error() {
         rtt_control_block: None,
         warnings: Vec::new(),
         verify_effect: Some(VerifyEffect::None),
+        reset_halted: false,
     };
     assert_eq!(
         verify_reply(Ok(()), &only_read),
@@ -3484,6 +3485,45 @@ fn a_gdb_load_with_a_last_block_halts_clears_it_and_stays_halted() {
     assert_eq!(core.resumes, 0);
 }
 
+// Reset and halt worked, only the last block could not be cleared: the
+// core is at its reset and the reply says so, with no warning
+#[test]
+fn a_refused_last_clear_of_a_gdb_load_keeps_its_reset_halt() {
+    use crate::adapter::{ProgramReset, after_program_reset, program_reset_on};
+    let mut core = halted_core(true);
+    let reset = program_reset_on(&mut core, ProgramReset::HaltClear(LAST_BLOCK));
+    let loaded = flash_result(FlashOutcome::Programmed, None);
+    let (reply, line) = after_program_reset(opi_protocol::ResetAfterProgram::Halt, loaded, reset);
+    assert!(reset_halted_of(&reply), "{reply:?}");
+    assert_eq!(flash_warnings(reply), Vec::<String>::new());
+    let line = line.expect("a line on the skipped clear");
+    assert!(line.contains("skipped: scripted clear refusal"), "{line}");
+    assert_eq!(
+        core.calls,
+        [
+            CoreStep::ResetAndHalt(DEFAULT_HALT),
+            CoreStep::ClearRtt(LAST_BLOCK),
+        ]
+    );
+}
+
+// The reset and halt itself failed: a warning, and no clear is tried
+#[test]
+fn a_gdb_load_whose_reset_halt_fails_warns_and_clears_nothing() {
+    use crate::adapter::{ProgramReset, after_program_reset, program_reset_on};
+    let mut core = PreviousCore::refusing(true, &[]);
+    let reset = program_reset_on(&mut core, ProgramReset::HaltClear(LAST_BLOCK));
+    let loaded = flash_result(FlashOutcome::Programmed, None);
+    let (reply, _) = after_program_reset(opi_protocol::ResetAfterProgram::Halt, loaded, reset);
+    assert!(!reset_halted_of(&reply), "{reply:?}");
+    let warning = format!(
+        "{}{REFUSED_RESET_HALT}",
+        opi_protocol::RESET_HALT_FAILED_WARNING
+    );
+    assert_eq!(flash_warnings(reply), [warning]);
+    assert_eq!(core.calls, [CoreStep::ResetAndHalt(DEFAULT_HALT)]);
+}
+
 // Last block after a command: an attach or detach forgets it, a held
 // handle names it, otherwise it is kept
 #[test]
@@ -3767,6 +3807,7 @@ fn only_a_finished_erase_sets_the_mark() {
             restarted: false,
             rtt_control_block: None,
             warnings: Vec::new(),
+            reset_halted: false,
             verify_effect: None,
         };
         assert_eq!(erase_mark(&result, map), None, "{outcome:?}");
@@ -6227,6 +6268,7 @@ fn flash_result(outcome: FlashOutcome, rtt_control_block: Option<u64>) -> Worker
         restarted: true,
         rtt_control_block,
         warnings: Vec::new(),
+        reset_halted: false,
         verify_effect: None,
     }
 }
@@ -6273,4 +6315,38 @@ fn the_flashed_block_is_the_last_flash_result_that_named_one() {
         previous = previous_block(reply, previous);
     }
     assert_eq!(previous, held);
+}
+
+// Reset-halt fact of a flash result
+fn reset_halted_of(reply: &WorkerReply) -> bool {
+    match reply {
+        WorkerReply::FlashResult { reset_halted, .. } => *reset_halted,
+        other => panic!("not a flash result: {other:?}"),
+    }
+}
+
+// The reset after a finished program decides the reset-halt fact, whatever
+// the load said: only a reset and halt that worked keeps it
+#[test]
+fn the_reset_after_a_program_replaces_the_loads_reset_halt() {
+    use crate::adapter::after_program_reset;
+    use opi_protocol::ResetAfterProgram::{Halt, Run};
+    let loaded_at_reset = || WorkerReply::FlashResult {
+        bytes_written: 1,
+        outcome: FlashOutcome::Programmed,
+        restarted: false,
+        rtt_control_block: None,
+        warnings: Vec::new(),
+        verify_effect: None,
+        reset_halted: true,
+    };
+    for (after, reset, halted) in [
+        (Run, Ok(None), false),
+        (Run, Err(probe_rs::Error::Timeout), false),
+        (Halt, Ok(None), true),
+        (Halt, Err(probe_rs::Error::Timeout), false),
+    ] {
+        let (reply, _) = after_program_reset(after, loaded_at_reset(), reset);
+        assert_eq!(reset_halted_of(&reply), halted, "{after:?}");
+    }
 }

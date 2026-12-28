@@ -72,12 +72,13 @@ When the hub loses a session's probe link, it starts a new worker and repeats th
 - A try is tried again when the new worker does not start, or when its attach or status read fails as a lost link (`target_lost`, `probe_failed`, `probe_disconnected`) or its attach finds no target (`target_not_detected`, `target_attach_failed`). Any other failure ends the session at once.
 - The next try starts 1 second after a failed one. All the tries together take at most (tries − 1) × 86 seconds more than the first.
 - A try repeats only the attach and one status read. No write, flash, breakpoint or RTT command is sent again.
+- After a re-attach the session has no breakpoints and no watchpoints: the new attach clears them. Set them again. If the attach could not clear the watchpoints, the session keeps them: clear each with `debug.clear_watchpoint` before you set it again.
 - In a semihosting session whose firmware the hub knew to be running, a core that waits on a call is run on and the call is answered. An exit call halts it with `semihosting_exit`. A core halted anywhere else stays halted. After a loss during a program, erase or verify the core is left as it is found.
 - Semihosting text the lost worker had read but not sent is lost, and `unsupported` can count the call it was cut off in. In rare cases that call is taken for another one.
 - If the core was halted when the worker was lost, or the loss came during a program, erase or verify or the status read after one, or during a run of a halted core, text the firmware writes to a console it had already opened is lost until it opens the console again, usually after a reset. `SYS_WRITE0` and `SYS_WRITEC` text still arrives.
 - In a semihosting session, a halt sent just before the loss can be cancelled if the core stopped on a semihosting call. Halt it again if it runs.
 - Every try attaches without reset, also for a session attached under reset, so no try resets the target. A target that attaches only under reset is left detached: attach it again under reset.
-- The call that met the loss is answered after the first try. Until the last try ends, other calls on the session get `session_recovering`.
+- The call that met the loss is answered after the first try. The loss also ends control of the session. While it recovers, commands for the target get `session_recovering`; `session.acquire_control` and `session.force_control` work, and `session.detach` ends it.
 
 ## Version
 

@@ -3469,6 +3469,7 @@ fn worker_replies_render_as_their_frozen_results() {
                 restarted: false,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                reset_halted: false,
                 verify_effect: None,
             },
             &program,
@@ -11354,6 +11355,7 @@ fn erase_sequence_session(
             restarted: true,
             rtt_control_block: None,
             warnings: Vec::new(),
+            reset_halted: false,
             verify_effect: None,
         });
     let owner = ConnectionCredential::issue();
@@ -13145,6 +13147,7 @@ fn a_program_reset_failure_carries_the_warnings_of_its_write() {
             restarted: false,
             rtt_control_block: None,
             warnings,
+            reset_halted: false,
             verify_effect: None,
         });
         let error = operation::reset_failure(true, &replied).unwrap();

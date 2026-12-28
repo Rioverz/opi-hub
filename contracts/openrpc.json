@@ -2082,7 +2082,7 @@
           "type": "object"
         }
       },
-      "summary": "Report the chip temperature of a selected probe (die temperature, for comparing cooling; not a board temperature)."
+      "summary": "Chip temperature of a selected probe (die temperature, not a board temperature). No probe reports one, so both values are always null."
     },
     {
       "errors": [
@@ -12898,5 +12898,5 @@
       "message": "Internal JSON-RPC error."
     }
   ],
-  "x-worker-ipc-version": 28
+  "x-worker-ipc-version": 29
 }

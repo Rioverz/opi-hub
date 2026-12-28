@@ -90,7 +90,7 @@ impl RpcState {
             .unwrap()
             .map_or_else(String::new, |address| format!("wss://{address}"));
         // opi-hub log stops on rollover failure only
-        // Session files stop on rollover or deletion failure
+        // Session files stop on rollover failure only (a failed delete is skipped)
         let logging = self.hub_log.map(|log| {
             let mut stopped_sinks = Vec::new();
             if log.stopped() {

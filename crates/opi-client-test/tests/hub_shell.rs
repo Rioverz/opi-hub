@@ -1069,6 +1069,7 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
                 restarted: true,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                reset_halted: false,
                 verify_effect: None,
             },
         ),
@@ -1080,6 +1081,7 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
                 restarted: true,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                reset_halted: false,
                 verify_effect: None,
             },
         ),
@@ -1096,6 +1098,7 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
                 restarted: false,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                reset_halted: false,
                 verify_effect: None,
             },
         ),
@@ -1199,6 +1202,7 @@ fn the_scripted_worker_reports_each_stage_before_a_flash_result() {
                 restarted: true,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                reset_halted: false,
                 verify_effect: None,
             }
         )
@@ -15831,9 +15835,9 @@ async fn a_kept_erase_from_a_user_halt_reads_its_status() {
     assert_eq!(status["stop_reason"], "user_halt", "{status}");
 }
 
-// Erase that could not keep core warns and reads reset
+// Erase that could not keep core warns, its flash routines ran after the reset
 #[tokio::test]
-async fn a_fallback_erase_answers_its_warning_and_reads_reset() {
+async fn a_fallback_erase_answers_its_warning_and_reads_its_status() {
     let (reply, status) = erase_from_a_user_halt("keep-core-refused").await;
     let result = reply.expect("erase succeeds");
     assert_eq!(
@@ -15842,7 +15846,7 @@ async fn a_fallback_erase_answers_its_warning_and_reads_reset() {
         "{result}"
     );
     assert_eq!(status["run_state"], "halted", "{status}");
-    assert_eq!(status["stop_reason"], "reset", "{status}");
+    assert_eq!(status["stop_reason"], "user_halt", "{status}");
 }
 
 // ELF program whose run reset failed (worker block reset path)
