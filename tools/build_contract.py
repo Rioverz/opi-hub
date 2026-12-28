@@ -2063,14 +2063,18 @@ METHODS: list[tuple] = [
                          "channels; it is absent until then, while the core runs and "
                          "without RTT. "
                          "It can stay absent on a halted core, for example after an "
-                         "attach to a core already halted, a reset halt, a second "
-                         "step with the same stop reason, a refused command, a "
-                         "failed read or a recovery, so keep a time limit. After an "
+                         "attach to a core already halted, a reset halt (also one "
+                         "at the end of a flash), a flash.erase, a flash.verify "
+                         "that ran code on the target, a refused command, a failed "
+                         "read or a recovery, so keep a time limit. After an "
                          "attach to a halted core it comes with a later halt, for "
                          "example after debug.step. A later event of the same halt "
                          "can raise it, but not every one does, so wait until it is "
-                         "at least the event_seq of the event in which run_state "
-                         "became halted. On a target with more than one core, "
+                         "at least the event_seq of the event that began the halt: "
+                         "the one in which run_state became halted, or the halted "
+                         "event after a flash, verify, reset or step that ran the "
+                         "core, also when run_state and the stop were the same "
+                         "before it. On a target with more than one core, "
                          "another core may still write.")),
                      "data": BYTES_B64}},
      ["InvalidParams", "InvalidState"]),

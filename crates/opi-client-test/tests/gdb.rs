@@ -5682,3 +5682,24 @@ async fn monitor_halt_after_monitor_reset_halts_as_debug_halt_does() {
     );
     bench.finish().await;
 }
+
+// A GDB step that ends at the stop the core already had: the other
+// clients get one state event, GDB only the step's own stop reply
+#[tokio::test]
+async fn a_gdb_step_ending_at_the_same_stop_sends_gdb_one_stop_reply() {
+    let (mut bench, mut client) = attended("success", "same-stop-step").await;
+    assert_eq!(body(&ask(&mut client, &packet("s")).await), "S05");
+    let before = notifications(&mut bench.watcher).await;
+    assert_eq!(body(&ask(&mut client, &packet("s")).await), "S05");
+    let seen = notifications(&mut bench.watcher).await;
+    let states: Vec<_> = seen
+        .iter()
+        .filter(|(method, _)| method == "session.state_changed")
+        .map(|(_, params)| params["status"]["stop_reason"].clone())
+        .collect();
+    assert_eq!(states, [serde_json::json!("step")], "{before:?} {seen:?}");
+    let mut more = [0u8; 64];
+    let read = tokio::time::timeout(QUIET_PERIOD, client.read(&mut more)).await;
+    assert!(read.is_err(), "GDB got more: {read:?} {:?}", &more[..]);
+    bench.finish().await;
+}

@@ -161,6 +161,70 @@ async fn a_reset_says_whether_the_core_runs_or_stands_at_its_reset() {
     }
 }
 
+// A reset that ends at the reset catch the core already stood at (the
+// same stop) is told as a halt: one state event, after the result
+#[tokio::test]
+async fn a_reset_ending_at_the_same_reset_catch_is_told_once() {
+    let log = command_log("reset-same-stop");
+    let task = resolve_server("reset-catch", &log, ATTACH_TIMEOUT).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    let named = serde_json::json!({"session_id": session});
+    let mut watcher = negotiated(&task).await;
+    rpc(&mut watcher, "session.subscribe", serde_json::Value::Null).await;
+    // A user halt first, so the first reset is a change on any build
+    let ran = rpc(&mut owner, "debug.run", named.clone()).await;
+    assert!(ran.result.is_some(), "{ran:?}");
+    let halt = serde_json::json!({"timeout_ms": 100});
+    let halted = rpc(
+        &mut owner,
+        "debug.halt",
+        session_params("debug.halt", &session, &halt),
+    )
+    .await;
+    assert!(halted.result.is_some(), "{halted:?}");
+    loop {
+        let (_, changed) = up_to_state_change(&mut watcher).await;
+        if changed["status"]["stop_reason"] == "user_halt" {
+            break;
+        }
+    }
+    // The first reset stops the core at its reset catch
+    let first = rpc(&mut owner, "debug.reset", named.clone()).await;
+    assert!(first.result.is_some(), "{first:?}");
+    loop {
+        let (_, changed) = up_to_state_change(&mut watcher).await;
+        if changed["status"]["stop_reason"] == "reset" {
+            break;
+        }
+    }
+    // The second ends at that same stop
+    let again = rpc(&mut owner, "debug.reset", named.clone()).await;
+    assert!(again.result.is_some(), "{again:?}");
+    let (before, changed) =
+        tokio::time::timeout(CANCELLATION_BOUND, up_to_state_change(&mut watcher))
+            .await
+            .expect("a state event for the reset at the same stop");
+    let result_seq = before
+        .iter()
+        .filter(|event| event.method == "session.operation")
+        .map(|event| event.params.as_ref().unwrap())
+        .find(|params| params["phase"] == "result")
+        .map(|params| params["event_seq"].as_u64().unwrap())
+        .expect("the reset's operation result before its state event");
+    assert!(
+        changed["event_seq"].as_u64().unwrap() > result_seq,
+        "{changed}"
+    );
+    assert_eq!(changed["status"]["run_state"], "halted", "{changed}");
+    assert_eq!(changed["status"]["stop_reason"], "reset", "{changed}");
+    // Told once: nothing else announced
+    let probe = rpc(&mut watcher, "session.subscribe", serde_json::Value::Null).await;
+    assert_eq!(probe.result.unwrap()["event_seq"], changed["event_seq"]);
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
+}
+
 // Each option reaches the worker alone, and none does when not asked
 #[tokio::test]
 async fn each_program_option_reaches_the_worker_only_when_asked() {

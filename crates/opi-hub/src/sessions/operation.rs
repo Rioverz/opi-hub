@@ -123,13 +123,9 @@ impl<W: SessionWorker> SessionHub<W> {
         }
         // A run or reset starts a new run: the last exit is not its exit
         // Mark cleared whatever the outcome (a reset halt sets it again)
-        if ends_handle || matches!(command, WorkerCommand::Run | WorkerCommand::Step) {
-            runtime.rtt.core_ran();
-            runtime.not_run_since_reset = false;
-            // A refused flash keeps the exit, so a flash clears it at its end
-            if !policy.effect.reads_status() {
-                runtime.forget_exit();
-            }
+        let moves_core = ends_handle || matches!(command, WorkerCommand::Run | WorkerCommand::Step);
+        if moves_core {
+            runtime.command_moves_core(policy.effect.reads_status());
         }
         // One drain before command (due mark or owed catch-up)
         // None before halt (it drains after) or command ending handle
@@ -160,6 +156,7 @@ impl<W: SessionWorker> SessionHub<W> {
             flash_step,
             acked: Vec::new(),
             console: None,
+            moves_core,
         })
     }
 
@@ -412,6 +409,7 @@ impl<W: SessionWorker> SessionHub<W> {
         mut answer: Option<OperationSummary>,
         matched: Option<Vec<u64>>,
     ) -> Result<(), SessionError> {
+        let moves_core = pending.moves_core;
         if pending.is_halt
             && let CommandOutcome::Succeeded(Some(execution)) = &mut outcome
         {
@@ -483,9 +481,17 @@ impl<W: SessionWorker> SessionHub<W> {
             runtime.matched_watchpoints = runtime.still_set(matched.unwrap_or_default());
             // A halt at another watchpoint is a change, as the event names it
             let renamed = runtime.execution == execution && runtime.named_watchpoint() != named;
+            // A command that ran the core and halts at the same stop is a new halt
+            let same_stop = moves_core
+                && runtime.execution == execution
+                && matches!(execution, CoreExecution::Halted { .. });
             self.set_execution(session, execution)?;
-            if renamed {
+            if renamed || same_stop {
                 self.emit_state_change(session)?;
+            }
+            if same_stop {
+                let event_seq = self.last_event_seq();
+                self.runtime_mut(session)?.rtt.halted(event_seq);
             }
         } else if let Some(matched) = matched {
             self.note_matched_watchpoints(session, matched)?;
@@ -526,6 +532,11 @@ impl<W: SessionWorker> SessionHub<W> {
         }
         let observer_read = self.observer_read_in_flight(session)?;
         let halted_poll = self.halted_poll;
+        // A new halt tries its first known block at once
+        // (probe-rs reads RTT right after a halt)
+        let first_try = halted_poll.is_some()
+            && self.halted_tries_open(session)?
+            && self.runtime(session)?.rtt.first_halted_try_owed();
         let runtime = self.runtime_mut(session)?;
         // Drain since last tick (cleared once this tick ends)
         let drained = runtime.rtt.drain_finished;
@@ -546,7 +557,7 @@ impl<W: SessionWorker> SessionHub<W> {
             }
             (true, None, _) => false,
         };
-        if halted && !halted_due {
+        if halted && !halted_due && !first_try {
             runtime.poll_due = false;
             runtime.rtt.drain_finished = false;
             runtime.tick_yielded = false;
@@ -873,12 +884,13 @@ impl<W: SessionWorker> SessionHub<W> {
 
     /// Halted tick tries (not at a hub reset, nor after all tries missed)
     pub(crate) fn halted_attach_wanted(&self, session: SessionId) -> Result<bool, SessionError> {
+        Ok(self.halted_tries_open(session)? && self.runtime(session)?.rtt.halted_due())
+    }
+
+    // Halted tries can run (core ran since a reset, RTT tries open)
+    fn halted_tries_open(&self, session: SessionId) -> Result<bool, SessionError> {
         let runtime = self.runtime(session)?;
-        let generation = runtime.generation;
-        Ok(runtime.rtt.subscribed()
-            && !runtime.rtt.attached(generation)
-            && !runtime.not_run_since_reset
-            && runtime.rtt.halted_due())
+        Ok(!runtime.not_run_since_reset && runtime.rtt.halted_tries_open(runtime.generation))
     }
 
     /// Comparators to set again after a reset, each set in address order

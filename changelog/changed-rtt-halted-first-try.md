@@ -1,0 +1,1 @@
+A panic or breakpoint at boot after a reset or flash, before the hub has found the RTT block again, now reaches RTT subscribers about 1 s sooner: the hub tries the first block address it knows on the first status poll after the hub knows of the halt, and each next one a second later. It does this after each halt where it may try (see the README), a step included.

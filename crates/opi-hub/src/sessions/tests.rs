@@ -17974,8 +17974,7 @@ fn a_halted_try_cut_off_by_a_worker_loss_is_not_repeated_in_that_halt() {
         target_writes(&hub, 0, &held_at_halt());
         let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
         hub.set_halted_poll(Duration::ZERO);
-        // The first halted tick only starts the halted poll interval
-        tick(&mut hub, session);
+        // The first halted tick makes the try, the loss cuts it off
         std::thread::sleep(RTT_REATTACH_INTERVAL);
         let script = Arc::clone(hub.workers.script());
         let tries = attach_scans(&script.commands()).len();
@@ -18940,4 +18939,755 @@ fn a_flash_reads_reset_only_when_its_reply_says_the_core_sits_at_its_reset() {
             }
         }
     }
+}
+
+// Halted poll interval no tick of a test reaches
+const UNDUE_HALTED_POLL: Duration = Duration::from_hours(1);
+// Short halted poll interval a test waits past
+const SHORT_HALTED_POLL: Duration = Duration::from_millis(200);
+// Drains a halt record waits for at most (held text is none or one short)
+const HALT_DRAINS: usize = 3;
+
+// Sequence number and core state of each state event since the last poll
+fn states_told(hub: &mut Scripted, events: &mut Subscription) -> Vec<(u64, CoreExecution)> {
+    state_changes(&hub.poll(events).unwrap())
+}
+
+// Sequence number and core state of each state event in the list
+fn state_changes(told: &[SessionEvent]) -> Vec<(u64, CoreExecution)> {
+    told.iter()
+        .filter(|event| matches!(event.kind, SessionEventKind::StateChanged { .. }))
+        .filter_map(|event| stored_status(event).map(|status| (event.event_seq, status.execution)))
+        .collect()
+}
+
+// Halt record once a halted tick and the drains a halt owes have run
+// (the tick attaches again after a command that ended the handle)
+fn read_halt_once_drained(hub: &mut Scripted, session: SessionId) -> Option<u64> {
+    hub.set_halted_poll(Duration::ZERO);
+    tick(hub, session);
+    for _ in 0..HALT_DRAINS {
+        if hub.rtt_read_halt(session).is_some() || next_drain(hub, session) != NextDrain::Ran {
+            break;
+        }
+    }
+    hub.rtt_read_halt(session)
+}
+
+// A command that runs the core and ends with it halted as before is told
+// as a halt: one state event, and once drained the halt record names it
+#[test]
+fn a_command_that_runs_the_core_and_ends_at_the_same_stop_is_told_as_a_halt() {
+    let reset_halt = WorkerCommand::ResetHalt { timeout_ms: 100 };
+    // A flash or a verify that ran code ends the handle and this session
+    // knows no block to try, a reset halt leaves the core not run since the
+    // reset: none of these halts is read here (the rpc test reads a flash's)
+    for (method, command, read) in [
+        (Method::DebugStep, WorkerCommand::Step, true),
+        (Method::FlashProgram, program_command(), false),
+        (Method::FlashVerify, verify_command(), false),
+        (Method::DebugResetHalt, reset_halt, false),
+    ] {
+        let row = format!("{command:?}");
+        let owner = ConnectionCredential::issue();
+        let (mut hub, session, mut events, first) = read_at_a_halt(&owner);
+        let script = Arc::clone(hub.workers.script());
+        script.set_status(Ok(halted_status(StopReason::Breakpoint)));
+        if method == Method::FlashVerify {
+            script.set_program_reply(WorkerReply::FlashResult {
+                bytes_written: 0,
+                outcome: opi_protocol::FlashOutcome::Verified,
+                restarted: false,
+                rtt_control_block: None,
+                warnings: vec![opi_protocol::VERIFY_RAN_WARNING.to_owned()],
+                verify_effect: Some(opi_protocol::VerifyEffect::Algorithm),
+                reset_halted: false,
+            });
+        }
+        // The first run of the command sets the stop it ends at, the
+        // second ends at that same stop
+        let again = command.clone();
+        test_driver::execute_authorized(&mut hub, session, &owner, method, again, None).unwrap();
+        read_halt_once_drained(&mut hub, session);
+        let first = states_told(&mut hub, &mut events)
+            .last()
+            .map_or(first, |(seq, _)| *seq);
+        let stop = status_of_session(&hub, session).execution;
+        test_driver::execute_authorized(&mut hub, session, &owner, method, command, None).unwrap();
+        let polled = hub.poll(&mut events).unwrap();
+        // The state event comes after the operation result
+        let result_at = polled
+            .iter()
+            .position(|event| matches!(event.kind, SessionEventKind::OperationResult { .. }));
+        let state_at = polled
+            .iter()
+            .position(|event| matches!(event.kind, SessionEventKind::StateChanged { .. }));
+        assert!(
+            result_at.is_some() && result_at < state_at,
+            "{row}: {result_at:?} {state_at:?}"
+        );
+        let told = state_changes(&polled);
+        let states: Vec<CoreExecution> = told.iter().map(|(_, state)| *state).collect();
+        assert_eq!(states, vec![stop], "{row}");
+        let (halt, _) = told[0];
+        assert!(halt > first, "{row}");
+        let named = read.then_some(halt);
+        assert_eq!(read_halt_once_drained(&mut hub, session), named, "{row}");
+    }
+}
+
+// A step from a halt to a new stop is told once
+#[test]
+fn a_step_from_a_halt_to_a_new_stop_is_told_once() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session, mut events, _) = read_at_a_halt(&owner);
+    hub.workers
+        .script()
+        .set_status(Ok(halted_status(StopReason::Step)));
+    execute(
+        &mut hub,
+        session,
+        &owner,
+        Method::DebugStep,
+        WorkerCommand::Step,
+    );
+    let states: Vec<CoreExecution> = states_told(&mut hub, &mut events)
+        .into_iter()
+        .map(|(_, state)| state)
+        .collect();
+    let stepped = CoreExecution::Halted {
+        stop_reason: StopReason::Step,
+    };
+    assert_eq!(states, vec![stepped]);
+}
+
+// A flash refused or cancelled on a halted core, then a status poll and a
+// halt that find the core as it was: none of them is told as a halt, and
+// no halt record is set
+#[test]
+fn a_refused_or_cancelled_flash_on_a_halted_core_is_not_told_as_a_halt() {
+    let grant = MutationGrant {
+        erase_token: Some(erase_token("STM32F072RB", FlashRegion::Main)),
+        acceptance: None,
+    };
+    for outcome in [
+        CommandOutcome::Refused(WorkerError::Expired),
+        CommandOutcome::Cancelled(None),
+    ] {
+        let row = format!("{outcome:?}");
+        let owner = ConnectionCredential::issue();
+        let (mut hub, session, mut events, _) = read_at_a_halt(&owner);
+        hub.workers
+            .script()
+            .set_status(Ok(halted_status(StopReason::Breakpoint)));
+        let pending = hub
+            .begin_authorized_command(
+                session,
+                &owner,
+                Method::FlashProgram,
+                &program_command(),
+                Some(&grant),
+                None,
+            )
+            .unwrap();
+        hub.complete_command(session, pending, outcome).unwrap();
+        assert_eq!(states_told(&mut hub, &mut events), vec![], "{row}: flash");
+        // Two halted ticks: a first one may only start the interval
+        hub.set_halted_poll(Duration::ZERO);
+        let from = sent_count(&hub);
+        tick(&mut hub, session);
+        tick(&mut hub, session);
+        let sent = sent_since(&hub, from);
+        assert!(sent.contains(&WorkerCommand::Status), "{row}: {sent:?}");
+        assert_eq!(states_told(&mut hub, &mut events), vec![], "{row}: status");
+        execute(
+            &mut hub,
+            session,
+            &owner,
+            Method::DebugHalt,
+            WorkerCommand::Halt { timeout_ms: 100 },
+        );
+        assert_eq!(states_told(&mut hub, &mut events), vec![], "{row}: halt");
+        assert_eq!(read_halt_once_drained(&mut hub, session), None, "{row}");
+    }
+}
+
+// Subscribed session at the ELF block in AXI SRAM, reset, then halted at
+// boot with no handle and its text in the ring, halted poll unset
+fn halted_at_boot(owner: &ConnectionCredential) -> (Scripted, SessionId) {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, owner, Some(AXI_BLOCK));
+    reset(&mut hub, session, owner);
+    target_writes(&hub, 0, &held_at_halt());
+    let hub = halt_with_no_handle(HaltPath::Status, hub, session, owner);
+    (hub, session)
+}
+
+// One tick and the drain run it starts, what it sent
+fn tick_and_drain(hub: &mut Scripted, session: SessionId) -> Vec<WorkerCommand> {
+    let from = sent_count(hub);
+    tick(hub, session);
+    drain_run(hub, session, HaltPath::Status);
+    sent_since(hub, from)
+}
+
+// The first halted tick reads status and tries the known block, so the
+// text is read long before the halted poll interval
+#[test]
+fn the_first_halted_tick_tries_the_known_block() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session) = halted_at_boot(&owner);
+    hub.set_halted_poll(UNDUE_HALTED_POLL);
+    let sent = tick_and_drain(&mut hub, session);
+    assert_eq!(sent.first(), Some(&WorkerCommand::Status), "{sent:?}");
+    one_try_at(&sent, AXI_BLOCK);
+    ends_halted_with_the_backlog(&mut hub, session, &owner, "first tick");
+}
+
+// No early try with the halted poll unset: the halted core is not asked
+#[test]
+fn no_early_try_with_the_halted_poll_unset() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session) = halted_at_boot(&owner);
+    let sent = tick_and_drain(&mut hub, session);
+    assert!(sent.is_empty(), "{sent:?}");
+}
+
+// Nothing owed, the first halted tick only starts the interval: with the
+// handle attached, with nobody subscribed, and once the one known block
+// was tried
+#[test]
+fn a_halted_tick_with_no_try_owed_asks_the_core_nothing() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, Some(AXI_BLOCK));
+    let mut hub = halt_by(HaltPath::Status, hub, session, &owner);
+    hub.set_halted_poll(UNDUE_HALTED_POLL);
+    let sent = tick_and_drain(&mut hub, session);
+    assert!(!sent.contains(&WorkerCommand::Status), "attached: {sent:?}");
+    assert!(attach_scans(&sent).is_empty(), "attached: {sent:?}");
+
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, Some(AXI_BLOCK));
+    hub.rtt_unsubscribe(session, owner.connection_id(), 0)
+        .unwrap();
+    reset(&mut hub, session, &owner);
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    hub.set_halted_poll(UNDUE_HALTED_POLL);
+    let sent = tick_and_drain(&mut hub, session);
+    assert!(sent.is_empty(), "nobody subscribes: {sent:?}");
+
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, Some(AXI_BLOCK));
+    reset(&mut hub, session, &owner);
+    blocks_at(&hub, Vec::new());
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    hub.set_halted_poll(UNDUE_HALTED_POLL);
+    one_try_at(&tick_and_drain(&mut hub, session), AXI_BLOCK);
+    let sent = tick_and_drain(&mut hub, session);
+    assert!(sent.is_empty(), "all tried: {sent:?}");
+}
+
+// A command holding the slot on the first halted tick goes first: that
+// tick sends nothing, the try goes out on a later tick
+#[test]
+fn a_command_on_the_first_halted_tick_goes_before_the_try() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session) = halted_at_boot(&owner);
+    hub.set_halted_poll(UNDUE_HALTED_POLL);
+    let pending = hub
+        .begin_command(session, &owner, Method::DebugReadMemory, &read_word())
+        .unwrap();
+    let sent = tick_and_drain(&mut hub, session);
+    assert!(sent.is_empty(), "{sent:?}");
+    hub.complete_command(session, pending, CommandOutcome::Succeeded(None))
+        .unwrap();
+    let sent = tick_and_drain(&mut hub, session);
+    one_try_at(&sent, AXI_BLOCK);
+}
+
+// Two known blocks: the second is tried one halted interval after the
+// first, not on the next tick
+#[test]
+fn a_second_known_block_is_tried_one_halted_interval_later() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, Some(ELF_BLOCK));
+    reset(&mut hub, session, &owner);
+    target_writes(&hub, 0, &held_at_halt());
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    hub.set_halted_poll(SHORT_HALTED_POLL);
+    one_try_at(&tick_and_drain(&mut hub, session), ELF_BLOCK);
+    let sent = tick_and_drain(&mut hub, session);
+    assert!(attach_scans(&sent).is_empty(), "{sent:?}");
+    std::thread::sleep(SHORT_HALTED_POLL);
+    one_try_at(&tick_and_drain(&mut hub, session), AXI_BLOCK);
+}
+
+// A step on a core halted for over one halted interval: the first try
+// after it starts a new interval, so the second known block waits one
+// interval after that try, not the next tick
+#[test]
+fn a_second_block_after_a_step_waits_one_interval_after_the_first_try() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = found_at_axi(&mut hub, &owner, Some(ELF_BLOCK));
+    reset(&mut hub, session, &owner);
+    target_writes(&hub, 0, &held_at_halt());
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    // The blocks are gone, so no try leaves a handle
+    blocks_at(&hub, Vec::new());
+    hub.set_halted_poll(SHORT_HALTED_POLL);
+    one_try_at(&tick_and_drain(&mut hub, session), ELF_BLOCK);
+    std::thread::sleep(SHORT_HALTED_POLL);
+    one_try_at(&tick_and_drain(&mut hub, session), AXI_BLOCK);
+    // The earlier halt's last try is over one interval old at the step
+    std::thread::sleep(SHORT_HALTED_POLL);
+    hub.workers
+        .script()
+        .set_status(Ok(halted_status(StopReason::Fault)));
+    test_driver::execute_authorized(
+        &mut hub,
+        session,
+        &owner,
+        Method::DebugStep,
+        WorkerCommand::Step,
+        None,
+    )
+    .unwrap();
+    assert!(hub.halted(session).unwrap());
+    let sent = tick_and_drain(&mut hub, session);
+    assert_eq!(sent.first(), Some(&WorkerCommand::Status), "{sent:?}");
+    one_try_at(&sent, ELF_BLOCK);
+    let sent = tick_and_drain(&mut hub, session);
+    assert!(sent.is_empty(), "{sent:?}");
+    std::thread::sleep(SHORT_HALTED_POLL);
+    one_try_at(&tick_and_drain(&mut hub, session), AXI_BLOCK);
+}
+
+// A core halted again with no poll seeing it run (a flash that ends
+// halted, a step on a halted core) owes a new first try: the next tick
+// tries the known block, long before the halted poll interval
+#[test]
+fn a_core_halted_again_unseen_gets_its_first_try_on_the_next_tick() {
+    for (method, command) in [
+        (Method::FlashProgram, program_command()),
+        (Method::DebugStep, WorkerCommand::Step),
+    ] {
+        let row = format!("{command:?}");
+        let owner = ConnectionCredential::issue();
+        let (mut hub, session) = halted_at_boot(&owner);
+        // The block is gone, so the first try leaves no handle
+        blocks_at(&hub, Vec::new());
+        hub.set_halted_poll(UNDUE_HALTED_POLL);
+        one_try_at(&tick_and_drain(&mut hub, session), AXI_BLOCK);
+        assert!(
+            attach_scans(&tick_and_drain(&mut hub, session)).is_empty(),
+            "{row}"
+        );
+        blocks_at(&hub, vec![AXI_BLOCK]);
+        hub.workers
+            .script()
+            .set_status(Ok(halted_status(StopReason::Fault)));
+        let from = sent_count(&hub);
+        test_driver::execute_authorized(&mut hub, session, &owner, method, command, None).unwrap();
+        let by_command = sent_since(&hub, from);
+        assert!(hub.halted(session).unwrap(), "{row}");
+        let sent = tick_and_drain(&mut hub, session);
+        assert_eq!(
+            sent.first(),
+            Some(&WorkerCommand::Status),
+            "{row}: {by_command:?} then {sent:?}"
+        );
+        assert_eq!(attach_scans(&sent), [exact(AXI_BLOCK)], "{row}");
+    }
+}
+
+// Steps a step loop takes
+const LOOP_STEPS: usize = 200;
+
+// Session at a breakpoint, all text read, as read_at_a_halt, then a flash
+// erase sent and answered by the worker as given, the core read at stop
+fn erase_answered(
+    owner: &ConnectionCredential,
+    warnings: Vec<String>,
+    stop: StopReason,
+) -> (Scripted, SessionId, Subscription, u64) {
+    let (mut hub, session, events, first) = read_at_a_halt(owner);
+    let script = Arc::clone(hub.workers.script());
+    script.set_status(Ok(halted_status(stop)));
+    script.set_erase_reply(WorkerReply::erased(warnings));
+    let token = erase_token("STM32F072RB", FlashRegion::Main);
+    test_driver::execute_authorized(
+        &mut hub,
+        session,
+        owner,
+        Method::FlashErase,
+        main_erase(),
+        Some(&token),
+    )
+    .unwrap();
+    (hub, session, events, first)
+}
+
+// An erase that kept the core (registers written back) is no new halt at
+// the same stop: no state event and no read halt; read at another stop it
+// is told once
+#[test]
+fn a_kept_erase_is_told_only_when_the_stop_changed() {
+    let owner = ConnectionCredential::issue();
+    let kept = StopReason::Breakpoint;
+    let (mut hub, session, mut events, _) = erase_answered(&owner, Vec::new(), kept);
+    assert_eq!(states_told(&mut hub, &mut events), vec![]);
+    assert_eq!(read_halt_once_drained(&mut hub, session), None);
+
+    let (mut hub, _, mut events, _) = erase_answered(&owner, Vec::new(), StopReason::Step);
+    let states: Vec<CoreExecution> = states_told(&mut hub, &mut events)
+        .into_iter()
+        .map(|(_, state)| state)
+        .collect();
+    let moved = CoreExecution::Halted {
+        stop_reason: StopReason::Step,
+    };
+    assert_eq!(states, vec![moved]);
+}
+
+// A fallback erase reset the core, so its halt at the same stop is told
+// once
+#[test]
+fn a_fallback_erase_at_the_same_stop_is_told_as_a_halt() {
+    let owner = ConnectionCredential::issue();
+    let fallback = vec![opi_protocol::FALLBACK_ERASE_WARNING.to_owned()];
+    let stop = StopReason::Breakpoint;
+    let (mut hub, _, mut events, _) = erase_answered(&owner, fallback, stop);
+    let states: Vec<CoreExecution> = states_told(&mut hub, &mut events)
+        .into_iter()
+        .map(|(_, state)| state)
+        .collect();
+    assert_eq!(states, vec![CoreExecution::Halted { stop_reason: stop }]);
+}
+
+// A verify that only read the flash ran nothing: no state event
+#[test]
+fn a_verify_that_only_read_is_not_told_as_a_halt() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session, mut events, _) = read_at_a_halt(&owner);
+    let script = Arc::clone(hub.workers.script());
+    script.set_status(Ok(halted_status(StopReason::Breakpoint)));
+    script.set_program_reply(WorkerReply::FlashResult {
+        bytes_written: 0,
+        outcome: opi_protocol::FlashOutcome::Verified,
+        restarted: false,
+        rtt_control_block: None,
+        warnings: Vec::new(),
+        verify_effect: Some(opi_protocol::VerifyEffect::None),
+        reset_halted: false,
+    });
+    execute(
+        &mut hub,
+        session,
+        &owner,
+        Method::FlashVerify,
+        verify_command(),
+    );
+    assert_eq!(states_told(&mut hub, &mut events), vec![]);
+}
+
+// A program whose run reset failed still ran the core: at the same stop
+// it is told once
+#[test]
+fn a_program_whose_reset_failed_at_the_same_stop_is_told_once() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session, mut events, _) = read_at_a_halt(&owner);
+    let stop = status_of_session(&hub, session).execution;
+    let pending = hub
+        .begin_authorized_command(
+            session,
+            &owner,
+            Method::FlashProgram,
+            &program_command(),
+            None,
+            None,
+        )
+        .unwrap();
+    let error = super::runtime::CodedError {
+        code: -32028,
+        data: opi_protocol::RpcErrorData::default(),
+    };
+    let outcome = CommandOutcome::FinishedWithError(Some(stop), Box::new(error));
+    hub.complete_command(session, pending, outcome).unwrap();
+    let states: Vec<CoreExecution> = states_told(&mut hub, &mut events)
+        .into_iter()
+        .map(|(_, state)| state)
+        .collect();
+    assert_eq!(states, vec![stop]);
+}
+
+// The halt record of a same-stop step names its event only once every
+// drain after it ran: none before the first, none while more than a
+// drain's worth waits
+#[test]
+fn a_same_stop_halt_is_read_only_after_the_last_drain() {
+    for waiting in [0, 2 * RTT_DRAIN_BYTES_PER_TICK + 1] {
+        let owner = ConnectionCredential::issue();
+        let (mut hub, session, mut events, _) = read_at_a_halt(&owner);
+        hub.workers
+            .script()
+            .set_status(Ok(halted_status(StopReason::Step)));
+        // The first step sets the step stop, the second ends at it
+        execute(
+            &mut hub,
+            session,
+            &owner,
+            Method::DebugStep,
+            WorkerCommand::Step,
+        );
+        drain_run(&mut hub, session, HaltPath::Command);
+        let _ = hub.poll(&mut events).unwrap();
+        target_writes(&hub, 0, &vec![b'x'; waiting]);
+        execute(
+            &mut hub,
+            session,
+            &owner,
+            Method::DebugStep,
+            WorkerCommand::Step,
+        );
+        let told = states_told(&mut hub, &mut events);
+        assert_eq!(told.len(), 1, "{waiting}: {told:?}");
+        let (halt, _) = told[0];
+        let mut drains = 0;
+        while next_drain(&mut hub, session) == NextDrain::Ran {
+            drains += 1;
+            if hub.rtt_read_halt(session).is_some() {
+                break;
+            }
+        }
+        assert_eq!(hub.rtt_read_halt(session), Some(halt), "{waiting}");
+        assert_eq!(drains, waiting / RTT_DRAIN_BYTES_PER_TICK + 1, "{waiting}");
+    }
+}
+
+// A step the worker refused, on a halted core: no state event and no halt
+// record
+#[test]
+fn a_refused_step_on_a_halted_core_is_not_told_as_a_halt() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session, mut events, _) = read_at_a_halt(&owner);
+    let pending = hub
+        .begin_command(session, &owner, Method::DebugStep, &WorkerCommand::Step)
+        .unwrap();
+    hub.complete_command(
+        session,
+        pending,
+        CommandOutcome::Refused(WorkerError::Expired),
+    )
+    .unwrap();
+    assert_eq!(states_told(&mut hub, &mut events), vec![]);
+    assert_eq!(read_halt_once_drained(&mut hub, session), None);
+}
+
+// Two steps stopping at the same watchpoint: one state event each
+#[test]
+fn two_stops_at_the_same_watchpoint_are_each_told_once() {
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let address = 0x2000_0010;
+    let session = watching_session(&mut hub, &owner, &[address]);
+    hub.runtime_mut(session).unwrap().execution = CoreExecution::Halted {
+        stop_reason: StopReason::Breakpoint,
+    };
+    let mut events = recording(&mut hub);
+    for _ in 0..2 {
+        let step = (Method::DebugStep, WorkerCommand::Step);
+        watchpoint_stop(&mut hub, &owner, session, step, vec![address]);
+    }
+    let told: Vec<Option<u64>> = hub
+        .poll(&mut events)
+        .unwrap()
+        .iter()
+        .filter(|event| matches!(event.kind, SessionEventKind::StateChanged { .. }))
+        .filter_map(stored_status)
+        .map(|status| status.watchpoint_address)
+        .collect();
+    assert_eq!(told, vec![Some(address), Some(address)]);
+}
+
+// A halt a status poll finds: that poll already reads the first known
+// block (the drain it planned while the core ran), the next tick tries it
+// again as the first halted try, the second block comes one halted
+// interval later, then one log line and no more tries
+#[test]
+fn a_halt_found_by_a_poll_is_tried_from_the_next_tick() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let handed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    hub.set_event_sink(Box::new(HandedSink(Arc::clone(&handed))));
+    let session = found_at_axi(&mut hub, &owner, Some(ELF_BLOCK));
+    reset(&mut hub, session, &owner);
+    blocks_at(&hub, Vec::new());
+    hub.set_halted_poll(SHORT_HALTED_POLL);
+    hub.workers
+        .script()
+        .set_status(Ok(halted_status(StopReason::Breakpoint)));
+    let from = sent_count(&hub);
+    tick(&mut hub, session);
+    let seen = sent_since(&hub, from);
+    assert!(hub.halted(session).unwrap(), "{seen:?}");
+    let mut ticks = vec![attach_scans(&seen)];
+    ticks.push(attach_scans(&tick_and_drain(&mut hub, session)));
+    ticks.push(attach_scans(&tick_and_drain(&mut hub, session)));
+    std::thread::sleep(SHORT_HALTED_POLL);
+    ticks.push(attach_scans(&tick_and_drain(&mut hub, session)));
+    std::thread::sleep(SHORT_HALTED_POLL);
+    ticks.push(attach_scans(&tick_and_drain(&mut hub, session)));
+    std::thread::sleep(SHORT_HALTED_POLL);
+    ticks.push(attach_scans(&tick_and_drain(&mut hub, session)));
+    let elf = vec![exact(ELF_BLOCK)];
+    let axi = vec![exact(AXI_BLOCK)];
+    assert_eq!(ticks, [elf.clone(), elf, vec![], axi, vec![], vec![]]);
+    assert_eq!(halted_lines(&handed), 1);
+}
+
+// A command waiting for the slot on the first halted tick goes first too:
+// the try goes out on a later tick, once
+#[test]
+fn a_command_waiting_on_the_first_halted_tick_goes_before_the_try() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session) = halted_at_boot(&owner);
+    hub.set_halted_poll(UNDUE_HALTED_POLL);
+    hub.set_command_waiting(session, true).unwrap();
+    let sent = tick_and_drain(&mut hub, session);
+    assert!(sent.is_empty(), "{sent:?}");
+    hub.set_command_waiting(session, false).unwrap();
+    one_try_at(&tick_and_drain(&mut hub, session), AXI_BLOCK);
+    let sent = tick_and_drain(&mut hub, session);
+    assert!(attach_scans(&sent).is_empty(), "{sent:?}");
+}
+
+// A core at the hub's own reset halt ran nothing that set a block: no
+// early poll
+#[test]
+fn a_core_at_the_hubs_reset_halt_gets_no_early_poll() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session) = halted_at_boot(&owner);
+    hub.set_halted_poll(UNDUE_HALTED_POLL);
+    execute(
+        &mut hub,
+        session,
+        &owner,
+        Method::DebugResetHalt,
+        WorkerCommand::ResetHalt { timeout_ms: 100 },
+    );
+    assert!(hub.halted(session).unwrap());
+    let sent = tick_and_drain(&mut hub, session);
+    assert!(sent.is_empty(), "{sent:?}");
+}
+
+// Status and attach commands of a step loop, per step and its tick
+fn step_loop(
+    hub: &mut Scripted,
+    session: SessionId,
+    owner: &ConnectionCredential,
+) -> (usize, usize) {
+    let from = sent_count(hub);
+    for _ in 0..LOOP_STEPS {
+        let before = sent_count(hub);
+        execute(hub, session, owner, Method::DebugStep, WorkerCommand::Step);
+        tick(hub, session);
+        let sent = sent_since(hub, before);
+        let statuses = sent.iter().filter(|c| **c == WorkerCommand::Status).count();
+        assert!(statuses <= 1 && attach_scans(&sent).len() <= 1, "{sent:?}");
+    }
+    let sent = sent_since(hub, from);
+    let statuses = sent.iter().filter(|c| **c == WorkerCommand::Status).count();
+    (statuses, attach_scans(&sent).len())
+}
+
+// A step loop with a subscriber and a known block: at most one status and
+// one try per step and tick, with and without a handle (the counts are
+// printed for the PR text)
+#[test]
+fn a_step_loop_reads_status_and_tries_at_most_once_per_step() {
+    let owner = ConnectionCredential::issue();
+    let (mut hub, session) = halted_at_boot(&owner);
+    hub.set_halted_poll(UNDUE_HALTED_POLL);
+    blocks_at(&hub, Vec::new());
+    hub.workers
+        .script()
+        .set_status(Ok(halted_status(StopReason::Step)));
+    let (statuses, tries) = step_loop(&mut hub, session, &owner);
+    eprintln!("{LOOP_STEPS} steps, no handle: {statuses} status, {tries} tries");
+
+    let (mut hub, session) = halted_at_boot(&owner);
+    hub.set_halted_poll(UNDUE_HALTED_POLL);
+    one_try_at(&tick_and_drain(&mut hub, session), AXI_BLOCK);
+    hub.workers
+        .script()
+        .set_status(Ok(halted_status(StopReason::Step)));
+    let (statuses, tries) = step_loop(&mut hub, session, &owner);
+    eprintln!("{LOOP_STEPS} steps, handle: {statuses} status, {tries} tries");
+}
+
+// A halted core while a subscribe's attach run is still trying: the
+// first halted tick claims no status (the run owns the tries), and once
+// the run is over nothing is asked again in that halt
+#[test]
+fn a_halted_tick_during_an_attach_run_asks_the_core_nothing() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = rtt_flash_session(&mut hub, &owner);
+    flashed(&mut hub, session, &owner, Some(ELF_BLOCK));
+    let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+    hub.set_halted_poll(UNDUE_HALTED_POLL);
+    let script = Arc::clone(hub.workers.script());
+    script.rtt().exact_misses = u32::MAX;
+    let hub: Shared = Arc::new(std::sync::Mutex::new(hub));
+    let finished = subscribe_on_thread(&hub, session, &owner);
+    until_attaches(&script, 1);
+    let sent = {
+        let mut hub = hub.lock().unwrap();
+        let from = sent_count(&hub);
+        tick(&mut hub, session);
+        sent_since(&hub, from)
+    };
+    assert!(!sent.contains(&WorkerCommand::Status), "{sent:?}");
+    let _ = finished.recv_timeout(run_bound()).unwrap();
+}
+
+// Ticks to send while another client's attach run is on
+const TICKS_IN_A_RUN: usize = 3;
+
+// A subscriber with no handle on a halted core, then a second client's
+// subscribe runs its own attach: no halted tick asks the core anything
+// during that run, and a run that found nothing leaves the first try owed
+#[test]
+fn a_second_clients_attach_run_gets_no_halted_try_between_its_steps() {
+    let owner = ConnectionCredential::issue();
+    let second = ConnectionCredential::issue();
+    let (mut hub, session) = halted_at_boot(&owner);
+    hub.set_halted_poll(UNDUE_HALTED_POLL);
+    // Nothing found: every exact try misses and RAM holds no block
+    blocks_at(&hub, Vec::new());
+    let script = Arc::clone(hub.workers.script());
+    script.rtt().exact_misses = u32::MAX;
+    let before = attach_scans(&script.commands()).len();
+    let hub: Shared = Arc::new(std::sync::Mutex::new(hub));
+    let finished = subscribe_on_thread(&hub, session, &second);
+    until_attaches(&script, before + 1);
+    for _ in 0..TICKS_IN_A_RUN {
+        let sent = {
+            let mut hub = hub.lock().unwrap();
+            let from = sent_count(&hub);
+            tick(&mut hub, session);
+            sent_since(&hub, from)
+        };
+        assert!(!sent.contains(&WorkerCommand::Status), "{sent:?}");
+        assert!(attach_scans(&sent).is_empty(), "{sent:?}");
+    }
+    let _ = finished.recv_timeout(run_bound()).unwrap();
+    let mut hub = hub.lock().unwrap();
+    assert!(hub.halted(session).unwrap());
+    let sent = tick_and_drain(&mut hub, session);
+    assert_eq!(sent.first(), Some(&WorkerCommand::Status), "{sent:?}");
+    one_try_at(&sent, AXI_BLOCK);
 }
