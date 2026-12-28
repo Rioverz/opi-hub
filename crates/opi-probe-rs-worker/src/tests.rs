@@ -2089,6 +2089,69 @@ fn each_core_type_refuses_an_elf_header_it_does_not_run_naming_every_core() {
     }
 }
 
+// One Cortex-A or Cortex-R core leaves only machine and class to check,
+// read in the byte order of the file
+#[test]
+fn a_target_with_a_cortex_a_or_r_core_checks_only_machine_and_class() {
+    use probe_rs::CoreType::{Armv7a, Armv7em, Armv7r, Armv8a};
+    const AARCH64: u16 = 183;
+    const RISCV: u16 = 243;
+    let header = |class, encoding, machine: u16| Header {
+        class,
+        encoding,
+        machine: if encoding == 2 {
+            machine.swap_bytes()
+        } else {
+            machine
+        },
+    };
+    let plain =
+        |class, encoding, machine| main_flash_header_elf(header(class, encoding, machine), None);
+    let mut damaged = aeabi(10, Some(PROFILE_R));
+    damaged.truncate(damaged.len() - 4);
+    let passes: [(&str, &[probe_rs::CoreType], Vec<u8>); 7] = [
+        (
+            "v7-R",
+            &[Armv7r],
+            main_flash_elf(Some(&aeabi(10, Some(PROFILE_R)))),
+        ),
+        (
+            "v8-M.main",
+            &[Armv7a],
+            main_flash_elf(Some(&aeabi(17, Some(PROFILE_M)))),
+        ),
+        ("damaged", &[Armv7r], main_flash_elf(Some(&damaged))),
+        ("big-endian", &[Armv7r], plain(1, 2, ARM.machine)),
+        ("big-endian", &[Armv7em, Armv7a], plain(1, 2, ARM.machine)),
+        ("Arm", &[Armv8a], plain(1, 1, ARM.machine)),
+        ("AArch64", &[Armv8a], plain(2, 1, AARCH64)),
+    ];
+    for (image, cores, elf) in passes {
+        let answer = crate::flash::check_elf(&elf, cores).map_err(|reply| refusal(*reply));
+        assert_eq!(answer, Ok(()), "{image} on {cores:?}");
+    }
+    for (core, class, encoding, machine, detail) in [
+        (Armv7a, 2, 1, AARCH64, "ELF e_machine 183 class 2"),
+        (Armv7r, 2, 1, AARCH64, "ELF e_machine 183 class 2"),
+        (Armv8a, 1, 1, AARCH64, "ELF e_machine 183 class 1"),
+        (Armv7a, 1, 1, RISCV, "ELF e_machine 243 class 1"),
+        (Armv7a, 1, 2, RISCV, "ELF e_machine 243 class 1"),
+    ] {
+        let refused = crate::flash::check_elf(&plain(class, encoding, machine), &[core]);
+        assert_eq!(
+            refusal(*refused.expect_err(detail)),
+            (
+                WorkerErrorCode::FlashGateRejected,
+                TargetStateKnowledge::Known,
+                format!("{detail} cannot run on this target's {core:?} core")
+            )
+        );
+    }
+    let unknown = crate::flash::check_elf(&plain(1, 3, ARM.machine), &[Armv7r]);
+    let (_, _, message) = refusal(*unknown.expect_err("data encoding 3"));
+    assert_eq!(message, "ELF data encoding 3 is not little-endian");
+}
+
 // Cut attributes or section table invalid, naming step (state known)
 #[test]
 fn cut_build_attributes_are_an_invalid_image() {

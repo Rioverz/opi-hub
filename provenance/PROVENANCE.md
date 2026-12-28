@@ -9,7 +9,7 @@ inventory in [`probe-rs-fork.md`](probe-rs-fork.md).
 | Baseline | Path | Role | Commit / version |
 | --- | --- | --- | --- |
 | Legacy opi-hub | a local copy of the legacy OPI workspace (`<legacy>`) | read-only reuse source | workspace v0.2.0, `RPC_API_VERSION` 1.0.0 |
-| OPI probe-rs fork (production) | `https://github.com/Rioverz/opi-engine` (branch `opi/master-27677f28349a`) | current controlled engine source | probe-rs 0.32.0, OPI fork revision `d1951cb729f335be8f22a22e35beafb4358fe36d`, upstream base `27677f28349a7795c54a647a6d9f043bbfeced74` (upstream master) |
+| OPI probe-rs fork (production) | `https://github.com/Rioverz/opi-engine` (branch `opi/master-27677f28349a`) | current controlled engine source | probe-rs 0.32.0, OPI fork revision `87e9f9a81eae668b02045d6721e1cda3671e3dfb`, upstream base `27677f28349a7795c54a647a6d9f043bbfeced74` (upstream master) |
 | Legacy vendored probe-rs core | `<legacy>/vendor/probe-rs-0.32.0-opi` | historical input only (core crate; not the production fork) | probe-rs 0.32.0, `.cargo_vcs_info` sha1 `48f5e4d53c690a1d40c2454033c6f785b4f4f95c` |
 | Upstream probe-rs | an upstream probe-rs checkout | read-only comparison checkout | HEAD `27677f28349a7795c54a647a6d9f043bbfeced74` (the pinned upstream base of the fork, upstream master) |
 | Arm CMSIS-DAP | (specification) | probe-protocol reference | v2.1.2 `1fd47bed…` |

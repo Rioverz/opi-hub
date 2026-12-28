@@ -16,7 +16,7 @@ are removed.
 | upstream commit | `27677f28349a7795c54a647a6d9f043bbfeced74` (upstream `master`, an exact upstream master commit) |
 | OPI fork repo (production) | `https://github.com/Rioverz/opi-engine` |
 | OPI fork branch | `opi/master-27677f28349a` |
-| OPI fork revision | `d1951cb729f335be8f22a22e35beafb4358fe36d` |
+| OPI fork revision | `87e9f9a81eae668b02045d6721e1cda3671e3dfb` |
 | legacy vendored core (input) | `<legacy>/vendor/probe-rs-0.32.0-opi` in a local copy of the legacy OPI workspace (`.cargo_vcs_info` sha1 `48f5e4d5…`; historical input only, not the production fork) |
 
 The `origin` remote is OPI's own production fork; `upstream` names the
@@ -30,7 +30,7 @@ series on the approved base is `opi/main`.
 
 The synchronized OPI probe-rs fork is published at
 `https://github.com/Rioverz/opi-engine`, branch `opi/master-27677f28349a`,
-revision `d1951cb72…`, with the local and remote branch tips synchronized. It
+revision `87e9f9a81…`, with the local and remote branch tips synchronized. It
 carries the OPI patch stack directly on top of the pinned upstream base
 `27677f283…`, an exact upstream master commit (the workspace version there is
 still 0.32.0). The previous publication was branch `opi/main` at `3c74ae57b…`
@@ -44,7 +44,7 @@ pinned — it is not upgraded or rebased without a separate rebaseline decision.
 
 ### Downstream commit stack
 
-The fork adds exactly thirty-five OPI commits on top of the upstream base, in order:
+The fork adds exactly thirty-six OPI commits on top of the upstream base, in order:
 
 | Order | Commit | Patch ids | Upstream equivalent | Change |
 | --- | --- | --- | --- | --- |
@@ -83,14 +83,15 @@ The fork adds exactly thirty-five OPI commits on top of the upstream base, in or
 | 32 | `467721d9533a920a77adc5d7f9a784a5e5ec53fb` | OPI-SEMIHOSTING-CONSOLE-RAW-BYTES | — | `WriteConsoleRequest::read_bytes` returns a semihosting console write without a UTF-8 conversion |
 | 33 | `57419d9f273402e7cb9ad5c10e7cf26d50f4a4b0` | OPI-SEMIHOSTING-STRING-NEAR-UNREADABLE | — | a zero-terminated semihosting string that ends close to memory the probe cannot read is read in bytes, then words, up to the zero |
 | 34 | `5802bb4361e3c545cd2fe2ae0a6376352568425d` | OPI-ERASE-KEEP-CORE-CATCH | — | the reset catch an erase that keeps the core sets for its run is no longer recorded, so a later reset does not turn it on again |
-| 35 | `d1951cb729f335be8f22a22e35beafb4358fe36d` | OPI-ERASE-KEEP-CORE-WATCHPOINT-MATCHES | — | an erase that kept the core puts the matched watchpoints back with the halt reason (fork tip) |
+| 35 | `d1951cb729f335be8f22a22e35beafb4358fe36d` | OPI-ERASE-KEEP-CORE-WATCHPOINT-MATCHES | — | an erase that kept the core puts the matched watchpoints back with the halt reason |
+| 36 | `87e9f9a81eae668b02045d6721e1cda3671e3dfb` | OPI-ELF-SEGMENT-64BIT-ADDRESS | — | an ELF segment keeps its full 64-bit address, and a chunk past the end of the address space is refused (fork tip) |
 
 The table is read by `tools/probe_rs_update.py`: full SHAs only, and every patch
 id must have its section under "Patch inventory". An upstream equivalent is an
 upstream commit carrying the same change; when the update target contains it,
 the updater skips that row as already upstream.
 
-`27677f283…` is an ancestor of the fork tip `d1951cb72…`. The root
+`27677f283…` is an ancestor of the fork tip `87e9f9a81…`. The root
 `Cargo.toml` pins the fork revision; no per-target hashes are kept (removed
 2026-12-01).
 
@@ -735,6 +736,19 @@ No other core file differs for this change; it is additive and defaults to
 | Upstream issue/PR | none |
 | Removal condition | remove with OPI-ERASE-KEEP-CORE |
 | Kind | bug in an OPI fork feature |
+| opi-hub workaround avoided | none |
+
+### OPI-ELF-SEGMENT-64BIT-ADDRESS — an ELF segment keeps its full address
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `87e9f9a8…` |
+| Purpose | The loader cut a segment's physical address to 32 bits, so a segment above 4 GiB went to a low address, which can be flash. The address is kept as 64 bits, so the memory map check sees it and refuses a segment in no region. A chunk that runs past the end of the 64-bit address space is refused too; before, its end wrapped around. |
+| Files | `probe-rs/src/flashing/loader.rs` |
+| Tests | integration tests in `tests/elf_segment_address.rs`: `a_segment_above_4_gib_is_refused_at_its_true_address`, `a_segment_that_ends_at_4_gib_is_staged_at_its_address`, `a_segment_above_4_gib_is_staged_at_its_address`, `a_segment_that_wraps_past_the_end_of_the_address_space_is_refused` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base keeps 64-bit segment addresses |
+| Kind | probe-rs bug (found by OPI): a segment above 4 GiB could be written to low flash |
 | opi-hub workaround avoided | none |
 
 ## Patch history

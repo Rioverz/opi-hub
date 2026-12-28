@@ -1858,7 +1858,9 @@ METHODS: list[tuple] = [
      "halted at the reset vector. An ELF image whose header "
      "(class, encoding, machine) is not one any of the session's core types "
      "runs, or whose Arm build attributes name an architecture the session's "
-     "core cannot run, is refused -32019 before any erase. A session whose status has no flash_step_ms is refused "
+     "core cannot run, is refused -32019 before any erase. On a target "
+     "with a Cortex-A or Cortex-R core, the Arm build attributes and the byte "
+     "order of an ELF are not checked. A session whose status has no flash_step_ms is refused "
      "-32021 (data.code no_flash_step) before the worker is asked. "
      + REQUEST_LIMIT.format("image") + " " + IMAGE_OR_UPLOAD.format("image")
      + " The upload stays after the call, so a resend with "
