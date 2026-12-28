@@ -2,12 +2,10 @@
 use std::ops::Range;
 
 use opi_protocol::TargetStateKnowledge::Known;
-use opi_protocol::{
-    CHIP_ERASE_BY_SECTOR_WARNING, FlashRange, ResetAfterProgram, WorkerErrorCode, WorkerReply,
-};
+use opi_protocol::{FlashRange, ResetAfterProgram, WorkerErrorCode, WorkerReply};
 use opi_worker_runtime::Running;
 use probe_rs::config::Registry;
-use probe_rs::flashing::{EraseOptions, FlashProgress, erase_all_with_options, erase_with_options};
+use probe_rs::flashing::{EraseOptions, FlashProgress, erase_all_reporting, erase_with_options};
 use probe_rs::{CoreStatus, Session};
 use probe_rs_debug::{DebugError, SteppingMode};
 
@@ -19,9 +17,9 @@ use crate::core_state::{
 use crate::failure::{CoreCall, chain_message, classify_call, error, error_text};
 use crate::flash::{
     FullErase, LoadedImage, OutsideMain, ProgramFlags, ProgramImage, RESTORE_NEEDS_SECTOR_ERASE,
-    chunk_warnings, erase_all_kept, erase_kept, erase_range_of, erase_ranges, erases_sectors,
-    erases_whole_chip, image_loader, no_algorithm_refusal, outside_main, program_reply, sectors_of,
-    skips_erase,
+    chip_erase_lines, chunk_warnings, erase_all_kept, erase_kept, erase_range_of, erase_ranges,
+    erases_sectors, host_algorithm_refusal, image_loader, no_algorithm_refusal, outside_main,
+    program_reply, sectors_of, skips_erase,
 };
 use crate::gdb_description::{build_target_description, gdb_memory_map};
 use crate::probe_time::probed;
@@ -96,8 +94,6 @@ pub(crate) fn flash_program(
     // A chip erase clears more than an erase before it did, so it still runs
     if !flags.chip_erase {
         flags.skip_erase = skips_erase(flags.skip_erase, verify, &chunks, erased);
-    } else if !erases_whole_chip(target, session.has_sequence_erase_all(), &chunks) {
-        lines.push(CHIP_ERASE_BY_SECTOR_WARNING.to_owned());
     }
     // probe-rs erases a whole-chip flash before it reads what to keep
     if flags.restore_unwritten && !flags.skip_erase && !erases_sectors(target) {
@@ -117,17 +113,24 @@ pub(crate) fn flash_program(
     let written = loader.data().map(|(_, bytes)| bytes.len() as u64).sum();
     // Reset after finished program (run as cargo flash, halt for GDB)
     // Failure or verify mismatch leaves core as is (wrong bytes never run)
-    let mut reply = match probed(|| loader.commit(session, options)) {
+    let (committed, effects) = probed(|| loader.commit_reporting(session, options));
+    let mut reply = match committed {
         Ok(()) => reset_after_program(
             session,
             reset,
             rtt_block,
             last,
             previous,
-            program_reply(Ok(()), verify, written, rtt_block),
+            program_reply(Ok(()), &effects, verify, written, rtt_block),
         ),
-        failed => program_reply(failed, verify, written, None),
+        failed => program_reply(failed, &effects, verify, written, None),
     };
+    // Chip erase lines say what probe-rs reports the download did
+    lines.extend(chip_erase_lines(
+        flags.chip_erase,
+        &effects,
+        session.target(),
+    ));
     attach_chunk_warnings(&mut reply, lines);
     reply
 }
@@ -153,6 +156,9 @@ pub(crate) fn flash_erase(
     if let Some(refused) = no_algorithm_refusal(session.target(), &ranges, code, user_file) {
         return refused;
     }
+    if let Some(refused) = host_algorithm_refusal(session.target(), &ranges) {
+        return refused;
+    }
     // Safe point before erase starts (as for program)
     if let Some(stopped) = running.safe_point() {
         return stopped;
@@ -169,7 +175,7 @@ pub(crate) fn flash_erase_all(
     user_file: bool,
 ) -> WorkerReply {
     let target = session.target().clone();
-    let erase = FullErase::of(&target, session.has_sequence_erase_all());
+    let erase = FullErase::of(&target);
     if let Some(refused) = erase.refusal(user_file) {
         return refused;
     }
@@ -180,7 +186,7 @@ pub(crate) fn flash_erase_all(
     erase_all_kept(
         &erase,
         |report| send(running, report),
-        |progress, options| probed(|| erase_all_with_options(session, progress, options)),
+        |progress, options| probed(|| erase_all_reporting(session, progress, options)),
     )
 }
 
@@ -226,6 +232,9 @@ pub(crate) fn flash_erase_range(
     let ranges = std::slice::from_ref(&range);
     let code = WorkerErrorCode::FlashEraseFailed;
     if let Some(refused) = no_algorithm_refusal(session.target(), ranges, code, user_file) {
+        return refused;
+    }
+    if let Some(refused) = host_algorithm_refusal(session.target(), ranges) {
         return refused;
     }
     // Safe point before erase starts (as for program)

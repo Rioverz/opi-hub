@@ -10,6 +10,7 @@ use crate::flash::{read_memory, write_memory};
 use crate::loss_classification_tests::{
     STLINK_OTHER_STATUS, stlink, stlink_fault_probes, wrapped as probe_levels,
 };
+use crate::test_support::flash_touched;
 use opi_protocol::{AccessWidth, FlashOutcome, TargetStateKnowledge, WorkerErrorCode, WorkerReply};
 use probe_rs::MemoryInterface;
 use probe_rs::architecture::arm::ap::AccessPortError;
@@ -30,13 +31,20 @@ fn a_commit_whose_readback_differs_answers_verify_failed() {
         warnings: Vec::new(),
     };
     assert_eq!(
-        program_reply(Err(probe_rs::flashing::FlashError::Verify), true, 16, None),
+        program_reply(
+            Err(probe_rs::flashing::FlashError::Verify),
+            &flash_touched(),
+            true,
+            16,
+            None
+        ),
         result(FlashOutcome::VerifyFailed, 16)
     );
     match program_reply(
         Err(probe_rs::flashing::FlashError::Core(
             probe_rs::Error::Timeout,
         )),
+        &flash_touched(),
         true,
         16,
         None,
@@ -52,12 +60,58 @@ fn a_commit_whose_readback_differs_answers_verify_failed() {
         other => panic!("not an error reply: {other:?}"),
     }
     assert_eq!(
-        program_reply(Ok(()), true, 16, None),
+        program_reply(Ok(()), &flash_touched(), true, 16, None),
         result(FlashOutcome::Verified, 16)
     );
     assert_eq!(
-        program_reply(Ok(()), false, 16, None),
+        program_reply(Ok(()), &flash_touched(), false, 16, None),
         result(FlashOutcome::Programmed, 16)
+    );
+}
+
+// A program that failed before probe-rs started any step that may
+// change flash says so, flash_unchanged true, core still uncertain
+#[test]
+fn a_program_that_failed_before_any_flash_step_says_nothing_was_written() {
+    let failure = || probe_rs::flashing::FlashError::PageWrite {
+        page_address: 0x0800_0400,
+        source: "the flash algorithm returned 1".into(),
+    };
+    assert_eq!(
+        program_reply(
+            Err(failure()),
+            &probe_rs::flashing::TargetEffects::default(),
+            true,
+            16,
+            None
+        ),
+        WorkerReply::Error {
+            code: WorkerErrorCode::FlashFailed,
+            message: format!(
+                "{}; nothing was written to flash",
+                chain_message(&failure())
+            ),
+            target_state_uncertain: TargetStateKnowledge::Uncertain,
+            flash_unchanged: true,
+        }
+    );
+}
+
+// A program that may have written answers today's error, no mark
+#[test]
+fn a_program_that_may_have_written_answers_flash_failed_without_flash_unchanged() {
+    let failure = || probe_rs::flashing::FlashError::PageWrite {
+        page_address: 0x0800_0400,
+        source: "the flash algorithm returned 1".into(),
+    };
+    assert_eq!(
+        program_reply(Err(failure()), &flash_touched(), true, 16, None),
+        WorkerReply::Error {
+            code: WorkerErrorCode::FlashFailed,
+            message: chain_message(&failure()),
+            target_state_uncertain: TargetStateKnowledge::Uncertain,
+            flash_unchanged: false,
+        }
     );
 }
 
@@ -77,6 +131,7 @@ fn a_flash_failure_message_names_its_page_address() {
             code,
             message,
             target_state_uncertain,
+            ..
         } => {
             assert_eq!(code, WorkerErrorCode::FlashFailed);
             assert!(message.contains("0x08000400"), "{message}");
@@ -852,6 +907,7 @@ fn a_chip_probe_rs_reports_locked_fails_attach_target_locked() {
             code,
             message,
             target_state_uncertain,
+            ..
         } = attach_failure(&failure)
         else {
             panic!("{failure:?}");
@@ -879,6 +935,7 @@ fn an_attach_failure_that_is_not_a_lock_keeps_target_attach_failed_and_its_chain
                 code: WorkerErrorCode::TargetAttachFailed,
                 message: chain_message(&failure),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             },
             "{failure:?}"
         );
@@ -902,6 +959,7 @@ fn a_failed_auto_selection_is_target_not_detected_and_other_attach_failures_keep
                 code: WorkerErrorCode::TargetNotDetected,
                 message: chain_message(&failure),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             },
             "{failure:?}"
         );
@@ -923,6 +981,7 @@ fn a_failed_auto_selection_is_target_not_detected_and_other_attach_failures_keep
             code: WorkerErrorCode::TargetAttachFailed,
             message: chain_message(&named),
             target_state_uncertain: TargetStateKnowledge::Known,
+            flash_unchanged: false,
         }
     );
 }
@@ -985,6 +1044,7 @@ fn an_error_reply_names_every_cause_below_the_failure() {
             code: WorkerErrorCode::ImageStagingFailed,
             message: format!("image staging failed: could not write the staged image: {os_text}"),
             target_state_uncertain: TargetStateKnowledge::Known,
+            flash_unchanged: false,
         }
     );
     // Worker text goes out as given
@@ -998,6 +1058,7 @@ fn an_error_reply_names_every_cause_below_the_failure() {
             code: WorkerErrorCode::NotAttached,
             message: "no target is attached".into(),
             target_state_uncertain: TargetStateKnowledge::Uncertain,
+            flash_unchanged: false,
         }
     );
 }
@@ -1114,6 +1175,7 @@ fn chunk_warnings_go_before_the_reset_halt_line() {
         code: WorkerErrorCode::NotAttached,
         message: "no target is attached".into(),
         target_state_uncertain: TargetStateKnowledge::Uncertain,
+        flash_unchanged: false,
     };
     let mut kept = refused.clone();
     crate::attached::attach_chunk_warnings(&mut kept, vec!["chunk".into()]);
@@ -1363,6 +1425,7 @@ fn a_width_the_access_port_cannot_do_is_refused_before_any_access() {
                 code,
                 message,
                 target_state_uncertain,
+                ..
             } = reply
             else {
                 panic!("{what} {width:?}: not refused: {reply:?}");
@@ -1452,9 +1515,9 @@ fn only_a_finished_program_carries_the_elf_rtt_block() {
         other => panic!("not a flash result: {other:?}"),
     };
     for verify in [true, false] {
-        let finished = program_reply(Ok(()), verify, 16, Some(BLOCK));
+        let finished = program_reply(Ok(()), &flash_touched(), verify, 16, Some(BLOCK));
         assert_eq!(block_of(&finished), Some(BLOCK), "{verify}");
-        assert_eq!(program_reply(Ok(()), verify, 16, None), {
+        assert_eq!(program_reply(Ok(()), &flash_touched(), verify, 16, None), {
             let mut none = finished.clone();
             if let WorkerReply::FlashResult {
                 rtt_control_block, ..
@@ -1471,6 +1534,7 @@ fn only_a_finished_program_carries_the_elf_rtt_block() {
     }
     let mismatch = program_reply(
         Err(probe_rs::flashing::FlashError::Verify),
+        &flash_touched(),
         true,
         16,
         Some(BLOCK),
@@ -1481,6 +1545,7 @@ fn only_a_finished_program_carries_the_elf_rtt_block() {
             Err(probe_rs::flashing::FlashError::Core(
                 probe_rs::Error::Timeout
             )),
+            &flash_touched(),
             true,
             16,
             Some(BLOCK)
@@ -1592,6 +1657,7 @@ fn a_link_loss_after_an_asked_clock_names_the_clock_and_the_next_steps() {
             code,
             message,
             target_state_uncertain,
+            ..
         } = reply
         else {
             panic!("expected Error, got {reply:?}");
@@ -1651,6 +1717,7 @@ fn an_asked_clock_leaves_every_other_attach_answer_as_today() {
             code: WorkerErrorCode::TargetNotDetected,
             message: chain_message(&auto),
             target_state_uncertain: TargetStateKnowledge::Known,
+            flash_unchanged: false,
         }
     );
     let timeout = probe_rs::Error::Probe(DebugProbeError::Timeout);

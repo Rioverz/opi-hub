@@ -1321,7 +1321,7 @@
             ]
           },
           "erase_all_regions": {
-            "description": "flash regions of flash.erase with erase_all, in address order; erasable is false for OTP, which an erase does not clear, for one with several flash algorithms and no single default, for which probe-rs refuses the whole full erase, and for one with no flash algorithm: it is not handed to the erase, but a chip erase of another region may clear it too; its erase_token repeats the list",
+            "description": "flash regions of flash.erase with erase_all, in address order; erasable is false for OTP, which an erase does not clear, for one with several flash algorithms and no single default, for which probe-rs refuses the whole full erase, for one whose flash algorithm runs on the host when the target has no erase sequence (there it speaks of flash.erase only: a program with chip_erase still erases that region), and for one with no flash algorithm: it is not handed to the erase, but a chip erase of another region may clear it too; its erase_token repeats the list",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -1348,6 +1348,11 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "erase_sequence": {
+            "default": false,
+            "description": "true when the target has a debug erase sequence, which flash.erase with erase_all runs and which may clear more than erase_all_regions; flash.program with chip_erase may run a host flash sequence's chip erase instead; absent when false; the erase_token repeats it, and a token without it is refused when the status has it",
+            "type": "boolean"
           },
           "flash_step_ms": {
             "description": "longest silent flash step the worker reported at attach, milliseconds; opi-hub times a flash idle by it plus 2 s, and refuses a flash when absent",
@@ -4370,6 +4375,11 @@
                     },
                     "type": "array"
                   },
+                  "erase_sequence": {
+                    "default": false,
+                    "description": "the status's erase_sequence, with erase_all; refused when missing while the status has it",
+                    "type": "boolean"
+                  },
                   "identity_unverified": {
                     "default": false,
                     "type": "boolean"
@@ -4611,6 +4621,11 @@
                       "type": "object"
                     },
                     "type": "array"
+                  },
+                  "erase_sequence": {
+                    "default": false,
+                    "description": "the status's erase_sequence, with erase_all; refused when missing while the status has it",
+                    "type": "boolean"
                   },
                   "identity_unverified": {
                     "default": false,
@@ -12730,5 +12745,5 @@
       "message": "Internal JSON-RPC error."
     }
   ],
-  "x-worker-ipc-version": 24
+  "x-worker-ipc-version": 25
 }

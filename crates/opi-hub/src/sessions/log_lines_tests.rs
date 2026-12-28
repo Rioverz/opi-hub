@@ -285,6 +285,7 @@ fn the_loss_line_names_the_exchange_and_the_worker_error() {
         code,
         message: LOST.into(),
         target_state_uncertain: TargetStateKnowledge::Uncertain,
+        flash_unchanged: false,
     };
     let errors = [
         (WorkerError::Timeout, "timeout".to_owned()),

@@ -625,6 +625,9 @@ pub enum WorkerReply {
         /// Regions of a full erase, in address order
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         erase_all_regions: Vec<EraseRegion>,
+        /// The target has a debug erase sequence (probe-rs `erase_all` runs it)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        erase_sequence: bool,
         /// Non-alias RAM of core 0 in address order (probe-rs RAM scan)
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ram_regions: Vec<RamRegion>,
@@ -710,6 +713,9 @@ pub enum WorkerReply {
         code: WorkerErrorCode,
         message: String,
         target_state_uncertain: TargetStateKnowledge,
+        /// probe-rs started no step that may change flash (absent: it may have)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flash_unchanged: bool,
     },
     /// Target probe-rs detected and the wire protocol used (session dropped)
     Detected {

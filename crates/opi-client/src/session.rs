@@ -647,7 +647,7 @@ impl<'client> Session<'client> {
     /// Erase every flash region of the target, not only main flash
     ///
     /// Token from `EraseToken::for_full_erase` with the `erase_all_regions`
-    /// of the status the user agreed to
+    /// and `erase_sequence` of the status the user agreed to
     pub async fn erase_all(
         &self,
         erase_token: Option<EraseToken>,

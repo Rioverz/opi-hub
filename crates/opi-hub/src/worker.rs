@@ -371,6 +371,8 @@ pub enum WorkerError {
         code: WorkerErrorCode,
         message: String,
         target_state_uncertain: TargetStateKnowledge,
+        /// The worker says the command changed no flash (old worker: false)
+        flash_unchanged: bool,
     },
     /// Worker opened another probe than selected (hub-made code)
     #[error("worker returned probe_mismatch: {message}")]
@@ -1350,10 +1352,12 @@ fn reply_result(reply: ReplyEnvelope, memory: MemoryKind) -> Result<WorkerReply,
             code,
             message,
             target_state_uncertain,
+            flash_unchanged,
         } => Err(WorkerError::Typed {
             code,
             message: bounded_refusal(message),
             target_state_uncertain,
+            flash_unchanged,
         }),
         WorkerReply::ReadFault { .. } => Err(WorkerError::Malformed(
             "read_fault reply to a command that reads no memory".into(),

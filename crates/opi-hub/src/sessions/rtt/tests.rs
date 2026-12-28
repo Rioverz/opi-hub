@@ -762,6 +762,7 @@ fn refusal(code: opi_protocol::WorkerErrorCode, message: &str) -> WorkerError {
         code,
         message: message.into(),
         target_state_uncertain: opi_protocol::TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }
 }
 
@@ -1053,6 +1054,7 @@ fn a_corrupt_answer_keeps_the_target_state_its_step_reported() {
         code: opi_protocol::WorkerErrorCode::RttCorrupted,
         message,
         target_state_uncertain: opi_protocol::TargetStateKnowledge::Uncertain,
+        flash_unchanged: false,
     };
     let mut session = ram_subscribe();
     step_answered(&mut session, start, edge, Err(uncertain("bad id".into())));

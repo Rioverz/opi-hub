@@ -477,6 +477,7 @@ fn no_flash_step() -> WorkerReply {
         code: WorkerErrorCode::UnsupportedOperation,
         message: "no flash step reported; flash refused".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }
 }
 
@@ -890,6 +891,7 @@ pub fn version_refusal(header: EnvelopeHeader) -> ReplyEnvelope {
                 header.version
             ),
             target_state_uncertain: TargetStateKnowledge::Known,
+            flash_unchanged: false,
         },
     }
 }

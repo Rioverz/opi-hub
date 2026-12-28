@@ -1052,12 +1052,13 @@ impl<W: SessionWorker> SessionHub<W> {
             }
         };
         // Match erase token to target, region, range and unverified identity,
-        // and for a full or chip erase to the region list of this session
+        // and for a full or chip erase to the region list and sequence flag
         let erase_token = grant.and_then(|grant| grant.erase_token.as_ref());
         let full = || {
             let facts = runtime.facts.as_ref();
             let regions = facts.map_or_else(Vec::new, |facts| facts.erase_all_regions.clone());
-            EraseToken::for_full_erase(target, regions)
+            let sequence = facts.is_some_and(|facts| facts.erase_sequence);
+            EraseToken::for_full_erase(target, regions, sequence)
         };
         let expected = match command {
             command if command.erases_chip() => Some(full()),

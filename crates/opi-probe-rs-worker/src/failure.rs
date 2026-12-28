@@ -507,7 +507,7 @@ fn cut_to(message: String, max_chars: usize) -> String {
     }
     let mut cut: String = message
         .chars()
-        .take(max_chars - MESSAGE_CUT_MARK.len())
+        .take(max_chars.saturating_sub(MESSAGE_CUT_MARK.len()))
         .collect();
     cut.push_str(MESSAGE_CUT_MARK);
     cut
@@ -703,6 +703,21 @@ pub(crate) fn error_or_loss_after(
     error_text(code, message, target_state_uncertain)
 }
 
+/// Error reply as `error_or_loss`, worker text after the chain
+///
+/// The chain is cut first, so the text after is kept whole
+pub(crate) fn error_or_loss_then(
+    code: WorkerErrorCode,
+    failure: &(dyn std::error::Error + 'static),
+    after: &str,
+    target_state_uncertain: TargetStateKnowledge,
+) -> WorkerReply {
+    let code = chain_loss(failure, LossTimeouts::Skip).unwrap_or(code);
+    let room = MESSAGE_MAX_CHARS.saturating_sub(after.chars().count());
+    let message = format!("{}{after}", cut_to(chain_text(failure), room));
+    error_text(code, message, target_state_uncertain)
+}
+
 /// Failed probe clock reply, the request ahead of the cause chain
 ///
 /// A USB failure on the way is a probe fault, as any probe error
@@ -730,5 +745,6 @@ pub(crate) fn error_text(
         code,
         message: message.to_string(),
         target_state_uncertain,
+        flash_unchanged: false,
     }
 }

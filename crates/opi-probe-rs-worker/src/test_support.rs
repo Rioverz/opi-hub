@@ -42,9 +42,20 @@ pub(crate) fn refusal(reply: WorkerReply) -> (WorkerErrorCode, TargetStateKnowle
             code,
             message,
             target_state_uncertain,
+            ..
         } => (code, target_state_uncertain, message),
         other => panic!("not an error reply: {other:?}"),
     }
+}
+
+// probe-rs report of a program that may have changed flash (the reply before the report)
+#[cfg(test)]
+pub(crate) fn flash_touched() -> probe_rs::flashing::TargetEffects {
+    let mut core = probe_rs::flashing::CoreEffects::default();
+    core.flash_change_possible = true;
+    let mut effects = probe_rs::flashing::TargetEffects::default();
+    effects.cores.push(core);
+    effects
 }
 
 // One of each worker command (protocol order, FlashEraseRange last)

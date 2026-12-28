@@ -1,6 +1,7 @@
 //! Flash algorithm of a region: probe-rs chooses it, or none is used
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use opi_protocol::TargetStateKnowledge::{Known, Uncertain};
 use opi_protocol::{ERASE_ALL_SKIPPED_WARNING, ERASE_ALL_WARNING, WorkerCapabilities};
@@ -18,8 +19,9 @@ use probe_rs::probe::fake_probe::FakeProbe;
 use probe_rs::{Permissions, Target};
 
 use crate::adapter::{Opened, ProbeRsAdapter};
+use crate::chip_erase_tests::{algorithm_at, erase_report};
 use crate::families::TargetRegistry;
-use crate::flash::{FullErase, erase_all_kept, no_algorithm_refusal};
+use crate::flash::{FullErase, erase_all_kept, host_algorithm_refusal, no_algorithm_refusal};
 use crate::flash::{chip_erase_step, erase_all_regions, has_flash_algorithm, sectors_of};
 use crate::test_support::refusal;
 
@@ -33,7 +35,7 @@ const ADVICE: &str = " Mark one of them `default: true` in your target file.";
 
 // Debug sequence of a target that erases its whole chip by itself
 #[derive(Debug)]
-struct OwnErase;
+pub(crate) struct OwnErase;
 
 impl DebugEraseSequence for OwnErase {}
 
@@ -43,7 +45,7 @@ impl ArmDebugSequence for OwnErase {
     }
 }
 
-fn built_in(chip: &str) -> Target {
+pub(crate) fn built_in(chip: &str) -> Target {
     TargetRegistry::default().get(chip).unwrap()
 }
 
@@ -58,7 +60,7 @@ fn boot_flash(target: &Target) -> Vec<NvmRegion> {
 }
 
 // F072 with a second boot bank (the fake probe cannot attach an H743)
-fn two_banks() -> Target {
+pub(crate) fn two_banks() -> Target {
     let mut target = built_in(F072);
     let mut second = boot_flash(&target).remove(0);
     second.name = Some("BANK_2".into());
@@ -69,7 +71,7 @@ fn two_banks() -> Target {
 
 // Target with its own main flash algorithm once per entry over each boot
 // region in turn, the entry says whether it is marked default
-fn with_algorithms(mut target: Target, regions: &[&[bool]]) -> Target {
+pub(crate) fn with_algorithms(mut target: Target, regions: &[&[bool]]) -> Target {
     let boot = boot_flash(&target);
     assert_eq!(boot.len(), regions.len());
     let covers = |algorithm: &RawFlashAlgorithm| {
@@ -91,7 +93,7 @@ fn with_algorithms(mut target: Target, regions: &[&[bool]]) -> Target {
     target
 }
 
-fn attached(target: Target, registry: TargetRegistry) -> ProbeRsAdapter {
+pub(crate) fn attached(target: Target, registry: TargetRegistry) -> ProbeRsAdapter {
     let probe = FakeProbe::with_mocked_core().into_probe();
     ProbeRsAdapter {
         session: Some(probe.attach(target, Permissions::default()).unwrap()),
@@ -187,12 +189,136 @@ fn a_full_erase_is_refused_whole_only_for_several_algorithms() {
     }
     let target = with_algorithms(two_banks(), &[&[false], &[]]);
     assert_eq!(erasable(&target), [true, false]);
-    // The fake probe fails the erase it was handed, of the first bank only
+    // Not refused: the fake probe fails to load the algorithm of the first bank
     let (code, _, message) =
         refusal(attached(target, TargetRegistry::default()).execute(erase(true, None)));
     assert_eq!(code, WorkerErrorCode::FlashEraseFailed, "{message}");
-    let tried = format!("done nothing; failed in {BANK_1}");
-    assert!(message.contains(&tried), "{message}");
+    let tried = "full erase failed before its first erase; nothing was erased";
+    assert!(message.contains(tried), "{message}");
+}
+
+// The last algorithm of the target runs on the host: no code for the core
+fn on_the_host(mut target: Target) -> Target {
+    target
+        .flash_algorithms
+        .last_mut()
+        .unwrap()
+        .instructions
+        .clear();
+    target
+}
+
+fn host_text(place: &str) -> String {
+    format!(
+        "Erase is not supported for {place}: its flash algorithm runs on the host and has no erase routine to load. Nothing was erased."
+    )
+}
+
+// Main, range, GDB and full erase by a host algorithm: refused before the core
+// is read. The full erase is not, where the chip erases by its own sequence
+#[test]
+fn an_erase_by_a_host_algorithm_is_refused_before_the_core_is_read() {
+    let range = FlashRange {
+        start: 0x0800_0900,
+        end: 0x0800_0A00,
+    };
+    let gdb = WorkerCommand::FlashEraseRange {
+        address: range.start,
+        length: range.end - range.start,
+    };
+    let host = on_the_host(with_algorithms(built_in(F072), &[&[false]]));
+    let mut own_erase = host.clone();
+    own_erase.debug_sequence = DebugSequence::Arm(Arc::new(OwnErase));
+    let refused = (
+        WorkerErrorCode::UnsupportedOperation,
+        Known,
+        host_text(BANK_1),
+    );
+    for (target, has) in [(host, false), (own_erase, true)] {
+        assert_eq!(erasable(&target), [has]);
+        let (probe, core) = FakeProbe::with_mocked_core_observable();
+        let session = probe.into_probe().attach(target, Permissions::default());
+        let mut adapter = ProbeRsAdapter {
+            session: Some(session.unwrap()),
+            ..Default::default()
+        };
+        // Stays set until the first read of the core's status
+        core.fail_status_read.store(true, Ordering::Relaxed);
+        for command in [erase(false, None), erase(false, Some(range)), gdb.clone()] {
+            let sent = format!("{command:?}");
+            assert_eq!(refusal(adapter.execute(command)), refused, "{sent}");
+        }
+        let full = refusal(adapter.execute(erase(true, None)));
+        assert_eq!(full == refused, !has, "{full:?}");
+        // The own sequence was called: its error, it erases nothing
+        assert_eq!(full.2.contains("erase_all"), has, "{full:?}");
+        assert!(core.fail_status_read.load(Ordering::Relaxed), "{has}");
+    }
+}
+
+// Only the second bank has a host algorithm: an erase is refused when it meets
+// that bank, and names it
+#[test]
+fn only_an_erase_that_meets_the_region_of_a_host_algorithm_is_refused() {
+    let target = on_the_host(with_algorithms(two_banks(), &[&[false], &[false]]));
+    assert_eq!(erasable(&target), [true, false]);
+    let mut adapter = attached(target, TargetRegistry::default());
+    let first = FlashRange {
+        start: 0x0800_0000,
+        end: 0x0800_0800,
+    };
+    for (command, met) in [
+        (erase(false, None), true),
+        (erase(true, None), true),
+        (erase(false, Some(first)), false),
+    ] {
+        let sent = format!("{command:?}");
+        let (code, _, message) = refusal(adapter.execute(command));
+        let expected = host_text("0x08100000..0x08120000 (BANK_2)");
+        assert_eq!(message == expected, met, "{sent}: {message}");
+        let unsupported = code == WorkerErrorCode::UnsupportedOperation;
+        assert_eq!(unsupported, met, "{sent}: {message}");
+    }
+}
+
+// Built-in chips with a host algorithm: the second erases its whole chip by its
+// own sequence, so only its main and range erases are refused
+#[test]
+fn the_built_in_chips_with_a_host_algorithm_refuse_its_erase() {
+    for (chip, main, place, sequence) in [
+        (
+            "GD32H737VG",
+            0x0800_0000..0x0810_0000,
+            "0x08000000..0x08100000 (IROM1)",
+            false,
+        ),
+        ("CC2340R5", 0..0x8_0000, "0x00000000..0x00080000", true),
+    ] {
+        let target = built_in(chip);
+        let listed = erasable(&target);
+        assert!(!listed.is_empty(), "{chip}");
+        assert!(listed.iter().all(|shown| *shown == sequence), "{chip}");
+        let refused = (
+            WorkerErrorCode::UnsupportedOperation,
+            Known,
+            host_text(place),
+        );
+        for range in [main.clone(), main.start + 0x900..main.start + 0xA00] {
+            let reply = host_algorithm_refusal(&target, &[range]);
+            assert_eq!(refusal(reply.unwrap()), refused, "{chip}");
+        }
+        let full = FullErase::of(&target).refusal(false).map(refusal);
+        assert_eq!(full, (!sequence).then_some(refused), "{chip}");
+    }
+    // The main flash has an algorithm for the core, the region behind it a host
+    // one: neither its main nor its range erase is refused
+    let target = built_in("CC2745R10Q1");
+    let code = WorkerErrorCode::FlashEraseFailed;
+    for range in [0..0xE_8000, 0x900..0xA00] {
+        let ranges = [range];
+        assert_eq!(host_algorithm_refusal(&target, &ranges), None);
+        assert_eq!(no_algorithm_refusal(&target, &ranges, code, false), None);
+    }
 }
 
 // A range that starts where a region with no algorithm ends is past it:
@@ -220,8 +346,9 @@ fn a_range_starting_at_the_end_of_a_region_is_not_in_that_region() {
 #[test]
 fn a_full_erase_names_the_region_it_did_not_hand_to_the_erase() {
     let target = with_algorithms(two_banks(), &[&[false], &[]]);
-    let full = FullErase::of(&target, false);
-    let reply = erase_all_kept(&full, |_| {}, |_, _| Ok(()));
+    let full = FullErase::of(&target);
+    let effects = erase_report(false, &[algorithm_at(&target, 0x0800_0000)]);
+    let reply = erase_all_kept(&full, |_| {}, |_, _| (Ok(()), effects.clone()));
     assert_eq!(
         reply,
         WorkerReply::erased(vec![
@@ -377,6 +504,27 @@ fn an_attach_reply_carries_whether_the_chip_can_be_flashed() {
         assert!(told.debug && !told.trace, "{chip}: {told:?}");
         assert_eq!(told.flash, flash, "{chip}");
         assert_eq!(flash_step_ms.is_some(), flash, "{chip}");
+    }
+}
+
+// Attach reply says whether a full erase runs the chip's own erase sequence:
+// two chips of one vendor, only the first has one
+#[test]
+fn an_attach_reply_carries_whether_the_chip_erases_by_its_own_sequence() {
+    for (chip, own) in [
+        ("EFR32MG24A010F768IM40", true),
+        ("EFR32MG22C224F512IM40", false),
+    ] {
+        let opened = Opened {
+            probe: FakeProbe::with_mocked_core().into_probe(),
+            serial: None,
+            before: Some(WireProtocol::Swd),
+        };
+        let reply = ProbeRsAdapter::default().attach_opened(Some(chip), opened, None, false, None);
+        let WorkerReply::Attached { erase_sequence, .. } = reply else {
+            panic!("{chip}: {reply:?}")
+        };
+        assert_eq!(erase_sequence, own, "{chip}");
     }
 }
 

@@ -136,6 +136,10 @@ pub struct WorkerScript {
     no_flash_step: Mutex<bool>,
     // Chip erase step and full erase regions an attach reports
     chip_erase: Mutex<(Option<u32>, Vec<EraseRegion>)>,
+    // Attach says the target has a debug erase sequence
+    erase_sequence: Mutex<bool>,
+    // Program failure (None: the program reply as set)
+    program_error: Mutex<Option<WorkerError>>,
     // Probe clock a no-ask attach reports (None reports none)
     speed_khz: Mutex<Option<u32>>,
     // Probe clock of the last attached reply (the deadlines follow it)
@@ -258,6 +262,7 @@ impl ScriptedRam {
                 code: WorkerErrorCode::RttAmbiguous,
                 message: "scripted target has more than one control block".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             }),
         }
     }
@@ -268,6 +273,7 @@ fn rtt_not_found() -> WorkerError {
         code: WorkerErrorCode::RttNotFound,
         message: "scripted target has no control block".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }
 }
 
@@ -321,12 +327,23 @@ impl WorkerScript {
                 code: WorkerErrorCode::TargetNotDetected,
                 message: "no scripted detection".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             })
     }
 
     // Flash step an attach reports
     fn flash_step(&self) -> Option<u32> {
         (!*self.no_flash_step.lock().unwrap()).then_some(DEFAULT_FLASH_STEP_MS)
+    }
+
+    /// Attach says the target has a debug erase sequence
+    pub fn set_erase_sequence(&self, on: bool) {
+        *self.erase_sequence.lock().unwrap() = on;
+    }
+
+    /// Every program fails with this error (None: the program reply)
+    pub fn set_program_error(&self, error: Option<WorkerError>) {
+        *self.program_error.lock().unwrap() = error;
     }
 
     // Chip erase step and full erase regions an attach reports
@@ -537,6 +554,11 @@ impl WorkerScript {
 
     // Scripted failure (loss first, then refusal with target known)
     fn fails(&self, command: &WorkerCommand) -> Option<WorkerError> {
+        if matches!(command, WorkerCommand::FlashProgram { .. })
+            && let Some(error) = self.program_error.lock().unwrap().clone()
+        {
+            return Some(error);
+        }
         if matches!(command, WorkerCommand::Attach { .. })
             && let Some(code) = self.attach_failure()
         {
@@ -544,6 +566,7 @@ impl WorkerScript {
                 code,
                 message: "scripted failed attach".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             });
         }
         if let Some(code) = self.loses(command) {
@@ -551,12 +574,14 @@ impl WorkerScript {
                 code,
                 message: "scripted lost command".into(),
                 target_state_uncertain: TargetStateKnowledge::Uncertain,
+                flash_unchanged: false,
             });
         }
         self.refuses(command).then(|| WorkerError::Typed {
             code: WorkerErrorCode::AccessFault,
             message: "scripted target refusal".into(),
             target_state_uncertain: TargetStateKnowledge::Known,
+            flash_unchanged: false,
         })
     }
 
@@ -712,6 +737,7 @@ impl ScriptedWorker {
             flash_step_ms: self.script.flash_step(),
             chip_erase_step_ms,
             erase_all_regions,
+            erase_sequence: *self.script.erase_sequence.lock().unwrap(),
             ram_regions: self.script.ram_regions(),
             // Asked clock echoed (as CMSIS-DAP reports it), else scripted clock
             speed_khz: speed_khz.or(*self.script.speed_khz.lock().unwrap()),
@@ -791,6 +817,7 @@ impl ScriptedWorker {
                 code: WorkerErrorCode::ProbeSelectionRequired,
                 message: "scripted attach failure".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             }),
             ScriptedAttach::Reports(set) => {
                 let mut reply = attached(self.probe_serial.clone());
@@ -803,6 +830,7 @@ impl ScriptedWorker {
                 code: WorkerErrorCode::UnsupportedSpeed,
                 message: "scripted speed refusal".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             }),
             ScriptedAttach::CoreMismatch => {
                 let mut reply = attached(self.probe_serial.clone());
@@ -844,6 +872,7 @@ impl ScriptedWorker {
             code: WorkerErrorCode::TransportSelectFailed,
             message: format!("The probe does not support the {form} protocol."),
             target_state_uncertain: TargetStateKnowledge::Known,
+            flash_unchanged: false,
         })
     }
 }
@@ -982,6 +1011,7 @@ fn debug_info_loaded(elf_path: &str) -> Result<WorkerReply, WorkerError> {
             code: WorkerErrorCode::ImageStagingFailed,
             message: format!("debug info file not read: {error}"),
             target_state_uncertain: TargetStateKnowledge::Known,
+            flash_unchanged: false,
         }),
     }
 }
@@ -994,6 +1024,7 @@ fn scripted_stack_trace(loaded: bool, max_frames: u32) -> Result<WorkerReply, Wo
             code: WorkerErrorCode::NoDebugInfo,
             message: "no debug info loaded, load debug info first".into(),
             target_state_uncertain: TargetStateKnowledge::Known,
+            flash_unchanged: false,
         });
     }
     let frames = vec![opi_protocol::StackFrameInfo {

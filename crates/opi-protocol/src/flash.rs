@@ -104,6 +104,9 @@ pub struct EraseToken {
     /// Regions of a full erase as status lists them (none for any other)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub erase_all: Option<Vec<EraseRegion>>,
+    /// Status `erase_sequence` of a full or chip erase, as the user saw it
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub erase_sequence: bool,
 }
 
 impl EraseToken {
@@ -117,6 +120,7 @@ impl EraseToken {
             identity_unverified: target.identity_unverified(),
             range: None,
             erase_all: None,
+            erase_sequence: false,
         }
     }
 
@@ -131,9 +135,15 @@ impl EraseToken {
     /// Token for a full erase of this session target, or a chip erase
     ///
     ///   regions: `erase_all_regions` of the status, as the user saw them
-    pub fn for_full_erase(target: &TargetIdentity, regions: Vec<EraseRegion>) -> Self {
+    ///   `erase_sequence`: the status's `erase_sequence`
+    pub fn for_full_erase(
+        target: &TargetIdentity,
+        regions: Vec<EraseRegion>,
+        erase_sequence: bool,
+    ) -> Self {
         Self {
             erase_all: Some(regions),
+            erase_sequence,
             ..Self::for_target(target, FlashRegion::Main)
         }
     }
@@ -191,8 +201,8 @@ pub const ERASE_ALL_OTP_WARNING: &str = "one-time programmable, an erase does no
 pub const ERASE_ALL_SKIPPED_WARNING: &str = "not handed to the erase, no flash algorithm";
 
 /// Warning of a full erase run by the erase sequence of the target
-pub const ERASE_ALL_SEQUENCE_WARNING: &str = "the target's own erase sequence did the erase: it may clear \
-    flash not listed, or leave a listed region as it was";
+pub const ERASE_ALL_SEQUENCE_WARNING: &str = "the target's own erase sequence ran in place of the flash \
+    algorithms: it may clear flash not listed, or leave a listed region as it was";
 
 /// Warning of a program whose chip erase ran sector by sector
 pub const CHIP_ERASE_BY_SECTOR_WARNING: &str = "this target has no chip erase for this image: only the \

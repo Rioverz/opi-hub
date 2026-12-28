@@ -11,6 +11,7 @@ use crate::failure::{
     attach_failure, chain_message, classify, classify_call,
 };
 use crate::flash::{erased_reply, load_refusal, program_reply};
+use crate::test_support::flash_touched;
 use opi_protocol::{FlashOutcome, WorkerReply};
 use probe_rs::architecture::arm::ap::AccessPortError;
 use probe_rs::architecture::arm::dp::DebugPortError;
@@ -62,6 +63,7 @@ fn reply(reply: WorkerReply) -> (&'static str, bool, String) {
             code,
             message,
             target_state_uncertain,
+            ..
         } => (
             code.as_str(),
             target_state_uncertain.is_uncertain(),
@@ -584,13 +586,19 @@ fn assert_chain(message: &str, failure: &(dyn std::error::Error + 'static)) {
 fn a_program_failure_answers_its_probe_fault_or_loss_else_flash_failed() {
     for (cause, failure) in flash_failures() {
         let message_of = chain_message(&failure);
-        let (code, uncertain, message) = reply(program_reply(Err(failure), true, 16, None));
+        let (code, uncertain, message) = reply(program_reply(
+            Err(failure),
+            &flash_touched(),
+            true,
+            16,
+            None,
+        ));
         assert_eq!(code, expected(cause, "flash_failed"), "{message}");
         assert!(uncertain, "{message}");
         assert_eq!(message, message_of);
     }
     assert_eq!(
-        program_reply(Err(FlashError::Verify), true, 16, None),
+        program_reply(Err(FlashError::Verify), &flash_touched(), true, 16, None),
         WorkerReply::FlashResult {
             bytes_written: 16,
             outcome: FlashOutcome::VerifyFailed,

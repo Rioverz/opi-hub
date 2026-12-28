@@ -60,6 +60,7 @@ pub(crate) fn scripted_error(code: WorkerErrorCode) -> WorkerReply {
         code,
         message: format!("scripted {}", code.as_str()),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }
 }
 
@@ -75,6 +76,7 @@ fn cjtag_refused(asked: Option<TargetTransport>) -> Option<WorkerReply> {
         code: WorkerErrorCode::TransportSelectFailed,
         message: format!("The probe does not support the {form} protocol."),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     })
 }
 
@@ -148,6 +150,7 @@ impl ScriptedAdapter {
                     code: WorkerErrorCode::InvalidWorkerState,
                     message: "scripted unexpected_command".into(),
                     target_state_uncertain: TargetStateKnowledge::Known,
+                    flash_unchanged: false,
                 })
             }
             // Probe refuses every asked clock
@@ -189,12 +192,14 @@ impl ScriptedAdapter {
                 code: WorkerErrorCode::ReadFailed,
                 message: "requested typed failure".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             }),
             Scenario::UncertainOnDetach if matches!(command, WorkerCommand::Detach) => {
                 Some(WorkerReply::Error {
                     code: WorkerErrorCode::TargetOperationFailed,
                     message: "scripted uncertain detach".into(),
                     target_state_uncertain: TargetStateKnowledge::Uncertain,
+                    flash_unchanged: false,
                 })
             }
             Scenario::WrongImageOnProgram
@@ -204,6 +209,7 @@ impl ScriptedAdapter {
                     code: WorkerErrorCode::FlashGateRejected,
                     message: WRONG_IMAGE_DETAIL.into(),
                     target_state_uncertain: TargetStateKnowledge::Known,
+                    flash_unchanged: false,
                 })
             }
             Scenario::UncertainOnFlash | Scenario::UncertainAfterProgress if command.is_flash() => {
@@ -229,6 +235,7 @@ impl ScriptedAdapter {
                     code,
                     message,
                     target_state_uncertain: TargetStateKnowledge::Uncertain,
+                    flash_unchanged: false,
                 })
             }
             // Program readback differs (written, known wrong)
@@ -330,6 +337,7 @@ impl ScriptedAdapter {
                     code: WorkerErrorCode::CoreNotHalted,
                     message: "scripted running core".into(),
                     target_state_uncertain: TargetStateKnowledge::Known,
+                    flash_unchanged: false,
                 })
             }
             // Read faults half way in whole words (no data back)
@@ -373,6 +381,7 @@ impl ScriptedAdapter {
                     code: WorkerErrorCode::CoreNotHalted,
                     message: "scripted register refusal".into(),
                     target_state_uncertain: TargetStateKnowledge::Known,
+                    flash_unchanged: false,
                 })
             }
             Scenario::UncertainOnRead if matches!(command, WorkerCommand::ReadMemory { .. }) => {
@@ -380,6 +389,7 @@ impl ScriptedAdapter {
                     code: WorkerErrorCode::TargetOperationFailed,
                     message: "scripted uncertain outcome".into(),
                     target_state_uncertain: TargetStateKnowledge::Uncertain,
+                    flash_unchanged: false,
                 })
             }
             // Target lost on read, state uncertain
@@ -389,6 +399,7 @@ impl ScriptedAdapter {
                     code: WorkerErrorCode::TargetLost,
                     message: "scripted uncertain loss".into(),
                     target_state_uncertain: TargetStateKnowledge::Uncertain,
+                    flash_unchanged: false,
                 })
             }
             Scenario::Delayed => {
@@ -1227,6 +1238,7 @@ impl ScriptedAdapter {
             flash_step_ms: self.flash_step_ms,
             chip_erase_step_ms: self.flash_step_ms.map(|_| CHIP_ERASE_STEP_MS),
             erase_all_regions: erase_all_regions(),
+            erase_sequence: false,
             ram_regions: vec![SCRIPTED_RAM],
             // Echo asked clock as CMSIS-DAP does, else --report-speed-khz
             speed_khz: speed_khz.or(self.reported_speed_khz),
@@ -1252,6 +1264,7 @@ impl ScriptedAdapter {
                     code: WorkerErrorCode::ImageStagingFailed,
                     message: format!("image file not read: {error}"),
                     target_state_uncertain: TargetStateKnowledge::Known,
+                    flash_unchanged: false,
                 };
             }
         };
@@ -1341,6 +1354,7 @@ impl ScriptedAdapter {
                 code: WorkerErrorCode::ImageStagingFailed,
                 message: format!("debug info file not read: {error}"),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             },
         }
     }
@@ -1498,6 +1512,7 @@ fn target_lost(message: &str) -> WorkerReply {
         code: WorkerErrorCode::TargetLost,
         message: message.into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }
 }
 

@@ -1533,6 +1533,7 @@ fn typed_error_replies_round_trip_and_reject_what_the_contract_does_not_list() {
                 code: WorkerErrorCode::TargetOperationFailed,
                 message: "child exited during program".into(),
                 target_state_uncertain: TargetStateKnowledge::Uncertain,
+                flash_unchanged: false,
             },
         ),
         (
@@ -3994,6 +3995,10 @@ fn one_byte_region() -> crate::EraseRegion {
 // Session results and nested types encode exactly schema properties
 // Session probe encodes exactly the SessionProbe members
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one check per session type, read as a list"
+)]
 fn session_types_encode_the_contracts_properties() {
     let contract = frozen_openrpc();
     let schemas = &contract["components"]["schemas"];
@@ -4005,6 +4010,8 @@ fn session_types_encode_the_contracts_properties() {
     status.flash_step_ms = Some(1);
     status.chip_erase_step_ms = Some(1);
     status.erase_all_regions = vec![one_byte_region()];
+    // The target has a debug erase sequence, absent in detached fixture
+    status.erase_sequence = true;
     // Probe clock, absent in detached fixture
     status.speed_khz = Some(1);
     // Clocked session budgets, absent in detached fixture
@@ -4611,6 +4618,7 @@ fn an_erase_token_for_a_verified_session_writes_no_unverified_member() {
         region: FlashRegion::Main,
         identity_unverified: false,
         range: None,
+        erase_sequence: false,
     };
     assert_eq!(
         serde_json::to_value(&token).unwrap(),
@@ -4635,7 +4643,8 @@ fn an_erase_token_for_a_target_is_unverified_only_for_the_unverified_warning() {
             target: "STM32F072RB".into(),
             region: FlashRegion::Main,
             identity_unverified: false,
-            range: None
+            range: None,
+            erase_sequence: false,
         }
     );
     let unverified = EraseToken::for_target(
@@ -4649,7 +4658,8 @@ fn an_erase_token_for_a_target_is_unverified_only_for_the_unverified_warning() {
             target: "STM32F072RB".into(),
             region: FlashRegion::Option,
             identity_unverified: true,
-            range: None
+            range: None,
+            erase_sequence: false,
         }
     );
     assert_eq!(
@@ -4666,7 +4676,8 @@ fn an_erase_token_for_a_target_is_unverified_only_for_the_unverified_warning() {
             target: "STM32F072RB".into(),
             region: FlashRegion::Main,
             identity_unverified: false,
-            range: None
+            range: None,
+            erase_sequence: false,
         }
     );
 }
@@ -4683,6 +4694,7 @@ fn flash_params_and_debug_and_flash_results_encode_the_contracts_properties() {
         region: FlashRegion::Main,
         identity_unverified: true,
         range: Some(crate::FlashRange { start: 0, end: 1 }),
+        erase_sequence: true,
     };
     assert_eq!(
         encoded_keys(&token),
@@ -7951,6 +7963,34 @@ fn chip_erase_members_are_optional_and_absent_by_default() {
     assert_eq!(read.chip_erase, None);
     assert!(read.erase_token.is_none());
     assert_eq!(serde_json::to_value(&read).unwrap(), old);
+}
+
+// flash_unchanged rides an error reply only when true; an old worker's
+// error without it reads as flash that may have changed
+#[test]
+fn an_error_reply_carries_flash_unchanged_only_when_true() {
+    let old = serde_json::json!({"reply": "error", "code": "flash_failed",
+                                 "message": "m", "target_state_uncertain": true});
+    let read: WorkerReply = serde_json::from_value(old.clone()).unwrap();
+    let WorkerReply::Error {
+        flash_unchanged, ..
+    } = &read
+    else {
+        panic!("not an error reply: {read:?}");
+    };
+    assert!(!flash_unchanged);
+    assert_eq!(serde_json::to_value(&read).unwrap(), old);
+    let mut unchanged = old;
+    unchanged["flash_unchanged"] = true.into();
+    let read: WorkerReply = serde_json::from_value(unchanged.clone()).unwrap();
+    assert!(matches!(
+        read,
+        WorkerReply::Error {
+            flash_unchanged: true,
+            ..
+        }
+    ));
+    assert_eq!(serde_json::to_value(&read).unwrap(), unchanged);
 }
 
 // Only a full erase and a chip erase program are timed by the chip step

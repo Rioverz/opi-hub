@@ -269,6 +269,7 @@ pub(crate) fn command_loss(error: &WorkerError) -> Option<HubLoss> {
             code: *code,
             message: message.clone(),
             target_state_uncertain: *target_state_uncertain,
+            flash_unchanged: false,
         }),
         // Stopped before any write, or cleanly at a stop point (worker kept)
         WorkerError::ProbeMismatch { .. }

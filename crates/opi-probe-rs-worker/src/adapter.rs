@@ -37,7 +37,7 @@ use crate::failure::{
 use crate::families::TargetRegistry;
 use crate::flash::{
     ProgramFlags, ProgramImage, chip_erase_step, erase_all_regions, erase_mark, erase_refusal,
-    has_flash_algorithm, longest_flash_step, read_memory, write_memory,
+    erase_sequence, has_flash_algorithm, longest_flash_step, read_memory, write_memory,
 };
 use crate::pin::probe_rs_version;
 use crate::probe_time::{OPEN_TIME, PROBE_SCOPES, PROBE_TIME, probed};
@@ -594,14 +594,17 @@ impl ProbeRsAdapter {
                     speed_khz,
                     clear_failed.as_ref(),
                 );
+                let chip_sequence = self.session.as_ref().is_some_and(erase_sequence);
                 if let WorkerReply::Attached {
                     core_mismatch,
                     capabilities,
+                    erase_sequence,
                     ..
                 } = &mut reply
                 {
                     *core_mismatch = mismatch;
                     *capabilities = Some(self.capabilities(hardware_breakpoint_count, units));
+                    *erase_sequence = chip_sequence;
                 }
                 reply
             }

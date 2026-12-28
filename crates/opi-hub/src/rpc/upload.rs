@@ -63,6 +63,7 @@ fn staging(error: &std::io::Error) -> UploadRefusal {
         code: WorkerErrorCode::ImageStagingFailed,
         message: format!("upload file not written: {error}"),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     })
 }
 
