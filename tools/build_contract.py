@@ -1727,7 +1727,11 @@ METHODS: list[tuple] = [
      sref("Ack"), MUTATE_ERRS),
     ("debug.run", "Resume the core.", _sess(), sref("Ack"), MUTATE_ERRS),
     ("debug.step", "Single-step.", _sess(), sref("Ack"), MUTATE_ERRS),
-    ("debug.reset", "Reset (run).", _sess(), sref("Ack"), MUTATE_ERRS),
+    ("debug.reset",
+     "Reset. The core normally runs after it. On some chips the reset itself "
+     "leaves it halted, and a breakpoint or a reset catch can halt it; "
+     "`session.status` says which.",
+     _sess(), sref("Ack"), MUTATE_ERRS),
     ("debug.reset_halt", "Reset and halt.",
      _sess({"timeout_ms": HALT_TIMEOUT}), sref("Ack"), MUTATE_ERRS),
 
@@ -2393,7 +2397,8 @@ WORKER_REPLIES = [
          ["initial_state", "resulting_state", "target_state_uncertain"]),
     _rep("shutdown"),
     # Generic success (stop_reason only when core stopped)
-    # watchpoints: matched at a halt or step, in set order (IPC version 24)
+    # watchpoints: matched, in set order (halt and step since IPC version 24,
+    # reset since IPC version 29)
     _rep("ack", {"stop_reason": WORKER_STOP_REASON,
                  "watchpoints": WORKER_MATCHED,
                  # Halt on a semihosting call (since IPC version 28)

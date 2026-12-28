@@ -394,15 +394,15 @@ pub(crate) struct PendingCommand<W> {
     pub(super) cancel_asked: Arc<AtomicBool>,
     // Non-alias NVM flash step from attach (flash idle adds a margin)
     pub(super) flash_step: Option<Duration>,
-    // Watchpoints a halt or step reply says matched
+    // Watchpoints a halt, step or reset reply says matched
     pub(super) acked: Vec<u64>,
     // Console report a halt reply carries
     pub(super) console: Option<SemihostingReport>,
 }
 
 impl<W> PendingCommand<W> {
-    /// Keep the watchpoints a halt or step reply says matched, and the
-    /// console report of a halt
+    /// Keep the watchpoints a halt, step or reset reply says matched, and
+    /// the console report of a halt
     pub(crate) fn keep_acked(&mut self, replied: &Result<WorkerReply, WorkerError>) {
         if let Ok(WorkerReply::Ack {
             watchpoints,

@@ -677,10 +677,7 @@ impl RttSession {
     /// Command ended the handle (a reset clears the last block header)
     pub(super) fn handle_ended(&mut self, command: &WorkerCommand) {
         self.drop_handle();
-        if matches!(
-            command,
-            WorkerCommand::Reset | WorkerCommand::ResetHalt { .. }
-        ) {
+        if resets_core(command) {
             self.halted_gate = HaltedTries::On;
         }
     }

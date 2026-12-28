@@ -3025,7 +3025,7 @@
           "$ref": "#/components/schemas/Ack"
         }
       },
-      "summary": "Reset (run)."
+      "summary": "Reset. The core normally runs after it. On some chips the reset itself leaves it halted, and a breakpoint or a reset catch can halt it; `session.status` says which."
     },
     {
       "errors": [

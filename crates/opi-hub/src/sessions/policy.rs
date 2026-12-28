@@ -7,6 +7,8 @@ use super::*;
 pub(crate) enum ExecutionEffect {
     None,
     Resumes,
+    /// Runs or stays halted, the reply says which (plain reset)
+    Resets,
     Halts,
     /// Core state known only from a status after it (flash)
     ///
@@ -20,7 +22,7 @@ impl ExecutionEffect {
     pub(crate) fn reads_status(self) -> bool {
         match self {
             Self::Read => true,
-            Self::None | Self::Resumes | Self::Halts => false,
+            Self::None | Self::Resumes | Self::Resets | Self::Halts => false,
         }
     }
 }
@@ -86,8 +88,12 @@ pub(crate) fn command_policy(command: &WorkerCommand) -> CommandPolicy {
             owned_change: true,
             ..PLAIN
         },
-        WorkerCommand::Run | WorkerCommand::Reset => CommandPolicy {
+        WorkerCommand::Run => CommandPolicy {
             effect: ExecutionEffect::Resumes,
+            ..PLAIN
+        },
+        WorkerCommand::Reset => CommandPolicy {
+            effect: ExecutionEffect::Resets,
             ..PLAIN
         },
         // Catch-up on halt only: step saves latency, reset halt drops handle
@@ -116,6 +122,14 @@ pub(crate) fn command_policy(command: &WorkerCommand) -> CommandPolicy {
             ..PLAIN
         },
     }
+}
+
+/// Plain reset or reset halt (a program resets too, not named here)
+pub(crate) fn resets_core(command: &WorkerCommand) -> bool {
+    matches!(
+        command,
+        WorkerCommand::Reset | WorkerCommand::ResetHalt { .. }
+    )
 }
 
 pub(crate) fn execution_effect(command: &WorkerCommand) -> ExecutionEffect {

@@ -375,6 +375,7 @@ impl ScriptedAdapter {
             | Scenario::WriteFault
             | Scenario::WriteFaultOnRead
             | Scenario::WrongImageOnProgram
+            | Scenario::ResetCatch
             | Scenario::WatchpointHit
             | Scenario::ZeroMemoryBlocks => {}
         }
@@ -816,6 +817,7 @@ impl WorkerAdapter for ScriptedAdapter {
             | Scenario::WriteFault
             | Scenario::WriteFaultOnRead
             | Scenario::WrongImageOnProgram
+            | Scenario::ResetCatch
             | Scenario::WatchpointHit
             | Scenario::ZeroMemoryBlocks => None,
         }

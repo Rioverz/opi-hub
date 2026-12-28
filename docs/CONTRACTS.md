@@ -536,9 +536,9 @@ Each is a contract fact of 1.0.
   a raw debug engine, OS or platform number. A client maps it through its own table; an event without it, or with a code
   the client does not know, gives no classification.
 - **`watchpoint_address`:** an optional integer on `session.status`, on `session.state_changed` and on the
-  `session.operation` summary of a halt or step. `watchpoint_address` is the address of the watchpoint that stopped the
-  core, when the stop reason is `watchpoint` and the chip says which one matched. If two watchpoints match in one halt,
-  only the first one set is named.
+  `session.operation` summary of a halt, a step or a reset that left the core halted. `watchpoint_address` is the
+  address of the watchpoint that stopped the core, when the stop reason is `watchpoint` and the chip says which one
+  matched. If two watchpoints match in one halt, only the first one set is named.
 - **`SessionId`:**
   - Its Rust representation is private, and its wire form is unchanged.
   - This is internal hardening, not a published-crate compatibility blocker.

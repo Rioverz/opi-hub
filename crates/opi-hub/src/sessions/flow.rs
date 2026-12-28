@@ -833,7 +833,7 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
     // Read status on held slot after flash (nothing runs between)
     // Reply stands regardless (status loss recovered after, as for poll)
     let mut console = pending.console.take();
-    // A halt or step reply names the matched ones, a status read again
+    // Halt, step or reset reply names the matched ones, a status again
     let acked = std::mem::take(&mut pending.acked);
     let mut matched = (!acked.is_empty()).then_some(acked);
     let read_status = pending.reads_status && !expired;

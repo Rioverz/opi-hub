@@ -299,6 +299,8 @@ pub(crate) const DEMCR: u64 = 0xE000_EDFC;
 // TRCENA on v7-M and v8-M, DWTENA on v6-M (local reset clears it there)
 // probe-rs fork armv6m.rs:384, armv7m.rs:325, armv8m.rs:1043
 const DEMCR_DWT_ENABLE: u32 = 1 << 24;
+// VC_CORERESET, halts the core at a reset (same on v6-M, v7-M, v8-M)
+const DEMCR_RESET_CATCH: u32 = 1;
 
 // Reset seen by a DHCSR read, kept until a status reports it
 #[derive(Debug, Default)]
@@ -351,6 +353,14 @@ pub(crate) fn note_core_reset(
 ) -> Result<(), probe_rs::Error> {
     let cortex_m = core.core_type().is_cortex_m();
     note_reset_if(core, cortex_m, latch)
+}
+
+// Whether the reset catch is on (Cortex-M only, others read nothing)
+pub(crate) fn reset_catch_set(
+    memory: &mut impl MemoryInterface,
+    cortex_m: bool,
+) -> Result<bool, probe_rs::Error> {
+    Ok(cortex_m && memory.read_word_32(DEMCR)? & DEMCR_RESET_CATCH != 0)
 }
 
 // Turn breakpoint and DWT units on again after reset, then report it

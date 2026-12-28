@@ -25,8 +25,8 @@ use crate::attached::{
 };
 use crate::core_state::{
     CPUID, ResetLatch, attached_reply, clear_left_watchpoints, core_mismatch, note_core_reset,
-    ram_regions, stop_reason, watch_access, wipe_if_owed, with_core, with_core_read,
-    with_core_reset_halt, with_core_settle, with_core_wait,
+    ram_regions, reset_catch_set, stop_reason, watch_access, wipe_if_owed, with_core,
+    with_core_read, with_core_reset_halt, with_core_settle, with_core_wait,
 };
 use crate::debug_info::{self, LoadedDebugInfo};
 use crate::detach::detach;
@@ -71,6 +71,8 @@ pub(crate) trait ResetCore: RunCore {
     fn reset_and_halt(&mut self, timeout: Duration) -> Result<(), probe_rs::Error>;
     fn halt(&mut self, timeout: Duration) -> Result<(), probe_rs::Error>;
     fn clear_rtt_block(&mut self, block: u64) -> Result<(), probe_rs::Error>;
+    /// Whether a reset stops the core before its first instruction
+    fn catches_reset(&mut self) -> Result<bool, probe_rs::Error>;
 }
 
 impl ResetCore for probe_rs::Core<'_> {
@@ -89,6 +91,11 @@ impl ResetCore for probe_rs::Core<'_> {
     fn clear_rtt_block(&mut self, block: u64) -> Result<(), probe_rs::Error> {
         let target = RttTarget::from(&*self);
         rtt::clear_block(self, &target, block)
+    }
+
+    fn catches_reset(&mut self) -> Result<bool, probe_rs::Error> {
+        let cortex_m = self.core_type().is_cortex_m();
+        reset_catch_set(self, cortex_m)
     }
 }
 
@@ -127,6 +134,26 @@ pub(crate) fn reset(
     core.clear_rtt_block(block)?;
     core.reset()?;
     Ok(WorkerReply::ack(None))
+}
+
+/// Why the core is halted right after a plain reset (None: it runs)
+///
+/// Call the console serves counts as running, next status answers it
+/// A failed status read says nothing, the next status tells
+pub(crate) fn halted_after_reset(
+    core: &mut impl ResetCore,
+    console: &Console,
+) -> Option<StopReason> {
+    let status = core.status().ok()?;
+    if !status.is_halted() || console.answers(status) {
+        return None;
+    }
+    // probe-rs reads a reset catch as an exception, as a caught fault
+    Some(if core.catches_reset().unwrap_or(false) {
+        StopReason::Reset
+    } else {
+        stop_reason(status)
+    })
 }
 
 /// Reset-halt, clear the image block then the last attached one, run
@@ -753,9 +780,22 @@ impl ProbeRsAdapter {
                 self.console.before_run(&mut core)?;
                 step_instruction(&mut core)
             }),
-            // Core runs after plain reset (no stop reason)
             // Fork reset clears DHCSR step state (provenance/probe-rs-fork.md)
-            WorkerCommand::Reset => with_core_settle(session, |mut core| reset(&mut core, block)),
+            WorkerCommand::Reset => with_core_settle(session, |mut core| {
+                let mut reply = reset(&mut core, block)?;
+                if let WorkerReply::Ack {
+                    stop_reason,
+                    watchpoints,
+                    ..
+                } = &mut reply
+                {
+                    *stop_reason = halted_after_reset(&mut core, &self.console);
+                    if stop_reason.is_some() {
+                        *watchpoints = core.matched_hw_watchpoints();
+                    }
+                }
+                Ok(reply)
+            }),
             // Stop reason is reset (probe-rs vector catch reads as exception)
             WorkerCommand::ResetHalt { timeout_ms } => with_core_reset_halt(session, |mut core| {
                 reset_halt(&mut core, Duration::from_millis(timeout_ms), block)

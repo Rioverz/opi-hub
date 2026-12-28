@@ -649,6 +649,7 @@ impl ScriptedAdapter {
             | Scenario::RegisterDrift
             | Scenario::RegisterRefused
             | Scenario::RepeatedProgress
+            | Scenario::ResetCatch
             | Scenario::ResetFailsAfterProgram
             | Scenario::Rtt
             | Scenario::RttFlood
@@ -966,6 +967,9 @@ impl ScriptedAdapter {
                 self.halt(StopReason::Step)
             }
             RunControl::ResetHalt => self.halt(StopReason::Reset),
+            RunControl::Reset if self.scenario == Scenario::ResetCatch => {
+                self.halt(StopReason::Reset)
+            }
             RunControl::Run | RunControl::Reset => {
                 self.halted = None;
                 WorkerReply::ack(None)

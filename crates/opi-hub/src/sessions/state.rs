@@ -126,10 +126,16 @@ impl CoreExecution {
 /// Execution set by a successful reply (None when command leaves it)
 ///
 /// Halt reply without reason means reason unknown
+/// Reset reply without reason means the core runs
 /// Only an Ack sets execution
 pub(crate) fn execution_of(effect: ExecutionEffect, reply: &WorkerReply) -> Option<CoreExecution> {
     match (effect, reply) {
         (ExecutionEffect::Resumes, WorkerReply::Ack { .. }) => Some(CoreExecution::Running),
+        (ExecutionEffect::Resets, WorkerReply::Ack { stop_reason, .. }) => {
+            Some(stop_reason.map_or(CoreExecution::Running, |stop_reason| {
+                CoreExecution::Halted { stop_reason }
+            }))
+        }
         (ExecutionEffect::Halts, WorkerReply::Ack { stop_reason, .. }) => {
             Some(CoreExecution::Halted {
                 stop_reason: stop_reason.unwrap_or(StopReason::Unknown),
@@ -138,6 +144,7 @@ pub(crate) fn execution_of(effect: ExecutionEffect, reply: &WorkerReply) -> Opti
         (
             ExecutionEffect::None
             | ExecutionEffect::Resumes
+            | ExecutionEffect::Resets
             | ExecutionEffect::Halts
             | ExecutionEffect::Read,
             _,
