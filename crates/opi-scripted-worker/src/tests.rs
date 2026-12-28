@@ -630,6 +630,7 @@ fn a_program_reports_the_bytes_of_its_file_or_runs() {
                 restarted,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                reset_halted: !restarted,
                 verify_effect: None,
             }
         );
@@ -666,7 +667,7 @@ fn a_gdb_load_ends_halted_and_a_client_program_runs() {
         adapter.execute(load),
         WorkerReply::FlashResult { .. }
     ));
-    assert_eq!(adapter.halted, Some(StopReason::Reset));
+    assert_eq!(adapter.halted, Some(StopReason::Fault));
     assert!(matches!(
         adapter.execute(program_image(true)),
         WorkerReply::FlashResult { .. }
@@ -698,7 +699,7 @@ fn a_flash_reply_says_restarted_only_after_a_run_reset_that_succeeded() {
     assert_eq!(success.halted, None);
     assert!(flash_restarted(&mut success, &program_image(false)));
     assert!(!flash_restarted(&mut success, &load()));
-    assert_eq!(success.halted, Some(StopReason::Reset));
+    assert_eq!(success.halted, Some(StopReason::Fault));
     assert!(!flash_restarted(&mut success, &erase));
     let mut halt_fails = adapter_in(Scenario::RefusedOnResetHalt);
     assert!(!flash_restarted(&mut halt_fails, &load()));
@@ -749,6 +750,7 @@ fn a_run_reset_that_fails_after_a_program_is_logged_and_not_restarted() {
             restarted: false,
             rtt_control_block: None,
             warnings: Vec::new(),
+            reset_halted: false,
             verify_effect: None,
         }
     );
@@ -771,7 +773,7 @@ fn a_run_reset_that_fails_after_a_program_is_logged_and_not_restarted() {
         }],
     );
     assert!(!flash_restarted(&mut adapter, &load));
-    assert_eq!(adapter.halted, Some(StopReason::Reset));
+    assert_eq!(adapter.halted, Some(StopReason::Fault));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

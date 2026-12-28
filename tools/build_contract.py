@@ -34,7 +34,7 @@ FIXTURES = CONTRACTS / "fixtures"
 
 API_VERSION = "0.4.0"          # RPC_API_VERSION, pre-1.0 caret (docs/CONTRACTS.md section 2)
 JSONRPC_VERSION = "2.0"
-WORKER_IPC_VERSION = 28
+WORKER_IPC_VERSION = 29
 # What a verify did to the target, worker to hub only
 VERIFY_EFFECT = {"type": "string", "enum": ["none", "algorithm", "host_sequence"]}
 # Largest kHz whose Hz fit 32 bits (MAX_SPEED_KHZ in opi-protocol)
@@ -1535,8 +1535,8 @@ METHODS: list[tuple] = [
       "properties": {"target_voltage_mv": {"type": ["integer", "null"],
                                            "minimum": 0}}},
      ["InvalidParams", "TransportLoss"]),
-    ("probe.temperature", "Report the chip temperature of a selected probe "
-     "(die temperature, for comparing cooling; not a board temperature).",
+    ("probe.temperature", "Chip temperature of a selected probe (die temperature, not a board temperature). "
+     "No probe reports one, so both values are always null.",
      _params({"probe": {"type": "string"}}, ["probe"]),
      {"type": "object", "additionalProperties": False,
       "required": ["millicelsius", "peak_millicelsius"],
@@ -2426,7 +2426,10 @@ WORKER_REPLIES = [
                                        "items": {"type": "string"}},
                           # What a verify did, on every verify reply
                           # (since IPC version 26)
-                          "verify_effect": VERIFY_EFFECT},
+                          "verify_effect": VERIFY_EFFECT,
+                          # Core at a reset halt probe-rs reported Ok, none
+                          # ran after (since IPC version 29, absent: false)
+                          "reset_halted": {"type": "boolean"}},
          ["outcome", "bytes_written", "restarted"]),
     # Final reply of command stopped at safe point (never the cancel reply)
     # A memory write also names bytes it completed, absent when 0

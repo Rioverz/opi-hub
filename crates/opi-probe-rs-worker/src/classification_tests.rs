@@ -29,6 +29,7 @@ fn a_commit_whose_readback_differs_answers_verify_failed() {
         restarted: false,
         rtt_control_block: None,
         warnings: Vec::new(),
+        reset_halted: false,
         verify_effect: None,
     };
     assert_eq!(
@@ -1084,9 +1085,17 @@ fn a_finished_programs_reset_keeps_its_reply_and_logs_a_failure() {
         restarted,
         rtt_control_block: None,
         warnings,
+        reset_halted: false,
         verify_effect: None,
     };
     let result = |outcome, restarted| with(outcome, restarted, Vec::new());
+    let at_reset = |outcome| {
+        let mut reply = result(outcome, false);
+        if let WorkerReply::FlashResult { reset_halted, .. } = &mut reply {
+            *reset_halted = true;
+        }
+        reply
+    };
     // Specified wording, spelled out so a changed prefix fails here
     let halt_line = format!(
         "the flash is written, but the reset halt after it failed, so the core may be running \
@@ -1116,7 +1125,7 @@ fn a_finished_programs_reset_keeps_its_reply_and_logs_a_failure() {
         );
         assert_eq!(
             crate::adapter::after_program_reset(Halt, result(outcome, false), Ok(None)),
-            (result(outcome, false), None)
+            (at_reset(outcome), None)
         );
         assert_eq!(
             crate::adapter::after_program_reset(
@@ -1156,7 +1165,7 @@ fn a_finished_programs_reset_keeps_its_reply_and_logs_a_failure() {
                 result(outcome, false),
                 Ok(Some(probe_rs::Error::Timeout))
             ),
-            (result(outcome, false), Some(skip.clone()))
+            (at_reset(outcome), Some(skip.clone()))
         );
     }
 }
@@ -1171,6 +1180,7 @@ fn chunk_warnings_go_before_the_reset_halt_line() {
         restarted: false,
         rtt_control_block: None,
         warnings,
+        reset_halted: false,
         verify_effect: None,
     };
     let mut got = reply(vec!["reset".into()]);
@@ -1205,6 +1215,7 @@ fn a_finished_erase_answers_erased_and_not_restarted() {
             restarted: false,
             rtt_control_block: None,
             warnings: Vec::new(),
+            reset_halted: false,
             verify_effect: None,
         }
     );

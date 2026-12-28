@@ -1004,8 +1004,8 @@ pub(crate) fn program_reset_on(
             .reset_and_halt(Duration::from_millis(DEFAULT_HALT_TIMEOUT_MS))
             .map(|()| None),
         ProgramReset::HaltClear(last) => {
-            let timeout = Duration::from_millis(DEFAULT_HALT_TIMEOUT_MS);
-            reset_halt(core, timeout, Some(last)).map(|_| None)
+            core.reset_and_halt(Duration::from_millis(DEFAULT_HALT_TIMEOUT_MS))?;
+            Ok(core.clear_rtt_block(last).err())
         }
     }
 }
@@ -1055,10 +1055,13 @@ pub(crate) fn after_program_reset(
     if let WorkerReply::FlashResult {
         restarted,
         warnings,
+        reset_halted,
         ..
     } = &mut reply
     {
         *restarted = after == ResetAfterProgram::Run && reset.is_ok();
+        // The worker's own reset and halt is the last thing that ran
+        *reset_halted = after == ResetAfterProgram::Halt && reset.is_ok();
         if let (ResetAfterProgram::Halt, Err(failure)) = (after, &reset) {
             warnings.push(format!(
                 "{RESET_HALT_FAILED_WARNING}{}",

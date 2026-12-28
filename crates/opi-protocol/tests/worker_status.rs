@@ -179,7 +179,6 @@ fn a_status_reply_carries_reset_seen_and_is_refused_without_it() {
     ] {
         assert!(reply(&refused).is_err(), "{refused}");
     }
-    // IPC version whose attach says the client had the core running, and
-    // whose halt reply carries a semihosting report
-    assert_eq!(opi_protocol::WORKER_IPC_VERSION, 28);
+    // IPC version that says the core sits at a reset halt
+    assert_eq!(opi_protocol::WORKER_IPC_VERSION, 29);
 }

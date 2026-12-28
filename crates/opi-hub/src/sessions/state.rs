@@ -113,7 +113,8 @@ impl CoreExecution {
 
     /// Replace halt reason
     ///
-    /// After non-restart flash the halt is the flash routine BKPT
+    /// A flash names Reset only when its reply says the core sits at
+    /// its reset halt
     pub(super) fn halted_for(self, stop_reason: StopReason) -> Self {
         match self {
             Self::Halted { .. } => Self::Halted { stop_reason },

@@ -169,6 +169,8 @@ pub struct WorkerScript {
     flash_progress: Mutex<Vec<WorkerReply>>,
     // Program answer (None answers Ack)
     program_reply: Mutex<Option<WorkerReply>>,
+    // Erase answer (None answers erased with no warnings)
+    erase_reply: Mutex<Option<WorkerReply>>,
     // Worker shutdown count
     shutdowns: Mutex<usize>,
     // Shutdowns from this count on wait until let go (counted first)
@@ -441,7 +443,12 @@ impl WorkerScript {
             command,
             WorkerCommand::FlashErase { .. } | WorkerCommand::FlashEraseRange { .. }
         ) {
-            return WorkerReply::erased(Vec::new());
+            return self
+                .erase_reply
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| WorkerReply::erased(Vec::new()));
         }
         let program = matches!(command, WorkerCommand::FlashProgram { .. });
         let verify = matches!(command, WorkerCommand::FlashVerify { .. });
@@ -454,6 +461,7 @@ impl WorkerScript {
                 rtt_control_block: None,
                 warnings: Vec::new(),
                 verify_effect: Some(opi_protocol::VerifyEffect::None),
+                reset_halted: false,
             },
             Some(_) | None => WorkerReply::ack(self.stop_reason(command)),
         }
@@ -674,6 +682,11 @@ impl WorkerScript {
 
     pub fn set_program_reply(&self, reply: WorkerReply) {
         *self.program_reply.lock().unwrap() = Some(reply);
+    }
+
+    /// Every erase answers this reply
+    pub fn set_erase_reply(&self, reply: WorkerReply) {
+        *self.erase_reply.lock().unwrap() = Some(reply);
     }
 
     /// Every status answers after delay

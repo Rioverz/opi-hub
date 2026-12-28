@@ -1,0 +1,1 @@
+After a program asked to halt, `stop_reason` says `reset` only when the reset and halt worked. If they failed, and after a finished erase, it says what the hub read from the core. Before, a program asked to halt said `reset` even when its reset and halt had failed, and so did an erase that could not keep the core.

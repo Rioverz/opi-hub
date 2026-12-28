@@ -63,7 +63,7 @@ Notes on single rows:
   An attach makes no session yet, so a crash there is `reattach`. The flag is `true` on both rows.
 - -32028 `FlashResetFailed`: `flash.program` answers it when the image was written (`verified` or `programmed`) but
   the run reset after it failed. The session status follows the debug engine: a program whose verify or run reset failed reports the status as read, and a program asked to halt
-  reports `reset`.
+  reports `reset` when its reset and halt succeeded, and the status as read when they failed.
 - -32026 (the retired `ControlSeized`) is not reused, because old logs and clients would read its old meaning.
 - -32032 `Forbidden` is reserved: a request refused by an access policy (reason `policy_refused`). A 1.0 opi-hub has
   no access policy and never sends it. A later opt-in policy may use it.

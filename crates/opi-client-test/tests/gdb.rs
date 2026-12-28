@@ -3132,10 +3132,10 @@ async fn load_warnings_after_a_refusal_start_at_the_next_erase() {
     }
 }
 
-// Load whose reset halt failed, core then at a breakpoint, reads
-// reset (halt asked: the worker reply is the same as a halted load)
+// Load whose reset halt failed, core then at a breakpoint, keeps that
+// reason (the reply says no reset halt)
 #[tokio::test]
-async fn a_load_whose_reset_halt_failed_reads_reset_when_its_status_reports_a_breakpoint() {
+async fn a_load_whose_reset_halt_failed_keeps_the_breakpoint_its_status_reports() {
     let log = command_log("load-reset-halt-self-halt");
     let task = hub(
         "refused-on-reset-halt",
@@ -3151,7 +3151,7 @@ async fn a_load_whose_reset_halt_failed_reads_reset_when_its_status_reports_a_br
     assert_eq!(count(&bench.log, "program-reset-halt-failed"), 1);
     let status = bench.status().await;
     assert_eq!(status["run_state"], "halted", "{status}");
-    assert_eq!(status["stop_reason"], "reset", "{status}");
+    assert_eq!(status["stop_reason"], "breakpoint", "{status}");
     bench.finish().await;
 }
 
