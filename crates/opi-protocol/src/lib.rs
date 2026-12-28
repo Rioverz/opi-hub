@@ -40,14 +40,14 @@ pub use call::{
     Call, DebugClearBreakpoint, DebugClearWatchpoint, DebugHalt, DebugListRegisters,
     DebugLoadDebugInfo, DebugReadMemory, DebugReadRegister, DebugReset, DebugResetHalt, DebugRun,
     DebugSetBreakpoint, DebugSetWatchpoint, DebugStackTrace, DebugStep, DebugWriteMemory,
-    DebugWriteRegister, FlashErase, FlashProgram, FlashProgress, GdbInfo, GetSessionStatus,
-    HubNegotiate, HubStatus, HubStop, HubStopping, Notice, Notification, ProbeList,
-    ProbeTemperature, ProbeVtref, RttRead, RttSubscribe, RttUnsubscribe, RttWrite, SemihostingRead,
-    SessionAcquireControl, SessionAttach, SessionCapabilities, SessionControlChanged,
-    SessionDetach, SessionFileLine, SessionForceControl, SessionList, SessionOperation,
-    SessionReleaseControl, SessionStateChanged, SessionSubscribe, SessionSubscriptionOverflowed,
-    SessionTargetRecovered, TargetList, TargetResolve, TargetSearch, UploadAppend, UploadCreate,
-    UploadDiscard,
+    DebugWriteRegister, FlashErase, FlashProgram, FlashProgress, FlashVerify, GdbInfo,
+    GetSessionStatus, HubNegotiate, HubStatus, HubStop, HubStopping, Notice, Notification,
+    ProbeList, ProbeTemperature, ProbeVtref, RttRead, RttSubscribe, RttUnsubscribe, RttWrite,
+    SemihostingRead, SessionAcquireControl, SessionAttach, SessionCapabilities,
+    SessionControlChanged, SessionDetach, SessionFileLine, SessionForceControl, SessionList,
+    SessionOperation, SessionReleaseControl, SessionStateChanged, SessionSubscribe,
+    SessionSubscriptionOverflowed, SessionTargetRecovered, TargetList, TargetResolve, TargetSearch,
+    UploadAppend, UploadCreate, UploadDiscard,
 };
 pub use control::{ControlHold, ForceApproval, OwnerKind, Principal};
 pub use deadlines::{
@@ -74,8 +74,8 @@ pub use flash::{
     CHIP_ERASE_BY_SECTOR_WARNING, ERASE_ALL_BY_SECTOR_WARNING, ERASE_ALL_OTP_WARNING,
     ERASE_ALL_SEQUENCE_WARNING, ERASE_ALL_SKIPPED_WARNING, ERASE_ALL_WARNING, EraseToken,
     FALLBACK_ERASE_WARNING, FlashEraseParams, FlashProgramParams, FlashProgressParams,
-    FlashProgressStage, FlashResult, RESET_HALT_FAILED_WARNING, UserFileAcceptance,
-    outside_boot_warnings,
+    FlashProgressStage, FlashResult, FlashVerifyParams, RESET_HALT_FAILED_WARNING,
+    UserFileAcceptance, VERIFY_RAN_WARNING, VERIFY_SEQUENCE_WARNING, outside_boot_warnings,
 };
 pub use hub::{
     ACCESS_KEY_FILE, AccessKeyRecord, CutFlash, CutProbe, DISCOVERY_FILE, DiscoveryRecord,
@@ -90,8 +90,8 @@ pub use ipc::{
     MAX_MEMORY_BLOCK_BYTES, MAX_RTT_SCAN_BYTES, RamRegion, ReplyEnvelope, ResetAfterProgram,
     RttChannelMode, RttDownChannel, RttRange, RttRangeError, RttReadBytes, RttReadBytesError,
     RttScan, RttUpChannel, RttWriteData, RttWriteDataError, SemihostingPiece, SemihostingReport,
-    StopReason, WatchAccess, WorkerCapabilities, WorkerCommand, WorkerDetachReason, WorkerEvent,
-    WorkerReply, WorkerRunState, cut_text, ipc_line,
+    StopReason, VerifyEffect, WatchAccess, WorkerCapabilities, WorkerCommand, WorkerDetachReason,
+    WorkerEvent, WorkerReply, WorkerRunState, cut_text, ipc_line,
 };
 pub use methods::{
     Method, TARGET_OPERATION_ROUTES, frozen_openrpc, method_errors, method_names, universal_errors,

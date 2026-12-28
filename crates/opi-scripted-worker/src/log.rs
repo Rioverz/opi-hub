@@ -204,19 +204,15 @@ pub(crate) fn log_command(path: Option<&Path>, command: &WorkerCommand) -> io::R
             skip_erase,
             restore_unwritten,
             ..
-        } => {
-            log_flash(
-                path,
-                command,
-                image_path,
-                runs,
-                *reset,
-                *skip_erase,
-                *restore_unwritten,
-            )?;
-            log_options(path, command)?;
-        }
-        WorkerCommand::FlashErase { .. } => log_options(path, command)?,
+        } => log_flash(
+            path,
+            command,
+            image_path,
+            runs,
+            *reset,
+            *skip_erase,
+            *restore_unwritten,
+        )?,
         WorkerCommand::FlashEraseRange { address, length } => {
             log(path, &format!("erase_range {address} {length}"))?;
         }
@@ -239,9 +235,12 @@ pub(crate) fn log_command(path: Option<&Path>, command: &WorkerCommand) -> io::R
         | WorkerCommand::RttPoll { .. }
         | WorkerCommand::RttWrite { .. }
         | WorkerCommand::LoadDebugInfo { .. }
-        | WorkerCommand::StackTrace { .. } => {}
+        | WorkerCommand::StackTrace { .. }
+        | WorkerCommand::FlashVerify { .. }
+        | WorkerCommand::FlashErase { .. } => {}
     }
-    Ok(())
+    // Flash options after the flash line, none for other commands
+    log_options(path, command)
 }
 
 // Speed suffix only when a probe clock is asked (others unchanged)
@@ -268,6 +267,11 @@ fn log_options(path: Option<&Path>, command: &WorkerCommand) -> io::Result<()> {
             if *disable_double_buffering {
                 log(path, "disable_double_buffering")?;
             }
+            for name in skip_sections {
+                log(path, &format!("skip_section {name}"))?;
+            }
+        }
+        WorkerCommand::FlashVerify { skip_sections, .. } => {
             for name in skip_sections {
                 log(path, &format!("skip_section {name}"))?;
             }

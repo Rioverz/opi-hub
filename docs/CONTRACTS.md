@@ -152,9 +152,9 @@ Internal:
 - **Growth:** new request members in a minor are optional and default to the old behaviour. New response members are
   optional and appended. The request envelope's optional `start_within_ms` (a whole number of ms, counted from when
   the hub reads the request) is one: a request for any `debug.*` method, `session.detach`, `flash.program`,
-  `flash.erase` or `rtt.write` that the hub has not started by then is refused -32012 `operation_in_flight` and
-  never reaches the worker; other methods ignore it; absent, `null` or too large for the hub's clock, nothing
-  changes.
+  `flash.verify`, `flash.erase` or `rtt.write` that the hub has not started by then is refused -32012
+  `operation_in_flight` and never reaches the worker; other methods ignore it; absent, `null` or too large for the
+  hub's clock, nothing changes.
 - **Error codes:** a code may gain another cause only when that cause is semantically equivalent for client recovery
   and user action. A new cause is a new reason row with its own action; one that needs a different recovery gets a
   new code.
@@ -367,11 +367,12 @@ Each is a contract fact of 1.0.
 - **Semihosting console (`semihosting.read` and the `semihosting` attach option, added in 0.3.0):**
   - `session.attach` with `semihosting: true` has the session's worker answer the firmware's console calls while a
     client's `debug.run`, `debug.reset` or a program with a run reset runs the core; the client sees no breakpoint
-    halt. An attach to a running core counts as a run. A halt, step, reset halt, erase or program with a halt reset
-    ends that until the next run, and the next run or step first answers the call the core stands on. A PC written
-    away from the call drops it; a PC written back to the same call still has it answered on the next run, or on the run
-    after it when a hardware breakpoint is on the call (below). A join keeps the first attach's option and is refused
-    -32602 when it asks for `true` in a session attached without it.
+    halt. An attach to a running core counts as a run. A halt, step, reset halt, erase, program with a halt reset or
+    verify that may have run code on the target (see `flash.verify`) ends that until the next run, and the next run or
+    step first answers the call the core stands on. A PC written away from the call drops it; a PC written back to the
+    same call still has it answered on the next run, or on the run after it when a hardware breakpoint is on the call
+    (below). A join keeps the first attach's option and is refused -32602 when it asks for `true` in a session attached
+    without it.
   - A hardware breakpoint on a semihosting call stops the program there before the call is answered, reason
     `breakpoint`; the next run or step answers it once and goes on. After a step or a PC write that leaves the program
     on such a call, or a halt that stops it there before the call ran, the next run or step stops there at once
@@ -396,9 +397,10 @@ Each is a contract fact of 1.0.
     picolibc send `SYS_EXIT_EXTENDED` once the features file offers it, so `exit(1)` gives `success: false` and
     `exit_status: 1`. A program that sends plain `SYS_EXIT` (older newlib) reports every application exit as
     `success: true`.
-  - `exit` is the exit of the current run. A reset, run, step, program or erase clears it, and so does the board's
-    reset button once a status poll sees it, on Cortex-M only. The text and `unsupported` last as long as the session.
-    The text of the next run follows the last run's with no mark between them.
+  - `exit` is the exit of the current run. A reset, run, step, program, erase or verify that may have run code on the
+    target (see `flash.verify`) clears it, and so does the board's reset button once a status poll sees it, on
+    Cortex-M only. The text and `unsupported` last as long as the session. The text of the next run follows the last
+    run's with no mark between them.
   - After a detach the firmware's next semihosting call faults, as no debugger answers it. After a new attach, reset
     the core.
   - Limits of the debug engine:
@@ -441,6 +443,34 @@ Each is a contract fact of 1.0.
   probe-rs's: off, off and none. `reset` is `run` (the default) or `halt`, which leaves the core halted at the reset
   vector. A compare sends `flash.progress` with the stage `compare`. `bytes_written` counts the whole image, skipped
   sectors included.
+- **Checking flash against an image:** `flash.verify` takes the image params of a program (`format`, `image` or
+  `upload`, `base_address`, `skip_sections`, `accept_failed_checks`) and no others. It compares flash with the image and
+  writes nothing. An image with no data is refused with `invalid_image_encoding`. The result is a `FlashResult` with
+  outcome `verified` or `verify_failed` and `bytes_written` 0; progress has the stage `verify`. probe-rs loads the
+  target's flash algorithm only when its compare needs it. The load resets and halts the core and overwrites target RAM,
+  so run `debug.reset` before `debug.run`, and the result's `warnings` hold a line that starts "verify loaded the flash
+  algorithm". On a target that flashes with its own sequence, probe-rs runs that sequence instead and the line starts
+  "verify ran the target's flash sequence". If a verify fails after it loaded the flash algorithm or ran a flash
+  sequence, the error carries the same line and the target state is uncertain (the core may still be running that code),
+  so use `debug.reset`, not `debug.run`. Otherwise probe-rs only reads flash through the core, and then the verify
+  leaves the core as it was. On some NXP MCX A parts that compare also runs a flash controller command, even while the
+  firmware runs, and no warning says so. A probe-rs failure during the compare, after a verify that only read flash, is
+  `flash_failed` with the target state known, and a lost probe is a loss. On a target that flashes with its own sequence
+  (such as GD32H7), a verify compares whole flash pages, so bytes in those pages that the image does not cover must be
+  erased, or the outcome is `verify_failed`. The target checks are a program's, without an erase token. A verify that is
+  refused or cancelled leaves the core, RTT and the semihosting console as they were. A verify never sets or clears the
+  flash-uncertain mark and writes no flash record, so a hub that dies during it marks nothing. A verify may have run
+  code on the target when it loaded the flash algorithm, ran a flash sequence or failed in the reset and halt for the
+  flash algorithm, or when it ended with no clear answer from the worker: a timeout, an abort, a lost worker or a
+  malformed reply. These last four are the hub's own errors, not `flash_failed`. A verify of this kind that ends in an
+  error leaves the target state uncertain. After such a failure opi-hub rebuilds the session, so set breakpoints and
+  watchpoints again. Only such a verify ends an attached RTT handle, the semihosting run and `exit`. The RTT block of
+  the last ELF programmed stays. On CC23xx and CC27xx a verify through the boot ROM (SACI) needs an image that holds
+  every configuration sector, or it fails. It checks the CCFG sector only by the CRCs the image holds, without the user
+  record, and on CC27xx only the first 0xE4 bytes of the SCFG sector, so it can pass on a different, valid
+  configuration. The HSM firmware of CC27xx cannot be read back, so a verify of an HSM image always answers
+  `verify_failed`, even for the right image. On CC23xx and CC27xx a verify through the boot ROM (SACI) leaves the chip
+  in its boot ROM, where the core cannot be debugged.
 - **Erasing a range:** `flash.erase` takes `start` and `end` (`end` is the first address after the range) with region
   `main`. The sectors the range touches are erased whole, and the result's `warnings` name them. The range must lie in
   main flash. `restore_unwritten: true` reads the bytes of those sectors outside the range first and writes them back.
@@ -572,6 +602,7 @@ opi-hub appends one line per board change to `actions.jsonl` in its state folder
 | `control_release` | `path`, `session_id`, `principal`, `reason` |
 | `control_force` | `path`, `session_id`, `principal`, `reason` |
 | `flash_program` | `path`, `session_id`, `principal`, `reason`, `flash_record` |
+| `flash_verify` | `path`, `session_id`, `principal`, `reason` |
 | `flash_erase` | `path`, `session_id`, `principal`, `reason`, `flash_record`, `erase_all` |
 | `hub_stop` | `path`, `principal`, `authority`, `cut` |
 | `refused` | `path`, `reason` |

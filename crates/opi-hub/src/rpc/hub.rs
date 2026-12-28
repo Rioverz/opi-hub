@@ -728,6 +728,7 @@ fn read_effect(kind: Method) -> ReadEffect {
         | Method::RttWrite
         | Method::DebugWriteRegister
         | Method::FlashProgram
+        | Method::FlashVerify
         | Method::FlashErase
         | Method::DebugReset
         | Method::DebugResetHalt

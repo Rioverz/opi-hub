@@ -862,6 +862,10 @@ fn read_request(text: &str) -> Result<RpcRequest, (RpcId, &'static str, ErrorRea
 // RPC-to-worker mapping as one auditable table
 //   read: when the transport read the frame
 #[deny(clippy::wildcard_enum_match_arm)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per method, every method named"
+)]
 fn dispatch_at(
     state: &RpcState,
     credential: &ConnectionCredential,
@@ -961,6 +965,7 @@ fn dispatch_at(
         Method::DebugLoadDebugInfo => debug::load_debug_info_job(caller, request),
         Method::DebugStackTrace => worker_command(caller, request, debug::stack_trace),
         Method::FlashProgram => flash::program_job(caller, request),
+        Method::FlashVerify => flash::verify_job(caller, request),
         Method::FlashErase => authorized_worker_command(caller, request, flash::erase),
         Method::RttSubscribe => rtt::subscribe(state, credential, request),
         Method::RttUnsubscribe => {

@@ -350,6 +350,8 @@ pub(crate) struct PendingCommand<W> {
     pub(super) reads_status: bool,
     // Halt answer goes through after_halt (may keep the held reason)
     pub(super) is_halt: bool,
+    // Verify writes nothing, so the ELF RTT block and header stay
+    pub(super) keeps_flashed: bool,
     // RTT step after command (halt drain or write handle drop)
     pub(super) rtt_after: RttAfter,
     // One RTT drain before command (due mark or owed catch-up)

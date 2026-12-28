@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use opi_protocol::{
     CommandDeadlines, CommandEnvelope, DeadlineClass, EnvelopeHeader, IPC_LINE_READ_LIMIT,
-    IpcLineError, MAX_IPC_LINE_BYTES, ReplyEnvelope, SessionId, TargetStateKnowledge,
+    IpcLineError, MAX_IPC_LINE_BYTES, ReplyEnvelope, SessionId, TargetStateKnowledge, VerifyEffect,
     WORKER_IPC_VERSION, WorkerCommand, WorkerErrorCode, WorkerReply, ipc_line,
 };
 use opi_spawn::{Ended, SESSION_WORKER_PRIORITY, WorkerPriority, WorkerProcess, WorkerProgram};
@@ -373,6 +373,8 @@ pub enum WorkerError {
         target_state_uncertain: TargetStateKnowledge,
         /// The worker says the command changed no flash (old worker: false)
         flash_unchanged: bool,
+        /// What a verify did, as the worker says (None: it does not say)
+        verify_effect: Option<VerifyEffect>,
     },
     /// Worker opened another probe than selected (hub-made code)
     #[error("worker returned probe_mismatch: {message}")]
@@ -1301,6 +1303,7 @@ impl MemoryKind {
             | WorkerCommand::WatchpointSet { .. }
             | WorkerCommand::WatchpointClear { .. }
             | WorkerCommand::FlashProgram { .. }
+            | WorkerCommand::FlashVerify { .. }
             | WorkerCommand::FlashErase { .. }
             | WorkerCommand::FlashEraseRange { .. }
             | WorkerCommand::Cancel { .. }
@@ -1353,11 +1356,13 @@ fn reply_result(reply: ReplyEnvelope, memory: MemoryKind) -> Result<WorkerReply,
             message,
             target_state_uncertain,
             flash_unchanged,
+            verify_effect,
         } => Err(WorkerError::Typed {
             code,
             message: bounded_refusal(message),
             target_state_uncertain,
             flash_unchanged,
+            verify_effect,
         }),
         WorkerReply::ReadFault { .. } => Err(WorkerError::Malformed(
             "read_fault reply to a command that reads no memory".into(),

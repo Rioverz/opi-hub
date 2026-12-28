@@ -135,6 +135,11 @@ pub(crate) fn reporting_options<'a>(
     options
 }
 
+/// Verify progress sent to report
+pub(crate) fn verify_reporting<'a>(report: impl FnMut(Report) + 'a) -> FlashProgress<'a> {
+    callback(report)
+}
+
 /// Erase each range in turn under one progress run
 ///
 /// First report (0 of the summed ranges) before, sector progress during

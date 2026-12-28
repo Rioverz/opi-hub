@@ -58,6 +58,36 @@ pub struct FlashProgramParams {
     pub accept_failed_checks: Option<UserFileAcceptance>,
 }
 
+/// `flash.verify` params (image base64 on the wire)
+///
+/// Exactly one of `image` and `upload` (opi-hub refuses both or none)
+/// Compares flash with the image and writes nothing
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlashVerifyParams {
+    pub session_id: SessionId,
+    /// Display label (absent or null reads as None, None not written)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    pub format: ImageFormat,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::session::optional_base64"
+    )]
+    pub image: Option<Vec<u8>>,
+    /// Upload of this connection that holds the image
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<UploadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_address: Option<u64>,
+    /// ELF sections to skip
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip_sections: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept_failed_checks: Option<UserFileAcceptance>,
+}
+
 /// `flash.erase` params
 ///
 /// `start` and `end` come together and narrow the erase to the sectors
@@ -187,6 +217,17 @@ pub struct FlashResult {
 /// The target refused to keep the core, so it was reset
 pub const FALLBACK_ERASE_WARNING: &str = "erase could not keep the core on this target: it ran as plain \
     probe-rs, so the core was reset and is left halted in the flash routine";
+
+/// Warning of a verify that ran the flash algorithm
+///
+/// probe-rs reset and halted the core, then wrote the algorithm
+/// over target RAM
+pub const VERIFY_RAN_WARNING: &str = "verify loaded the flash algorithm: the core was reset and \
+    halted and target RAM was overwritten, so run debug.reset before debug.run";
+
+/// Warning of a verify that ran the target's host flash sequence
+pub const VERIFY_SEQUENCE_WARNING: &str =
+    "verify ran the target's flash sequence: the core may be halted or reset";
 
 /// Prefix of the full erase line, the regions follow
 pub const ERASE_ALL_WARNING: &str = "regions handed to the erase";

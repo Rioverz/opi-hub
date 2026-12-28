@@ -1,6 +1,6 @@
 //! Sessions: attach, command, status, rebuild (worker calls opi-hub free)
 
-use opi_protocol::{FALLBACK_ERASE_WARNING, RttReadBytes};
+use opi_protocol::{FALLBACK_ERASE_WARNING, RttReadBytes, VerifyEffect};
 
 use super::*;
 
@@ -646,6 +646,12 @@ pub(crate) enum FlashRestart {
     CoreKept,
     /// Program asked to run, not restarted (status is its state)
     RunMissed,
+    /// Verify that did not run the flash algorithm (status is its state)
+    VerifyKept,
+    /// Verify that ran the algorithm or failed (status is its state)
+    ///
+    /// The RTT handle ends after it, as target RAM may be overwritten
+    VerifyRan,
 }
 
 /// Whether a command is a program asked to run after its write
@@ -665,11 +671,21 @@ impl FlashRestart {
     /// Only a flash result can say restarted
     /// An erase kept the core when its flash result has no fallback warning
     /// A program asked to run that did not restart missed its run
+    /// A verify kept the core when its reply says so, it stopped at its
+    /// safe point or it was never sent
     pub(crate) fn of(
         method: Method,
         run_reset: bool,
         replied: &Result<WorkerReply, WorkerError>,
     ) -> Self {
+        if method == Method::FlashVerify {
+            let kept = verify_kept(replied);
+            return if kept {
+                Self::VerifyKept
+            } else {
+                Self::VerifyRan
+            };
+        }
         let erase = method == Method::FlashErase;
         match replied {
             Ok(WorkerReply::FlashResult {
@@ -784,9 +800,8 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
 ) -> (Recovered, Option<HubStopCause>) {
     // A flash refused at its start cutoff never ran (block and status kept)
     let expired = matches!(result, Err(WorkerError::Expired));
-    // Flash sets or clears the ELF RTT block (also when worker is lost)
-    if pending.reads_status && !expired {
-        note_flashed(hub, session, restart, flashed);
+    if !expired {
+        flash_effects(hub, session, &pending, restart, flashed);
     }
     let outcome = match result {
         Ok(execution) => match raised {
@@ -838,7 +853,11 @@ pub(crate) fn end_command_taking<W: SessionWorker>(
     };
     let generation = pending.generation;
     let after_flash = pending.reads_status;
-    let (outcome, reported) = with_status(outcome, reported, restart);
+    // A verify that only read merges the read as a poll does
+    let held = (restart == FlashRestart::VerifyKept)
+        .then(|| hub.with(|h| h.runtime(session).map(|runtime| runtime.execution).ok()))
+        .flatten();
+    let (outcome, reported) = with_status(outcome, reported, restart, held);
     // Flash not restarted leaves the core at its reset (set if halted)
     if after_flash && restart == FlashRestart::NotRestarted {
         pending.owned = Some(OwnedChange::AtReset);
@@ -919,6 +938,23 @@ fn free_taking<W: SessionWorker, R>(
     }
 }
 
+// Flash sets or clears the ELF RTT block (also when worker is lost)
+// A verify that may have run the flash algorithm ends the handle
+fn flash_effects<W: SessionWorker>(
+    hub: &mut impl HubAccess<W>,
+    session: SessionId,
+    pending: &PendingCommand<W>,
+    restart: FlashRestart,
+    flashed: FlashedBlock,
+) {
+    if pending.reads_status && !pending.keeps_flashed {
+        note_flashed(hub, session, restart, flashed);
+    }
+    if restart == FlashRestart::VerifyRan {
+        let _ = hub.with(|h| h.verify_ran(session));
+    }
+}
+
 // A program that missed its run reset cleared no old header
 fn note_flashed<W: SessionWorker>(
     hub: &mut impl HubAccess<W>,
@@ -959,16 +995,23 @@ pub(crate) fn recover<W: SessionWorker>(
 
 // Finished command state from status read, refusal or cancel kept
 // NotRestarted flash halted by reset (probe-rs resets and halts first)
+// A verify that ran code keeps the status as read, with its halt reason
+// One that only read keeps a held reason such as reset, as a poll does
 fn with_status(
     outcome: CommandOutcome,
     reported: Option<Result<Option<CoreExecution>, WorkerError>>,
     restart: FlashRestart,
+    held: Option<CoreExecution>,
 ) -> (
     CommandOutcome,
     Option<Result<Option<CoreExecution>, WorkerError>>,
 ) {
     let after = |reported: CoreExecution| match restart {
-        FlashRestart::Restarted | FlashRestart::CoreKept | FlashRestart::RunMissed => reported,
+        FlashRestart::Restarted
+        | FlashRestart::CoreKept
+        | FlashRestart::RunMissed
+        | FlashRestart::VerifyRan => reported,
+        FlashRestart::VerifyKept => held.map_or(reported, |held| held.after_status(reported)),
         FlashRestart::NotRestarted => reported.halted_for(StopReason::Reset),
     };
     match (outcome, reported) {
@@ -1441,5 +1484,22 @@ fn finish_exchange<W: SessionWorker>(
         Ok(Some(cause)) => recover(hub, session, pending.loss(cause)),
         Ok(None) => Ok(()),
         Err(error) => Err(error),
+    }
+}
+
+// A reply that does not say what the verify did counts as ran
+// Never sent or stopped at the safe point ran nothing
+fn verify_kept(replied: &Result<WorkerReply, WorkerError>) -> bool {
+    match replied {
+        Ok(reply) => reply.verify_kept(),
+        Err(WorkerError::Typed { verify_effect, .. }) => *verify_effect == Some(VerifyEffect::None),
+        Err(
+            WorkerError::Cancelled
+            | WorkerError::DeadlineStopped { .. }
+            | WorkerError::QueueFull
+            | WorkerError::LineTooLong { .. }
+            | WorkerError::Expired,
+        ) => true,
+        Err(_) => false,
     }
 }

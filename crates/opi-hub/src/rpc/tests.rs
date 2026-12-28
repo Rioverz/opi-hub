@@ -39,6 +39,7 @@ fn every_worker_error() -> Vec<WorkerError> {
         message: String::new(),
         target_state_uncertain: uncertain.into(),
         flash_unchanged: false,
+        verify_effect: None,
     };
     let samples = vec![
         WorkerError::QueueFull,
@@ -119,6 +120,7 @@ fn a_write_fault_maps_as_a_typed_failure_and_adds_where_and_how_much() {
         message: "faulted".into(),
         target_state_uncertain: uncertain.into(),
         flash_unchanged: false,
+        verify_effect: None,
     };
     // Same code rule as typed failure (survivable refusal, uncertain, lost)
     for (code, uncertain, rpc_code) in [
@@ -165,6 +167,7 @@ fn a_read_fault_maps_as_a_typed_failure_and_adds_where_only() {
         message: "faulted".into(),
         target_state_uncertain: uncertain.into(),
         flash_unchanged: false,
+        verify_effect: None,
     };
     for (code, uncertain, rpc_code) in [
         (WorkerErrorCode::AccessFault, false, -32030),
@@ -706,6 +709,7 @@ fn an_unsupported_access_width_is_capability_unavailable() {
         message: "the access port does no 16-bit transfers".into(),
         target_state_uncertain: false.into(),
         flash_unchanged: false,
+        verify_effect: None,
     });
     let response = hub_failure(RpcId::Number(4), &error);
     let failure = response.error.expect("a failure");
@@ -791,7 +795,7 @@ fn every_method_s_member_names_are_the_contract_s() {
             }
         }
     }
-    assert_eq!((none, some, labelled), (6, 40, 24));
+    assert_eq!((none, some, labelled), (6, 41, 25));
 }
 
 // hub.stop bad params refused -32602, unnegotiated -32014
@@ -1609,7 +1613,7 @@ fn every_honouring_method_refuses_a_zero_start_deadline() {
         .into_iter()
         .filter(|method| opi_protocol::honours_start_within(*method))
         .collect();
-    assert_eq!(honouring.len(), 20, "{honouring:?}");
+    assert_eq!(honouring.len(), 21, "{honouring:?}");
     for method in honouring {
         let text = json!({
             "jsonrpc": "2.0",
@@ -2574,6 +2578,7 @@ impl DetectionChannel for FakeChannel {
                     message: "refused".into(),
                     target_state_uncertain: TargetStateKnowledge::Known,
                     flash_unchanged: false,
+                    verify_effect: None,
                 }));
             }
             Reply::Perform => {}
@@ -3171,6 +3176,7 @@ fn every_worker_fault_after_acceptance_gives_a_reason() {
         message: "m".into(),
         target_state_uncertain: uncertain.into(),
         flash_unchanged: false,
+        verify_effect: None,
     };
     for (error, reason) in [
         (WorkerError::Timeout, "operation_timeout"),
@@ -3256,6 +3262,7 @@ fn every_code_and_knowledge_keeps_todays_reply_and_detach_reason() {
                 message: "m".into(),
                 target_state_uncertain: knowledge,
                 flash_unchanged: false,
+                verify_effect: None,
             };
             let (reply_code, data) = worker_failure(&error);
             let data = data.unwrap_or_else(|| panic!("{label}: no data"));
@@ -3460,6 +3467,7 @@ fn worker_replies_render_as_their_frozen_results() {
                 restarted: false,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                verify_effect: None,
             },
             &program,
         )
@@ -3725,6 +3733,7 @@ fn hub_and_worker_failures_map_to_their_frozen_codes() {
         message: "gone".into(),
         target_state_uncertain: uncertain.into(),
         flash_unchanged: false,
+        verify_effect: None,
     };
     let cases: Vec<(SessionError, i32, &str, Option<bool>)> = vec![
         (
@@ -3779,6 +3788,7 @@ fn hub_and_worker_failures_map_to_their_frozen_codes() {
                 message: "running".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             }
             .into(),
             -32012,
@@ -9389,10 +9399,11 @@ async fn a_hub_stop_with_a_writer_held_past_the_drain_cap_ends_inside_the_stop_b
 }
 
 // Methods after which session files read every address in full again
-const RESETTING_METHODS: [Method; 9] = [
+const RESETTING_METHODS: [Method; 10] = [
     Method::DebugWriteMemory,
     Method::DebugWriteRegister,
     Method::FlashProgram,
+    Method::FlashVerify,
     Method::FlashErase,
     Method::DebugReset,
     Method::DebugResetHalt,
@@ -11338,6 +11349,7 @@ fn erase_sequence_session(
             restarted: true,
             rtt_control_block: None,
             warnings: Vec::new(),
+            verify_effect: None,
         });
     let owner = ConnectionCredential::issue();
     let session = scripted_attach(&state, &owner);
@@ -11461,6 +11473,7 @@ fn failed_program(flash_unchanged: bool) -> (Value, Value, bool) {
         message: "scripted program failure".into(),
         target_state_uncertain: opi_protocol::TargetStateKnowledge::Uncertain,
         flash_unchanged,
+        verify_effect: None,
     }));
     let owner = ConnectionCredential::issue();
     let session = scripted_attach(&state, &owner);
@@ -12858,6 +12871,7 @@ fn an_uncertain_failure_is_one_whose_data_says_the_target_state_is_unknown() {
         message: "failed".into(),
         target_state_uncertain: uncertain.into(),
         flash_unchanged: false,
+        verify_effect: None,
     };
     for (error, uncertain) in [
         (WorkerError::Crashed, true),
@@ -13124,6 +13138,7 @@ fn a_program_reset_failure_carries_the_warnings_of_its_write() {
             restarted: false,
             rtt_control_block: None,
             warnings,
+            verify_effect: None,
         });
         let error = operation::reset_failure(true, &replied).unwrap();
         serde_json::to_value(error_data(error)).unwrap()
@@ -13191,6 +13206,216 @@ async fn a_program_whose_run_reset_failed_clears_the_mark_and_drops_the_record()
         "{status}"
     );
     assert!(state.inner.lock().unwrap().hub.flash_records().is_empty());
+}
+
+// Session of a scripted worker run with args, attached to the F030
+fn verify_session(args: &[&str]) -> (RpcState, ConnectionCredential, Value) {
+    let config = SupervisorConfig {
+        program: WorkerProgram::scripted(scripted_worker(), args),
+        ..scripted_worker_config()
+    };
+    let state = RpcState::with_supervisor(config, shipped_catalog());
+    let owner = ConnectionCredential::issue();
+    let attached = call_as(
+        &state,
+        &owner,
+        &mut Negotiation::Accepted,
+        "session.attach",
+        Some(json!({"client_id": "cli", "probe": SCRIPTED_PROBE, "target": "stm32f030c8"})),
+    );
+    let session = attached["result"]["status"]["session_id"].clone();
+    assert!(session.is_string(), "{args:?}: {attached}");
+    (state, owner, session)
+}
+
+// flash.verify of three raw bytes
+fn verify_reply(state: &RpcState, owner: &ConnectionCredential, session: &Value) -> Value {
+    call_as(
+        state,
+        owner,
+        &mut Negotiation::Accepted,
+        "flash.verify",
+        Some(
+            json!({"session_id": session, "client_id": "cli", "format": "raw", "image": "AQID",
+                    "base_address": 0x0800_0000_u32}),
+        ),
+    )
+}
+
+// Flash mark of a session, None without one
+fn session_mark(state: &RpcState, owner: &ConnectionCredential, session: &Value) -> Option<u64> {
+    let status = call_as(
+        state,
+        owner,
+        &mut Negotiation::Accepted,
+        "session.status",
+        Some(json!({"session_id": session})),
+    );
+    assert!(status["result"].is_object(), "{status}");
+    status["result"]
+        .get("flash_uncertain_since_ms")
+        .map(|mark| mark.as_u64().unwrap())
+}
+
+// Set a session's flash mark as a failed flash would
+fn set_mark(state: &RpcState, session: &Value, at_ms: u64) {
+    let id: crate::SessionId = session.as_str().unwrap().parse().unwrap();
+    state
+        .inner
+        .lock()
+        .unwrap()
+        .hub
+        .mark_flash_uncertain(id, at_ms)
+        .unwrap();
+}
+
+// A matching image answers verified, writes nothing and sends only the
+// verify, never a program
+#[tokio::test]
+async fn a_verify_of_a_matching_image_answers_verified_and_sends_only_the_verify() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let log = std::env::temp_dir().join(format!("opi-hub-verify-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log);
+    let (state, owner, session) =
+        verify_session(&["success", "--command-log", log.to_str().unwrap()]);
+    let reply = verify_reply(&state, &owner, &session);
+    let result = &reply["result"];
+    assert_eq!(result["outcome"], "verified", "{reply}");
+    assert_eq!(result["bytes_written"], 0, "{reply}");
+    let lines = logged(&log);
+    let _ = std::fs::remove_file(&log);
+    let count = |tag: &str| lines.iter().filter(|line| line.as_str() == tag).count();
+    assert_eq!(count("flash_verify"), 1, "{lines:?}");
+    assert_eq!(count("flash_program"), 0, "{lines:?}");
+}
+
+// A mismatch is a verify_failed result, not an error
+#[tokio::test]
+async fn a_verify_whose_flash_differs_answers_a_verify_failed_result() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let (state, owner, session) = verify_session(&["verify-failed-on-program"]);
+    let reply = verify_reply(&state, &owner, &session);
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert_eq!(reply["result"]["outcome"], "verify_failed", "{reply}");
+    assert_eq!(reply["result"]["bytes_written"], 0, "{reply}");
+    assert_eq!(session_mark(&state, &owner, &session), None);
+}
+
+// A lost verify answers as a lost program does and leaves no flash mark
+#[tokio::test]
+async fn a_lost_verify_answers_as_a_lost_program_and_leaves_no_mark() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let (state, owner, session) = verify_session(&["crash-on-flash"]);
+    let lost = verify_reply(&state, &owner, &session);
+    let (program_state, program_owner, program_session) = verify_session(&["crash-on-flash"]);
+    let program = program_reply(&program_state, &program_owner, &program_session, true);
+    assert_eq!(program["error"]["code"], -32025, "{program}");
+    assert_eq!(lost["error"]["code"], program["error"]["code"], "{lost}");
+    assert_eq!(session_mark(&state, &owner, &session), None);
+}
+
+// A verify writes no flash record: a lost verify leaves none, where a
+// lost program leaves its record
+#[tokio::test]
+async fn a_lost_verify_leaves_no_flash_record_where_a_lost_program_does() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let records = |state: &RpcState| state.inner.lock().unwrap().hub.flash_records().len();
+    let (state, owner, session) = verify_session(&["crash-on-flash"]);
+    let lost = verify_reply(&state, &owner, &session);
+    assert_eq!(lost["error"]["code"], -32025, "{lost}");
+    assert_eq!(records(&state), 0, "{lost}");
+    let (state, owner, session) = verify_session(&["crash-on-flash"]);
+    let program = program_reply(&state, &owner, &session, true);
+    assert_eq!(program["error"]["code"], -32025, "{program}");
+    assert_eq!(records(&state), 1, "{program}");
+}
+
+// A verify, verified or verify_failed, keeps an earlier flash mark: only
+// a program clears it
+#[tokio::test]
+async fn a_verify_keeps_the_flash_mark_whether_it_matched_or_not() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let (state, owner, session) = verify_session(&["success"]);
+    set_mark(&state, &session, 1_000);
+    assert_eq!(session_mark(&state, &owner, &session), Some(1_000));
+    let reply = verify_reply(&state, &owner, &session);
+    assert_eq!(reply["result"]["outcome"], "verified", "{reply}");
+    assert_eq!(session_mark(&state, &owner, &session), Some(1_000));
+    drop(state);
+    let (state, owner, session) = verify_session(&["verify-failed-on-program"]);
+    set_mark(&state, &session, 1_000);
+    let reply = verify_reply(&state, &owner, &session);
+    assert_eq!(reply["result"]["outcome"], "verify_failed", "{reply}");
+    assert_eq!(session_mark(&state, &owner, &session), Some(1_000));
+}
+
+// After a verify the status is the core as read: a read-back verify
+// leaves it as it was, one that ran the algorithm shows it halted at
+// its reset
+#[tokio::test]
+async fn after_a_verify_the_status_is_the_core_as_read() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    for (scenario, ran) in [("success", false), ("verify-runs-algorithm", true)] {
+        let (state, owner, session) = verify_session(&[scenario]);
+        let id = session.as_str().unwrap();
+        let before = status_of(&state, id);
+        let reply = verify_reply(&state, &owner, &session);
+        assert_eq!(
+            reply["result"]["outcome"], "verified",
+            "{scenario}: {reply}"
+        );
+        let after = status_of(&state, id);
+        let state_of =
+            |status: &Value| (status["run_state"].clone(), status["stop_reason"].clone());
+        if ran {
+            assert_eq!(
+                state_of(&after),
+                (json!("halted"), json!("reset")),
+                "{after}"
+            );
+        } else {
+            assert_eq!(state_of(&after), state_of(&before), "{scenario}: {after}");
+        }
+    }
+}
+
+// Verify takes only an image's params: program's other members refused,
+// exactly one of image and upload
+#[test]
+fn a_verify_refuses_programs_other_params_and_needs_one_image() {
+    let state = rpc_state(Arc::new(StaticTargetCatalog::default()));
+    let mut ready = Negotiation::Accepted;
+    let base = json!({
+        "session_id": "sess-7f3b2c9d4e1a4b8c9d0e1f2a3b4c5d6e",
+        "client_id": "cli",
+        "format": "raw",
+        "image": "AAAA",
+        "base_address": 0x0800_0000,
+    });
+    for (name, value) in [
+        ("erase_token", json!("t")),
+        ("chip_erase", json!(true)),
+        ("verify", json!(true)),
+        ("reset", json!("run")),
+    ] {
+        let mut params = base.clone();
+        params[name] = value;
+        let error = call(&state, &mut ready, "flash.verify", Some(params))["error"].clone();
+        assert_eq!(error["code"], -32602, "{name}: {error}");
+        assert_eq!(
+            error["message"],
+            format!("unknown parameter {name}"),
+            "{name}"
+        );
+    }
+    let mut none = base.clone();
+    none.as_object_mut().unwrap().remove("image");
+    let mut both = base.clone();
+    both["upload"] = json!("upl-1");
+    for params in [none, both] {
+        let error = call(&state, &mut ready, "flash.verify", Some(params.clone()))["error"].clone();
+        assert_eq!(error["code"], -32602, "{params}: {error}");
+    }
 }
 
 // Flash lost while its replacement cannot start answers start failure
@@ -13652,6 +13877,7 @@ fn unread_counts_are_null_and_an_unread_core_state_is_unknown_on_the_wire() {
             message: "scripted".into(),
             target_state_uncertain: opi_protocol::TargetStateKnowledge::Known,
             flash_unchanged: false,
+            verify_effect: None,
         }));
         let attached = attach_at_speed(&state, &json!(4000));
         let status = &attached["result"]["status"];
@@ -14296,6 +14522,81 @@ async fn a_forced_cut_flash_reply_carries_the_stop_after_its_session_closed() {
         .await
         .expect("the stop did not end inside its bound")
         .unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// A forced stop while a verify runs past its safe point cuts no flash:
+// the stop names nothing to cut and no flash record is left
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forced_stop_during_a_verify_cuts_no_flash_and_leaves_no_record() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let _ = installed_hub_log();
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("opi-hub-stop-verify-{unique}"));
+    let gate = dir.join("gate");
+    std::fs::create_dir_all(&gate).unwrap();
+    let gate_arg = gate.to_str().unwrap();
+    let config = SupervisorConfig {
+        program: WorkerProgram::scripted(scripted_worker(), &["success", "--flash-gate", gate_arg]),
+        startup_timeout: SCRIPTED_WORKER_START,
+        discovery_deadline: SCRIPTED_WORKER_START,
+        deadlines: CommandDeadlines::FROZEN,
+        ..worker_config()
+    };
+    let records = dir.join("state");
+    let state = RpcState::with_supervisor(config, shipped_catalog())
+        .with_operator_token(ROW_OPERATOR_TOKEN.into())
+        .with_flash_records(&records);
+    let endpoint = crate::EndpointConfig::exact(SocketAddr::from(([127, 0, 0, 1], 0)));
+    let task = HubServer::for_test(endpoint.unwrap(), OriginPolicy::new([]), state.clone())
+        .unwrap()
+        .spawn()
+        .await
+        .unwrap();
+    let mut owner = negotiated_client(&task).await;
+    let attached = reply_to(
+        &mut owner,
+        2,
+        "session.attach",
+        Some(
+            json!({"client_id": "cli", "probe": "scripted-probe", "under_reset": true,
+            "target": "stm32f072rb"}),
+        ),
+    )
+    .await;
+    let session = attached["result"]["status"]["session_id"].clone();
+    assert!(session.is_string(), "{attached}");
+    send_request(
+        &mut owner,
+        3,
+        "flash.verify",
+        json!({"session_id": session, "client_id": "cli", "format": "raw", "image": "AA==",
+            "base_address": 0x0800_0000_u32}),
+    )
+    .await;
+    // Past its safe point, where a forced stop would cut a flash
+    let pid = gate_file_of(&gate, "held").await;
+    std::fs::write(gate.join(format!("{pid}.pass")), b"").unwrap();
+    assert_eq!(gate_file_of(&gate, "passed").await, pid);
+    let mut asker = negotiated_client(&task).await;
+    let stopped = reply_to(
+        &mut asker,
+        2,
+        "hub.stop",
+        Some(json!({"force": true, "operator_token": ROW_OPERATOR_TOKEN})),
+    )
+    .await;
+    assert_eq!(stopped["result"]["cutting"], json!([]), "{stopped}");
+    std::fs::write(gate.join(format!("{pid}.done")), b"").unwrap();
+    let bound = opi_protocol::HubBounds::FROZEN.stop_bound();
+    tokio::time::timeout(bound + STOP_TEST_SLACK, task.shutdown())
+        .await
+        .expect("the stop did not end inside its bound");
+    assert!(state.lock().hub.flash_records().is_empty());
+    assert!(file_records(&records).is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -16271,6 +16572,7 @@ fn worker_rows_match_the_contract_and_the_class_map() {
                 message: String::new(),
                 target_state_uncertain: knowledge,
                 flash_unchanged: false,
+                verify_effect: None,
             };
             for phase in [Phase::Command, Phase::Attach] {
                 let reason = worker_error(&error, phase, Method::DebugReadMemory).reason;
@@ -16365,6 +16667,7 @@ fn every_hub_error_lands_on_its_contract_row() {
                 message: "m".into(),
                 target_state_uncertain: knowledge,
                 flash_unchanged: false,
+                verify_effect: None,
             });
         }
     }
@@ -16564,12 +16867,14 @@ fn an_attach_worker_fault_takes_its_command_code_not_detection_failed() {
         message: "locked".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     };
     let refused = WorkerError::Typed {
         code: WorkerErrorCode::InvalidWorkerState,
         message: "no".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     };
     for (error, code, word) in [
         (WorkerError::Crashed, -32025, "worker_crashed"),
@@ -16629,6 +16934,7 @@ fn an_attach_that_finds_no_target_answers_detection_failed_and_stop() {
             message: "attach".into(),
             target_state_uncertain: TargetStateKnowledge::Known,
             flash_unchanged: false,
+            verify_effect: None,
         };
         let reply = attach_failure(RpcId::Number(1), &error).error.unwrap();
         assert_eq!(reply.code, rpc_code, "{error:?}");

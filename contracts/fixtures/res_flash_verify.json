@@ -1,0 +1,12 @@
+{
+  "id": 47,
+  "jsonrpc": "2.0",
+  "result": {
+    "affected_address": 134217728,
+    "affected_region": "main",
+    "bytes_written": 0,
+    "operation_id": 14,
+    "outcome": "verify_failed",
+    "warnings": []
+  }
+}

@@ -442,8 +442,8 @@ fn a_program_without_chip_erase_gets_no_chip_erase_line() {
 
 /// Target code that flashes from the host, with or without a chip erase
 #[derive(Debug, Clone, Copy)]
-struct HostFlash {
-    chip_erase: bool,
+pub(crate) struct HostFlash {
+    pub(crate) chip_erase: bool,
 }
 
 impl ArmDebugSequence for HostFlash {

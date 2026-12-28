@@ -1504,6 +1504,173 @@ fn a_flash_image_outside_main_flash_is_refused_naming_where_it_falls() {
     }
 }
 
+// flash.verify of image bytes through the adapter
+fn verify(
+    adapter: &mut ProbeRsAdapter,
+    image: &[u8],
+    format: ImageFormat,
+    base: Option<u64>,
+) -> WorkerReply {
+    let path = image_file(image);
+    let reply = adapter.execute(WorkerCommand::FlashVerify {
+        image_path: path.to_str().unwrap().into(),
+        format,
+        base_address: base,
+        skip_sections: Vec::new(),
+    });
+    let _ = std::fs::remove_file(&path);
+    reply
+}
+
+// Verify refuses an image outside main flash with program's refusal,
+// before any probe access (the fake probe would panic at one)
+#[test]
+fn a_verify_of_an_image_outside_main_flash_is_refused_as_a_program_is() {
+    let mut adapter = ProbeRsAdapter {
+        session: Some(fake_session("STM32F072RB")),
+        ..Default::default()
+    };
+    let image = [0x5A_u8; 16];
+    let elf = elf_at(0x2000_0000, &image);
+    for (bytes, format, base) in [
+        (&image[..], ImageFormat::Raw, Some(0x2000_0000)),
+        (&image[..], ImageFormat::Raw, Some(0x1FFF_F800)),
+        (&image[..], ImageFormat::Raw, Some(0x0801_FFF8)),
+        (&elf[..], ImageFormat::Elf, None),
+    ] {
+        let program = refusal(flash(&mut adapter, bytes, format, base));
+        let verified = refusal(verify(&mut adapter, bytes, format, base));
+        assert_eq!(
+            verified.0,
+            WorkerErrorCode::UnsupportedFlashRegion,
+            "{base:?}"
+        );
+        assert_eq!(verified.1, TargetStateKnowledge::Known, "{base:?}");
+        assert_eq!(verified, program, "{base:?}");
+    }
+}
+
+// A verify mismatch is a verify_failed result, writing nothing; another
+// loader failure stays a flash_failed error, known only if the verify only read
+#[test]
+fn a_verify_mismatch_is_a_verify_failed_result_and_another_failure_an_error() {
+    use crate::flash::verify_reply;
+    use opi_protocol::{VERIFY_SEQUENCE_WARNING, VerifyEffect};
+    use probe_rs::flashing::{CoreEffects, FlashError, TargetEffects};
+    let only_read = TargetEffects::default();
+    let result = |outcome| WorkerReply::FlashResult {
+        bytes_written: 0,
+        outcome,
+        restarted: false,
+        rtt_control_block: None,
+        warnings: Vec::new(),
+        verify_effect: Some(VerifyEffect::None),
+    };
+    assert_eq!(
+        verify_reply(Ok(()), &only_read),
+        result(FlashOutcome::Verified)
+    );
+    assert_eq!(
+        verify_reply(Err(FlashError::Verify), &only_read),
+        result(FlashOutcome::VerifyFailed)
+    );
+    let failure = || FlashError::ResetAndHalt(probe_rs::Error::Other("no halt".into()));
+    // A verify that only read flash left the target as it was
+    let reply = verify_reply(Err(failure()), &only_read);
+    assert_eq!(reply.verify_effect(), Some(VerifyEffect::None));
+    let (code, knowledge, _) = refusal(reply);
+    assert_eq!(code, WorkerErrorCode::FlashFailed);
+    assert_eq!(knowledge, TargetStateKnowledge::Known);
+    // A reset and halt that failed before the algorithm loaded may have
+    // reset a core: no effect is named and the state is uncertain
+    let mut maybe_reset = CoreEffects::default();
+    maybe_reset.unrecorded_reset_possible = true;
+    let mut reset_failed = TargetEffects::default();
+    reset_failed.cores.push(maybe_reset);
+    let reply = verify_reply(Err(failure()), &reset_failed);
+    assert_eq!(reply.verify_effect(), None);
+    let (code, knowledge, _) = refusal(reply);
+    assert_eq!(code, WorkerErrorCode::FlashFailed);
+    assert_eq!(knowledge, TargetStateKnowledge::Uncertain);
+    // A host flash sequence still names itself and its line when a
+    // reset may also have gone unrecorded
+    let mut sequence = reset_failed.clone();
+    sequence.host_sequence_ran = true;
+    let reply = verify_reply(Err(failure()), &sequence);
+    assert_eq!(reply.verify_effect(), Some(VerifyEffect::HostSequence));
+    let (code, knowledge, message) = refusal(reply);
+    assert_eq!(code, WorkerErrorCode::FlashFailed);
+    assert_eq!(knowledge, TargetStateKnowledge::Uncertain);
+    assert!(message.contains(VERIFY_SEQUENCE_WARNING), "{message}");
+}
+
+// A verify that loaded the algorithm and reset the core says both, on a
+// result as a warning and on an error in its message
+#[test]
+fn a_verify_that_loaded_the_algorithm_and_reset_the_core_says_so() {
+    use crate::flash::verify_reply;
+    use opi_protocol::{VERIFY_RAN_WARNING, VerifyEffect};
+    use probe_rs::flashing::{CoreEffects, FlashError, TargetEffects};
+    let mut loaded = CoreEffects::default();
+    loaded.algorithm_loaded = true;
+    loaded.reset = true;
+    let mut ran = TargetEffects::default();
+    ran.cores.push(loaded);
+    for (ended, expected) in [
+        (Ok(()), FlashOutcome::Verified),
+        (Err(FlashError::Verify), FlashOutcome::VerifyFailed),
+    ] {
+        let reply = verify_reply(ended, &ran);
+        assert_eq!(reply.verify_effect(), Some(VerifyEffect::Algorithm));
+        let WorkerReply::FlashResult {
+            outcome, warnings, ..
+        } = reply
+        else {
+            panic!("not a flash result: {reply:?}");
+        };
+        assert_eq!(outcome, expected);
+        assert_eq!(warnings, [VERIFY_RAN_WARNING]);
+    }
+    let failure = FlashError::ResetAndHalt(probe_rs::Error::Other("no halt".into()));
+    let reply = verify_reply(Err(failure), &ran);
+    assert_eq!(reply.verify_effect(), Some(VerifyEffect::Algorithm));
+    let (code, knowledge, message) = refusal(reply);
+    assert_eq!(code, WorkerErrorCode::FlashFailed);
+    assert_eq!(knowledge, TargetStateKnowledge::Uncertain);
+    assert!(message.contains(VERIFY_RAN_WARNING), "{message}");
+}
+
+/// Target code whose read of the device's memory map fails
+#[derive(Debug)]
+struct NoMemoryMap;
+
+impl probe_rs::architecture::arm::sequences::ArmDebugSequence for NoMemoryMap {
+    fn detect_memory_map(
+        &self,
+        _: &mut Session,
+        _: &mut Vec<MemoryRegion>,
+    ) -> Result<(), probe_rs::flashing::FlashError> {
+        let failure = probe_rs::Error::Other("no memory map".into());
+        Err(probe_rs::flashing::FlashError::Core(failure))
+    }
+}
+
+// A load that failed on the target may have changed it, so the refusal
+// of its verify does not say that nothing ran
+#[test]
+fn a_verify_whose_image_load_failed_on_the_target_names_no_effect() {
+    let mut target = crate::algorithm_choice_tests::built_in("STM32F072RB");
+    target.debug_sequence = probe_rs::config::DebugSequence::Arm(std::sync::Arc::new(NoMemoryMap));
+    let mut adapter = crate::algorithm_choice_tests::attached(target, TargetRegistry::default());
+    let reply = verify(&mut adapter, &[0; 4], ImageFormat::Raw, Some(0x0800_0000));
+    let effect = reply.verify_effect();
+    let (code, knowledge, message) = refusal(reply);
+    assert_eq!(code, WorkerErrorCode::FlashFailed, "{message}");
+    assert_eq!(knowledge, TargetStateKnowledge::Uncertain, "{message}");
+    assert!(message.contains("no memory map"), "{message}");
+    assert_eq!(effect, None, "{message}");
+}
+
 // Refusal of 16 image bytes at u64::MAX - 15 (their end wraps)
 const PAST_THE_END: &str =
     "image bytes 0xfffffffffffffff0..0xffffffffffffffff pass the end of the address space";
@@ -3533,6 +3700,7 @@ fn only_a_finished_erase_sets_the_mark() {
             restarted: false,
             rtt_control_block: None,
             warnings: Vec::new(),
+            verify_effect: None,
         };
         assert_eq!(erase_mark(&result, map), None, "{outcome:?}");
     }
@@ -5935,6 +6103,7 @@ fn flash_result(outcome: FlashOutcome, rtt_control_block: Option<u64>) -> Worker
         restarted: true,
         rtt_control_block,
         warnings: Vec::new(),
+        verify_effect: None,
     }
 }
 
@@ -5952,6 +6121,7 @@ fn the_flashed_block_is_the_last_flash_result_that_named_one() {
         message: "program failed".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     };
     let verify_failed = flash_result(FlashOutcome::VerifyFailed, None);
     let ack = WorkerReply::Ack {

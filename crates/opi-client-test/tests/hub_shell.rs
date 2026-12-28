@@ -1068,6 +1068,7 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
                 restarted: true,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                verify_effect: None,
             },
         ),
         (
@@ -1078,6 +1079,7 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
                 restarted: true,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                verify_effect: None,
             },
         ),
         (
@@ -1094,6 +1096,7 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
                 restarted: false,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                verify_effect: None,
             },
         ),
     ];
@@ -1194,6 +1197,7 @@ fn the_scripted_worker_reports_each_stage_before_a_flash_result() {
                 restarted: true,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                verify_effect: None,
             }
         )
     );
@@ -14123,7 +14127,7 @@ async fn a_member_its_contract_does_not_list_is_refused_by_name() {
             Some((method.name(), params))
         })
         .collect();
-    assert_eq!(rows.len(), 40);
+    assert_eq!(rows.len(), 41);
     let status = status_of(&mut owner, &session).await;
     let sent = logged(&log);
     for (method, params) in &rows {
@@ -22089,6 +22093,18 @@ async fn a_failing_user_file_refuses_erase_and_program_until_accepted_and_logs_e
             .unwrap_or_else(|| panic!("{method} {params} was not refused"));
         assert_user_file_refused(&error, &["regions_overlap"], &file);
     }
+    // A verify is refused too, its way on names the verify
+    let error = rpc(&mut owner, "flash.verify", program(serde_json::json!({})))
+        .await
+        .error
+        .expect("the verify was not refused");
+    assert_eq!(error.code, -32019, "{error:?}");
+    let data = error.data.expect("refusal data");
+    assert_eq!(data["code"], "user_file_check_failed", "{data}");
+    let detail = data["detail"].as_str().unwrap();
+    assert!(detail.contains("for this one verify"), "{detail}");
+    assert!(!detail.contains("erase or program"), "{detail}");
+    assert_eq!(logged_commands(&log, "flash_verify"), 0);
     assert_eq!(logged_commands(&log, "flash_erase"), 0);
     assert_eq!(logged_commands(&log, "flash_program"), 0);
     let accepted_lines = || {

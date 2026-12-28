@@ -7,7 +7,7 @@ use futures_util::{SinkExt, StreamExt};
 
 use opi_client::{
     Client, ClientError, Direction, Event, Events, FaultCause, FaultStatus, Options, Session,
-    connect_discovered_pinned, connect_pinned,
+    VerifyOptions, connect_discovered_pinned, connect_pinned,
 };
 use opi_hub::{
     CatalogConfig, CommandDeadlines, EndpointConfig, HubLog, HubServer, HubServerTask,
@@ -582,6 +582,29 @@ async fn program_and_erase_give_typed_flash_results_from_a_real_hub() {
         Some(Lenient::Known(FlashRegion::Main))
     );
     assert!(erased.operation_id > programmed.operation_id);
+    client.close().await;
+}
+
+// Verify through the client answers verified, nothing written
+#[tokio::test]
+async fn verify_gives_a_typed_flash_result_from_a_real_hub() {
+    let (_hub, client, _) = on_hub("success", "agent-a").await;
+    let (session, _) = bounded(client.attach(
+        SCRIPTED_PROBE,
+        Some("STM32F072RB"),
+        Some(TargetTransport::Swd),
+        true,
+        None,
+    ))
+    .await
+    .unwrap();
+    let image = vec![0xde, 0xad, 0xbe, 0xef];
+    let options = VerifyOptions::default();
+    let verified = bounded(session.verify(ImageFormat::Raw, image, Some(FLASH), options))
+        .await
+        .unwrap();
+    assert_eq!(verified.outcome, Lenient::Known(FlashOutcome::Verified));
+    assert_eq!(verified.bytes_written, Some(0));
     client.close().await;
 }
 

@@ -188,6 +188,15 @@
             "added_ms": 135070,
             "step_margin_ms": 2000
           },
+          "method": "flash.verify",
+          "restarts_on_progress": true
+        },
+        {
+          "budget_ms": 141070,
+          "flash": {
+            "added_ms": 135070,
+            "step_margin_ms": 2000
+          },
           "method": "flash.erase",
           "restarts_on_progress": true
         },

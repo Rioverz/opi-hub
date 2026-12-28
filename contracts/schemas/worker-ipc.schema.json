@@ -465,6 +465,48 @@
         {
           "additionalProperties": false,
           "properties": {
+            "base_address": {
+              "oneOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "command": {
+              "const": "flash_verify"
+            },
+            "format": {
+              "enum": [
+                "elf",
+                "hex",
+                "raw"
+              ],
+              "type": "string"
+            },
+            "image_path": {
+              "type": "string"
+            },
+            "skip_sections": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "command",
+            "format",
+            "image_path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "authorize_destructive": {
               "type": "boolean"
             },
@@ -778,7 +820,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 25
+          "const": 26
         }
       },
       "required": [
@@ -1166,6 +1208,14 @@
               "minimum": 0,
               "type": "integer"
             },
+            "verify_effect": {
+              "enum": [
+                "none",
+                "algorithm",
+                "host_sequence"
+              ],
+              "type": "string"
+            },
             "warnings": {
               "items": {
                 "type": "string"
@@ -1283,6 +1333,14 @@
             },
             "target_state_uncertain": {
               "type": "boolean"
+            },
+            "verify_effect": {
+              "enum": [
+                "none",
+                "algorithm",
+                "host_sequence"
+              ],
+              "type": "string"
             }
           },
           "required": [
@@ -1905,7 +1963,7 @@
           "type": "integer"
         },
         "version": {
-          "const": 25
+          "const": 26
         }
       },
       "required": [

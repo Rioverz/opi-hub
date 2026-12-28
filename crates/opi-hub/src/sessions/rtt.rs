@@ -685,6 +685,15 @@ impl RttSession {
         }
     }
 
+    /// A verify ran the flash algorithm, the handle ends
+    ///
+    /// It overwrote RAM without clearing the block header, so halted
+    /// tries stay off until a fresh header
+    pub(super) fn verify_ran(&mut self) {
+        self.drop_handle();
+        self.halted_gate = HaltedTries::Off;
+    }
+
     /// Drop the handle (a scan pass starts over, nothing found kept)
     pub(super) fn drop_handle(&mut self) {
         if self.handle.take().is_some() {

@@ -478,6 +478,7 @@ fn no_flash_step() -> WorkerReply {
         message: "no flash step reported; flash refused".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }
 }
 
@@ -892,6 +893,7 @@ pub fn version_refusal(header: EnvelopeHeader) -> ReplyEnvelope {
             ),
             target_state_uncertain: TargetStateKnowledge::Known,
             flash_unchanged: false,
+            verify_effect: None,
         },
     }
 }

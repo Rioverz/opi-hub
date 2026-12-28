@@ -34,7 +34,9 @@ FIXTURES = CONTRACTS / "fixtures"
 
 API_VERSION = "0.4.0"          # RPC_API_VERSION, pre-1.0 caret (docs/CONTRACTS.md section 2)
 JSONRPC_VERSION = "2.0"
-WORKER_IPC_VERSION = 25
+WORKER_IPC_VERSION = 26
+# What a verify did to the target, worker to hub only
+VERIFY_EFFECT = {"type": "string", "enum": ["none", "algorithm", "host_sequence"]}
 # Largest kHz whose Hz fit 32 bits (MAX_SPEED_KHZ in opi-protocol)
 MAX_SPEED_KHZ = 4294967
 OPENRPC_SPEC = "1.3.2"
@@ -656,8 +658,9 @@ SCHEMAS_DEFS: dict[str, dict] = {
                        "for its result or cancelled event. kind is the method "
                        "name; the kind at the top level and in origin is an "
                        "owner kind. Absent when no command runs. A debug.* "
-                       "command, session.detach, flash.program, flash.erase "
-                       "or rtt.write request whose start_within_ms passed "
+                       "command, session.detach, flash.program, flash.verify, "
+                       "flash.erase or rtt.write request whose start_within_ms "
+                       "passed "
                        "before the hub started it is refused -32012 "
                        "operation_in_flight too, never started.",
         "properties": {
@@ -931,7 +934,7 @@ SCHEMAS_DEFS: dict[str, dict] = {
         "type": "object",
         "description": "one method by its wire name. budget_ms absent is a "
                        "method opi-hub leaves unbounded; flash is present "
-                       "only for flash.program and flash.erase",
+                       "only for flash.program, flash.erase and flash.verify",
         "required": ["method", "restarts_on_progress"],
         "properties": {
             "method": {"type": "string"},
@@ -992,7 +995,7 @@ NEGOTIATE_BUDGETS_MS = [
     ("debug.clear_breakpoint", 133140), ("debug.set_watchpoint", 133140),
     ("debug.clear_watchpoint", 133140), ("debug.load_debug_info", 146070),
     ("debug.stack_trace", 146070),
-    ("flash.program", 141070),
+    ("flash.program", 141070), ("flash.verify", 141070),
     ("flash.erase", 141070), ("gdb.info", 21000), ("rtt.subscribe", 227070),
     ("rtt.unsubscribe", 21000), ("rtt.read", 26000), ("rtt.write", 135070),
     ("upload.create", 21000), ("upload.append", 21000),
@@ -1872,6 +1875,62 @@ METHODS: list[tuple] = [
            ["format"]),
      sref("FlashResult"),
      MUTATE_ERRS + ["FlashGateRejected", "CapabilityUnavailable"]),
+    ("flash.verify", "Compare flash with an ELF/HEX/raw image through "
+     "probe-rs; nothing is erased or written. Raw requires an explicit base "
+     "address. Emits flash.progress with stage verify; returns the final "
+     "result with outcome verified or verify_failed (a mismatch is a result, "
+     "not an error) and bytes_written 0. A probe-rs failure during the "
+     "compare, after a verify that only read, is flash_failed with probe-rs's "
+     "message and the target state known; a lost probe is a loss as for any command. probe-rs loads the "
+     "target's flash algorithm only when its compare needs it. The load "
+     "resets and halts the core and overwrites target RAM, so run "
+     "debug.reset before debug.run; "
+     "the result's warnings then hold a line that starts \"verify loaded the "
+     "flash algorithm\". On a target "
+     "that flashes with its own sequence, probe-rs runs that sequence "
+     "instead and the line starts \"verify ran the target's flash "
+     "sequence\". If a verify fails after it loaded the flash algorithm or "
+     "ran a flash sequence, the error carries the same line and the target "
+     "state is uncertain (the core may still be running that code), so use "
+     "debug.reset, not debug.run. Otherwise probe-rs only reads flash "
+     "through the core, and then the verify leaves the core as it was. On "
+     "some NXP MCX A parts that compare also runs a flash controller command, even "
+     "while the firmware runs, and no warning says so. On a "
+     "target that flashes with its own sequence (such as GD32H7), a verify compares whole flash pages, so bytes in "
+     "those pages that the image does not cover must be erased, or the "
+     "outcome is verify_failed. A verify that is refused or cancelled leaves "
+     "the core, RTT and the semihosting console as they were. A verify may "
+     "have run code on the target when it loaded the flash algorithm, ran a "
+     "flash sequence or failed in the reset and halt for the flash "
+     "algorithm, or when it ended with no clear answer from the "
+     "worker: a timeout, an abort, a lost worker or a malformed reply. These "
+     "last four are the hub's own errors, not flash_failed. A verify "
+     "of this kind that ends in an error leaves the target state uncertain. Only "
+     "such a verify ends an attached RTT handle, the semihosting run and "
+     "exit. The RTT block of the last ELF "
+     "programmed stays. A verify never "
+     "sets or clears the flash-uncertain mark and writes no flash record. "
+     "skip_sections names ELF sections to skip, as in "
+     "flash.program. The target checks are a program's: the session's target "
+     "must be exact, and a target user file that fails a check needs "
+     "accept_failed_checks; no erase_token is taken. A param of flash.program "
+     "that a verify does not take (verify, restore_unwritten, preverify, "
+     "disable_double_buffering, reset, chip_erase, erase_token) is refused "
+     "-32602. An image with no data is refused with invalid_image_encoding. "
+     "An image with bytes outside main flash is refused as "
+     "flash.program refuses it. A session whose status has no flash_step_ms is "
+     "refused -32021 (data.code no_flash_step), as flash.program. "
+     + REQUEST_LIMIT.format("image") + " " + IMAGE_OR_UPLOAD.format("image")
+     + " The upload stays after the call. " + USER_FILE_GATE,
+     _sess({"format": {"type": "string", "enum": IMAGE_FORMATS},
+            "image": BYTES_B64,
+            "upload": UPLOAD_ID,
+            "base_address": {"oneOf": [HEX_ADDR, {"type": "null"}]},
+            "skip_sections": {"type": "array", "items": {"type": "string"}},
+            "accept_failed_checks": USER_FILE_ACCEPTANCE},
+           ["format"]),
+     sref("FlashResult"),
+     MUTATE_ERRS + ["FlashGateRejected", "CapabilityUnavailable"]),
     ("flash.erase", "Erase a region. The erase_token must name the session's "
      "target exactly as the attach status reports it (target.probe_rs_target, "
      "e.g. STM32F072RB; a client fills it from the status, not from user input) "
@@ -2230,6 +2289,14 @@ WORKER_COMMANDS = [
                                              "items": {"type": "string"}},
                            "chip_erase": {"type": "boolean"}},
          ["format", "image_path", "verify", "reset"]),
+    # Compare only: no erase, no write, no reset after
+    _cmd("flash_verify", {"format": {"type": "string",
+                                     "enum": IMAGE_FORMATS},
+                          "image_path": {"type": "string"},
+                          "base_address": {"oneOf": [U64, {"type": "null"}]},
+                          "skip_sections": {"type": "array",
+                                            "items": {"type": "string"}}},
+         ["format", "image_path"]),
     _cmd("flash_erase", {"region": {"type": "string",
                                     "enum": ["main", "option", "otp",
                                              "external"]},
@@ -2348,7 +2415,10 @@ WORKER_REPLIES = [
                           # Optional warning lines of a program outside
                           # boot flash (since IPC version 13)
                           "warnings": {"type": "array",
-                                       "items": {"type": "string"}}},
+                                       "items": {"type": "string"}},
+                          # What a verify did, on every verify reply
+                          # (since IPC version 26)
+                          "verify_effect": VERIFY_EFFECT},
          ["outcome", "bytes_written", "restarted"]),
     # Final reply of command stopped at safe point (never the cancel reply)
     # A memory write also names bytes it completed, absent when 0
@@ -2365,7 +2435,10 @@ WORKER_REPLIES = [
     _rep("error", {"code": {"type": "string", "enum": WORKER_ERROR_CODES},
                    "message": {"type": "string"},
                    "target_state_uncertain": {"type": "boolean"},
-                   "flash_unchanged": {"type": "boolean"}},
+                   "flash_unchanged": {"type": "boolean"},
+                   # What a verify did, on every verify reply
+                   # (since IPC version 26, absent reads as ran)
+                   "verify_effect": VERIFY_EFFECT},
          ["code", "message", "target_state_uncertain"]),
     # detect reply (target probe-rs attached, transport used)
     _rep("detected", {"target": {"type": "string"},
@@ -3259,6 +3332,21 @@ def _rpc_fixtures() -> dict[str, dict]:
                    "format": "elf", "upload": 3, "preverify": True,
                    "disable_double_buffering": True,
                    "skip_sections": [".extflash"], "reset": "halt"}}
+    fx["req_flash_verify"] = {
+        "jsonrpc": "2.0", "id": 47, "method": "flash.verify",
+        "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",
+                   "format": "raw", "image": "3q2+7w==",
+                   "base_address": 134217728}}
+    fx["req_flash_verify_upload"] = {
+        "jsonrpc": "2.0", "id": 48, "method": "flash.verify",
+        "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",
+                   "format": "elf", "upload": 3,
+                   "skip_sections": [".extflash"]}}
+    fx["res_flash_verify"] = {
+        "jsonrpc": "2.0", "id": 47,
+        "result": {"operation_id": 14, "outcome": "verify_failed",
+                   "affected_address": 134217728, "affected_region": "main",
+                   "bytes_written": 0, "warnings": []}}
     fx["req_flash_erase_range"] = {
         "jsonrpc": "2.0", "id": 45, "method": "flash.erase",
         "params": {"session_id": SESSION_ID_EXAMPLE, "client_id": "cli",
@@ -3468,6 +3556,8 @@ _WORKER_CMD_BODIES: dict[str, dict] = {
     "flash_erase_range": {"address": 134217728, "length": 2048},
     "load_debug_info": {"elf_path": "/srv/opi/state/images/.tmpQ7r2Lw"},
     "stack_trace": {"max_frames": 64},
+    "flash_verify": {"format": "elf", "image_path": "/srv/opi/state/images/.tmpV7c2Lm",
+                     "skip_sections": [".extflash"]},
 }
 _WORKER_REPLY_BODIES: dict[str, dict] = {
     "ready": {"engine": "probe-rs", "engine_version": "0.32.0"},

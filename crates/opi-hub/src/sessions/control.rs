@@ -685,6 +685,21 @@ impl<W: SessionWorker> SessionHub<W> {
         Ok(())
     }
 
+    /// A verify ran the flash algorithm (or failed, so it may have)
+    ///
+    /// Target RAM may be overwritten, so the RTT handle ends and the run
+    /// state clears, as at the start of a reset
+    pub(crate) fn verify_ran(&mut self, session: SessionId) -> Result<(), SessionError> {
+        let runtime = self.runtime_mut(session)?;
+        runtime.rtt.verify_ran();
+        runtime.rtt.core_ran();
+        runtime.not_run_since_reset = false;
+        if let Some(console) = runtime.semihosting.as_mut() {
+            console.exit = None;
+        }
+        Ok(())
+    }
+
     /// Drop a subscription whose attach never ran (no-op if gone)
     pub(crate) fn rtt_abandon(
         &mut self,

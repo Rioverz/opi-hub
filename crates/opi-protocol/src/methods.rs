@@ -43,6 +43,7 @@ pub enum Method {
     DebugLoadDebugInfo,
     DebugStackTrace,
     FlashProgram,
+    FlashVerify,
     FlashErase,
     GdbInfo,
     RttSubscribe,
@@ -57,7 +58,7 @@ pub enum Method {
 
 impl Method {
     /// Every method in contract order
-    pub const ALL: [Method; 46] = [
+    pub const ALL: [Method; 47] = [
         Self::HubStatus,
         Self::HubNegotiate,
         Self::HubStop,
@@ -94,6 +95,7 @@ impl Method {
         Self::DebugLoadDebugInfo,
         Self::DebugStackTrace,
         Self::FlashProgram,
+        Self::FlashVerify,
         Self::FlashErase,
         Self::GdbInfo,
         Self::RttSubscribe,
@@ -145,6 +147,7 @@ impl Method {
             Self::DebugLoadDebugInfo => "debug.load_debug_info",
             Self::DebugStackTrace => "debug.stack_trace",
             Self::FlashProgram => "flash.program",
+            Self::FlashVerify => "flash.verify",
             Self::FlashErase => "flash.erase",
             Self::GdbInfo => "gdb.info",
             Self::RttSubscribe => "rtt.subscribe",
@@ -209,6 +212,7 @@ pub const TARGET_OPERATION_ROUTES: &[(Method, &str)] = &[
     (Method::DebugSetWatchpoint, "watchpoint_set"),
     (Method::DebugClearWatchpoint, "watchpoint_clear"),
     (Method::FlashProgram, "flash_program"),
+    (Method::FlashVerify, "flash_verify"),
     (Method::FlashErase, "flash_erase"),
     (Method::RttWrite, "rtt_write"),
 ];

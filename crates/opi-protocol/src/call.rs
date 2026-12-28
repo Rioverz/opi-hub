@@ -8,18 +8,19 @@ use crate::{
     DebugLoadDebugInfoParams, DebugLoadDebugInfoResult, DebugReadMemoryParams,
     DebugReadRegisterParams, DebugSetBreakpointParams, DebugSetWatchpointParams,
     DebugStackTraceParams, DebugStackTraceResult, DebugWriteMemoryParams, DebugWriteRegisterParams,
-    FlashEraseParams, FlashProgramParams, FlashProgressParams, FlashResult, GdbInfoParams,
-    GdbInfoResult, HubNegotiateParams, HubNegotiateResult, HubStatusResult, HubStopParams,
-    HubStopResult, HubStoppingParams, MemoryBlock, Method, ProbeListResult, ProbeTemperatureResult,
-    ProbeVtrefParams, ProbeVtrefResult, RegisterValue, RttReadParams, RttSubscribeParams,
-    RttSubscribed, RttText, RttUnsubscribeParams, RttUnsubscribed, RttWriteParams, RttWritten,
-    SemihostingReadParams, SemihostingText, SessionAttachParams, SessionAttachResult,
-    SessionControlChangedParams, SessionDetachResult, SessionForceControlParams,
-    SessionForceControlResult, SessionListResult, SessionOperationParams, SessionParams,
-    SessionReadParams, SessionReleaseControlResult, SessionSnapshot, SessionStateChangedParams,
-    SessionStatus, SessionSubscriptionOverflowedParams, SessionTargetRecoveredParams,
-    TargetIdentity, TargetListResult, TargetResolveParams, TargetSearchParams, UploadAppendParams,
-    UploadAppended, UploadCreateParams, UploadCreated, UploadDiscardParams, UploadDiscarded,
+    FlashEraseParams, FlashProgramParams, FlashProgressParams, FlashResult, FlashVerifyParams,
+    GdbInfoParams, GdbInfoResult, HubNegotiateParams, HubNegotiateResult, HubStatusResult,
+    HubStopParams, HubStopResult, HubStoppingParams, MemoryBlock, Method, ProbeListResult,
+    ProbeTemperatureResult, ProbeVtrefParams, ProbeVtrefResult, RegisterValue, RttReadParams,
+    RttSubscribeParams, RttSubscribed, RttText, RttUnsubscribeParams, RttUnsubscribed,
+    RttWriteParams, RttWritten, SemihostingReadParams, SemihostingText, SessionAttachParams,
+    SessionAttachResult, SessionControlChangedParams, SessionDetachResult,
+    SessionForceControlParams, SessionForceControlResult, SessionListResult,
+    SessionOperationParams, SessionParams, SessionReadParams, SessionReleaseControlResult,
+    SessionSnapshot, SessionStateChangedParams, SessionStatus, SessionSubscriptionOverflowedParams,
+    SessionTargetRecoveredParams, TargetIdentity, TargetListResult, TargetResolveParams,
+    TargetSearchParams, UploadAppendParams, UploadAppended, UploadCreateParams, UploadCreated,
+    UploadDiscardParams, UploadDiscarded,
 };
 
 /// Contract method with its params and result types
@@ -93,6 +94,7 @@ calls! {
     DebugLoadDebugInfo => DebugLoadDebugInfo, DebugLoadDebugInfoParams, DebugLoadDebugInfoResult;
     DebugStackTrace => DebugStackTrace, DebugStackTraceParams, DebugStackTraceResult;
     FlashProgram => FlashProgram, FlashProgramParams, FlashResult;
+    FlashVerify => FlashVerify, FlashVerifyParams, FlashResult;
     FlashErase => FlashErase, FlashEraseParams, FlashResult;
     GdbInfo => GdbInfo, GdbInfoParams, GdbInfoResult;
     RttSubscribe => RttSubscribe, RttSubscribeParams, RttSubscribed;

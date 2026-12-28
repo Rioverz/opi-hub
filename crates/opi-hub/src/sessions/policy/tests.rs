@@ -49,6 +49,12 @@ fn sent_command(method: Method) -> Option<WorkerCommand> {
             disable_double_buffering: false,
             skip_sections: Vec::new(),
         },
+        Method::FlashVerify => WorkerCommand::FlashVerify {
+            image_path: String::new(),
+            format: opi_protocol::ImageFormat::Raw,
+            base_address: Some(0),
+            skip_sections: Vec::new(),
+        },
         Method::FlashErase => WorkerCommand::FlashErase {
             erase_all: false,
             region: opi_protocol::FlashRegion::Main,

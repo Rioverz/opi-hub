@@ -1,0 +1,13 @@
+{
+  "body": {
+    "command": "flash_verify",
+    "format": "elf",
+    "image_path": "/srv/opi/state/images/.tmpV7c2Lm",
+    "skip_sections": [
+      ".extflash"
+    ]
+  },
+  "generation": 1,
+  "request_id": 31,
+  "version": 26
+}

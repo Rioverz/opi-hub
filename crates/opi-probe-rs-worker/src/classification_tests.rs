@@ -29,6 +29,7 @@ fn a_commit_whose_readback_differs_answers_verify_failed() {
         restarted: false,
         rtt_control_block: None,
         warnings: Vec::new(),
+        verify_effect: None,
     };
     assert_eq!(
         program_reply(
@@ -93,6 +94,7 @@ fn a_program_that_failed_before_any_flash_step_says_nothing_was_written() {
             ),
             target_state_uncertain: TargetStateKnowledge::Uncertain,
             flash_unchanged: true,
+            verify_effect: None,
         }
     );
 }
@@ -111,6 +113,7 @@ fn a_program_that_may_have_written_answers_flash_failed_without_flash_unchanged(
             message: chain_message(&failure()),
             target_state_uncertain: TargetStateKnowledge::Uncertain,
             flash_unchanged: false,
+            verify_effect: None,
         }
     );
 }
@@ -936,6 +939,7 @@ fn an_attach_failure_that_is_not_a_lock_keeps_target_attach_failed_and_its_chain
                 message: chain_message(&failure),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             },
             "{failure:?}"
         );
@@ -960,6 +964,7 @@ fn a_failed_auto_selection_is_target_not_detected_and_other_attach_failures_keep
                 message: chain_message(&failure),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             },
             "{failure:?}"
         );
@@ -982,6 +987,7 @@ fn a_failed_auto_selection_is_target_not_detected_and_other_attach_failures_keep
             message: chain_message(&named),
             target_state_uncertain: TargetStateKnowledge::Known,
             flash_unchanged: false,
+            verify_effect: None,
         }
     );
 }
@@ -1045,6 +1051,7 @@ fn an_error_reply_names_every_cause_below_the_failure() {
             message: format!("image staging failed: could not write the staged image: {os_text}"),
             target_state_uncertain: TargetStateKnowledge::Known,
             flash_unchanged: false,
+            verify_effect: None,
         }
     );
     // Worker text goes out as given
@@ -1059,6 +1066,7 @@ fn an_error_reply_names_every_cause_below_the_failure() {
             message: "no target is attached".into(),
             target_state_uncertain: TargetStateKnowledge::Uncertain,
             flash_unchanged: false,
+            verify_effect: None,
         }
     );
 }
@@ -1075,6 +1083,7 @@ fn a_finished_programs_reset_keeps_its_reply_and_logs_a_failure() {
         restarted,
         rtt_control_block: None,
         warnings,
+        verify_effect: None,
     };
     let result = |outcome, restarted| with(outcome, restarted, Vec::new());
     // Specified wording, spelled out so a changed prefix fails here
@@ -1161,6 +1170,7 @@ fn chunk_warnings_go_before_the_reset_halt_line() {
         restarted: false,
         rtt_control_block: None,
         warnings,
+        verify_effect: None,
     };
     let mut got = reply(vec!["reset".into()]);
     crate::attached::attach_chunk_warnings(&mut got, vec!["chunk 1".into(), "chunk 2".into()]);
@@ -1176,6 +1186,7 @@ fn chunk_warnings_go_before_the_reset_halt_line() {
         message: "no target is attached".into(),
         target_state_uncertain: TargetStateKnowledge::Uncertain,
         flash_unchanged: false,
+        verify_effect: None,
     };
     let mut kept = refused.clone();
     crate::attached::attach_chunk_warnings(&mut kept, vec!["chunk".into()]);
@@ -1193,6 +1204,7 @@ fn a_finished_erase_answers_erased_and_not_restarted() {
             restarted: false,
             rtt_control_block: None,
             warnings: Vec::new(),
+            verify_effect: None,
         }
     );
 }
@@ -1718,6 +1730,7 @@ fn an_asked_clock_leaves_every_other_attach_answer_as_today() {
             message: chain_message(&auto),
             target_state_uncertain: TargetStateKnowledge::Known,
             flash_unchanged: false,
+            verify_effect: None,
         }
     );
     let timeout = probe_rs::Error::Probe(DebugProbeError::Timeout);

@@ -23,7 +23,7 @@
       "type": "object"
     },
     "MethodBudget": {
-      "description": "one method by its wire name. budget_ms absent is a method opi-hub leaves unbounded; flash is present only for flash.program and flash.erase",
+      "description": "one method by its wire name. budget_ms absent is a method opi-hub leaves unbounded; flash is present only for flash.program, flash.erase and flash.verify",
       "properties": {
         "budget_ms": {
           "minimum": 0,

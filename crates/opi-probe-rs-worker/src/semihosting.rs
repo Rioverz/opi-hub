@@ -62,6 +62,15 @@ enum Handled {
 }
 
 impl Console {
+    /// After a verify reply, a verify that ran code left the core halted
+    pub(crate) fn verified(&mut self, reply: &WorkerReply) {
+        if reply.verify_touched() {
+            self.client_run = false;
+            self.exited = false;
+            self.pc_written = false;
+        }
+    }
+
     /// Track who runs core, called before every command
     pub(crate) fn note(&mut self, command: &WorkerCommand) {
         match command {
@@ -104,7 +113,9 @@ impl Console {
                 self.exited = false;
                 self.pc_written = false;
             }
-            WorkerCommand::Hello { .. }
+            // A verify that ran code ends the run after its reply
+            WorkerCommand::FlashVerify { .. }
+            | WorkerCommand::Hello { .. }
             | WorkerCommand::Detect { .. }
             | WorkerCommand::Status
             | WorkerCommand::ReadMemory { .. }

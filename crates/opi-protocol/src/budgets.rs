@@ -57,8 +57,11 @@ impl HubBounds {
                     budget_ms: bound
                         .map(|bound| millis(bound.limit.saturating_sub(Self::transport_slack()))),
                     restarts_on_progress: bound.is_some_and(|bound| bound.restarts_on_progress),
-                    flash: matches!(method, Method::FlashProgram | Method::FlashErase)
-                        .then(|| self.flash_budget()),
+                    flash: matches!(
+                        method,
+                        Method::FlashProgram | Method::FlashVerify | Method::FlashErase
+                    )
+                    .then(|| self.flash_budget()),
                 }
             })
             .collect();

@@ -630,7 +630,7 @@ impl Client {
         }
         match (self.budgets.get(), method) {
             (Some(budgets), _) => budgets.call_bound(method, step),
-            (None, Method::FlashProgram | Method::FlashErase) => {
+            (None, Method::FlashProgram | Method::FlashVerify | Method::FlashErase) => {
                 Some(self.bounds.flash_call_bound(step))
             }
             (None, _) => self.bounds.call_bound(method),

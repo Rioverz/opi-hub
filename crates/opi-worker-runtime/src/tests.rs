@@ -500,6 +500,7 @@ impl WorkerAdapter for Reporting {
                 restarted: false,
                 rtt_control_block: None,
                 warnings: Vec::new(),
+                verify_effect: None,
             }
         } else {
             WorkerReply::Ack {
@@ -587,6 +588,7 @@ fn only_a_flash_writes_its_progress_and_before_its_reply() {
                     restarted: false,
                     rtt_control_block: None,
                     warnings: Vec::new(),
+                    verify_effect: None,
                 }
             ),
             (
@@ -729,6 +731,7 @@ fn a_command_at_another_ipc_version_is_answered_and_the_worker_keeps_serving() {
                 ),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             }
         );
     }
@@ -833,6 +836,7 @@ impl WorkerAdapter for Flashing {
             restarted: false,
             rtt_control_block: None,
             warnings: Vec::new(),
+            verify_effect: None,
         };
         match self.plan {
             Plan::Gated => {
@@ -853,6 +857,7 @@ impl WorkerAdapter for Flashing {
                     message: "bad image".into(),
                     target_state_uncertain: TargetStateKnowledge::Known,
                     flash_unchanged: false,
+                    verify_effect: None,
                 }
             }
             Plan::Reports(count) => {
@@ -1327,6 +1332,7 @@ impl WorkerAdapter for Cued {
             restarted: false,
             rtt_control_block: None,
             warnings: Vec::new(),
+            verify_effect: None,
         }
     }
 }

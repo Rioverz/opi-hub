@@ -65,6 +65,8 @@ pub(super) enum Scenario {
     VerifyProgressPastIdle,
     /// Program done, then one verify report and silence
     StallInVerify,
+    /// Verify loads the flash algorithm (core reset and halted)
+    VerifyRunsAlgorithm,
     Pinned,
     PinnedBreakpoints,
     PinnedComparators,
@@ -140,7 +142,7 @@ pub(super) enum Scenario {
 }
 
 impl Scenario {
-    pub(super) const ALL: [Scenario; 119] = [
+    pub(super) const ALL: [Scenario; 120] = [
         Self::AttachBlockOnce,
         Self::BlockOnDetach,
         Self::Crash,
@@ -260,6 +262,7 @@ impl Scenario {
         Self::SlowDetach,
         Self::BlockOnDetachIgnoreShutdown,
         Self::WatchpointHit,
+        Self::VerifyRunsAlgorithm,
     ];
 
     // Command-line name (kebab-case, only place names are written)
@@ -310,6 +313,7 @@ impl Scenario {
             Self::DetectOnly => "detect-only",
             Self::IdleExitOnce => "idle-exit-once",
             Self::IgnoreShutdown => "ignore-shutdown",
+            Self::VerifyRunsAlgorithm => "verify-runs-algorithm",
             Self::JtagOnly => "jtag-only",
             Self::KnownLossOnRead => "known-loss-on-read",
             Self::LargeFlash => "large-flash",

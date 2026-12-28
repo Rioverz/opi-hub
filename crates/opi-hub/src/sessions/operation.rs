@@ -152,6 +152,7 @@ impl<W: SessionWorker> SessionHub<W> {
             owned,
             reads_status: policy.effect.reads_status(),
             is_halt: matches!(command, WorkerCommand::Halt { .. }),
+            keeps_flashed: matches!(command, WorkerCommand::FlashVerify { .. }),
             rtt_after: policy.rtt_after,
             rtt_due,
             waited: false,
@@ -1095,6 +1096,11 @@ fn step_waiting(count: &mut usize, waiting: bool) {
 fn issued_summary(command: &WorkerCommand, image_bytes: Option<u64>) -> Option<OperationSummary> {
     match command {
         WorkerCommand::FlashProgram {
+            format,
+            base_address,
+            ..
+        }
+        | WorkerCommand::FlashVerify {
             format,
             base_address,
             ..

@@ -1418,6 +1418,7 @@ fn only_losses_and_uncertain_outcomes_recover_the_session() {
         message: String::new(),
         target_state_uncertain: uncertain.into(),
         flash_unchanged: false,
+        verify_effect: None,
     };
     let write_fault = |code: WorkerErrorCode, uncertain: bool| WorkerError::WriteFault {
         code,
@@ -2489,6 +2490,7 @@ fn a_status_keeps_the_first_halt_reason_and_maps_every_reply() {
             message: "scripted".into(),
             target_state_uncertain,
             flash_unchanged: false,
+            verify_effect: None,
         })
     };
     assert_eq!(
@@ -2573,6 +2575,7 @@ fn an_attach_reports_what_the_worker_status_says_without_an_extra_event() {
         message: "scripted".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }));
     let owner = ConnectionCredential::issue();
     let session = test_driver::attach_target(&mut hub, "a", &owner, attach_command()).unwrap();
@@ -2620,6 +2623,7 @@ fn a_write_fault_is_a_loss_exactly_when_the_same_typed_failure_is() {
                 message: "m".into(),
                 target_state_uncertain,
                 flash_unchanged: false,
+                verify_effect: None,
             };
             assert_eq!(
                 command_loss(&typed),
@@ -2691,6 +2695,7 @@ fn a_read_fault_is_a_loss_exactly_when_the_same_typed_failure_is() {
                 message: "m".into(),
                 target_state_uncertain,
                 flash_unchanged: false,
+                verify_effect: None,
             };
             for address in [0, 0x2000_0400, u64::MAX] {
                 let fault = WorkerError::ReadFault {
@@ -2733,6 +2738,7 @@ fn a_status_exchange_claims_only_a_free_slot_and_keeps_the_first_halt_reason() {
             message: String::new(),
             target_state_uncertain: false.into(),
             flash_unchanged: false,
+            verify_effect: None,
         }),
     )
     .unwrap();
@@ -2822,6 +2828,7 @@ fn a_waiting_command_is_not_overtaken_and_each_waiter_clears_only_its_own_count(
             message: String::new(),
             target_state_uncertain: false.into(),
             flash_unchanged: false,
+            verify_effect: None,
         }),
     )
     .unwrap();
@@ -3558,6 +3565,7 @@ fn an_on_demand_status_refusal_changes_nothing_and_a_malformed_one_never_invents
         message: "scripted".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }));
     let seq = hub.last_event_seq();
     let starts = hub.workers.starts();
@@ -3808,6 +3816,7 @@ fn an_attach_status_maps_every_report_and_a_lost_one_frees_the_probe() {
             message: "scripted".into(),
             target_state_uncertain: TargetStateKnowledge::Uncertain,
             flash_unchanged: false,
+            verify_effect: None,
         }),
         Err(WorkerError::Timeout),
     ] {
@@ -3856,6 +3865,7 @@ fn a_rebuild_status_never_invents_a_halt_and_a_bad_one_detaches_once() {
                 message: "scripted".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             }),
             CoreExecution::Unknown,
         ),
@@ -3938,6 +3948,7 @@ fn a_bad_rebuild_status_detaches_once(owner: &ConnectionCredential) {
             message: "scripted".into(),
             target_state_uncertain: TargetStateKnowledge::Uncertain,
             flash_unchanged: false,
+            verify_effect: None,
         }),
     ]
     .into_iter()
@@ -5183,6 +5194,7 @@ fn stored_event_sizes_per_kind_and_per_reconnect() {
         message: "x".repeat(LONGEST_REFUSAL_BYTES),
         target_state_uncertain: false.into(),
         flash_unchanged: false,
+        verify_effect: None,
     };
     hub.complete_command(session, refused, CommandOutcome::Refused(longest))
         .unwrap();
@@ -5392,6 +5404,7 @@ fn a_completed_command_names_its_sender_as_queued() {
         message: "core is running".into(),
         target_state_uncertain: false.into(),
         flash_unchanged: false,
+        verify_effect: None,
     };
     let sender = |label: &str| {
         Some(ClientRef {
@@ -5480,6 +5493,7 @@ fn a_finished_command_says_how_long_it_took_from_issue() {
         message: "core is running".into(),
         target_state_uncertain: false.into(),
         flash_unchanged: false,
+        verify_effect: None,
     };
     let held = u64::try_from(HELD_COMMAND.as_millis()).unwrap();
     let mut endings = Vec::new();
@@ -6966,6 +6980,15 @@ fn every_worker_command() -> Vec<(&'static str, WorkerCommand)> {
             },
         ),
         ("StackTrace", WorkerCommand::StackTrace { max_frames: 1 }),
+        (
+            "FlashVerify",
+            WorkerCommand::FlashVerify {
+                image_path: "/tmp/image.bin".into(),
+                format: opi_protocol::ImageFormat::Raw,
+                base_address: Some(0x0800_0000),
+                skip_sections: Vec::new(),
+            },
+        ),
     ]
 }
 
@@ -7003,6 +7026,7 @@ fn worker_command_place(command: &WorkerCommand) -> usize {
         WorkerCommand::FlashEraseRange { .. } => 27,
         WorkerCommand::LoadDebugInfo { .. } => 28,
         WorkerCommand::StackTrace { .. } => 29,
+        WorkerCommand::FlashVerify { .. } => 30,
     }
 }
 
@@ -7063,9 +7087,10 @@ fn every_worker_command_has_its_session_policy() {
         // Plain: lease or one-shot, no flash gate, no core effect
         ("LoadDebugInfo", policy(false, false, false, None)),
         ("StackTrace", policy(false, true, false, None)),
+        ("FlashVerify", policy(true, false, false, Read)),
     ];
     let commands = every_worker_command();
-    assert_eq!(commands.len(), 30);
+    assert_eq!(commands.len(), 31);
     for (index, (name, command)) in commands.iter().enumerate() {
         assert_eq!(worker_command_place(command), index, "{name}");
     }
@@ -7227,6 +7252,7 @@ fn a_failed_status_after_a_flash_leaves_its_reply() {
         message: "scripted".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }));
     let (_, reply) = test_driver::execute_command(
         &mut hub,
@@ -7414,6 +7440,7 @@ fn flash_result(restarted: bool, warnings: &[&str]) -> WorkerReply {
         restarted,
         rtt_control_block: None,
         warnings: warnings.iter().map(|line| (*line).to_owned()).collect(),
+        verify_effect: None,
     }
 }
 
@@ -7428,6 +7455,7 @@ fn flash_restart_of_reads_the_method_and_reply() {
         message: "erase failed".into(),
         target_state_uncertain: opi_protocol::TargetStateKnowledge::Uncertain,
         flash_unchanged: false,
+        verify_effect: None,
     };
     let fallback = opi_protocol::FALLBACK_ERASE_WARNING;
     let ack = WorkerReply::Ack {
@@ -7440,6 +7468,7 @@ fn flash_restart_of_reads_the_method_and_reply() {
         restarted: false,
         rtt_control_block: None,
         warnings: Vec::new(),
+        verify_effect: None,
     };
     let timeout = || Err(WorkerError::Timeout);
     // (method, run reset asked, reply, restart)
@@ -7550,6 +7579,7 @@ fn program_from_a_user_halt(
             restarted,
             rtt_control_block: None,
             warnings: Vec::new(),
+            verify_effect: None,
         });
     hub.workers.script().set_status(Ok(WorkerReply::Status {
         run_state: WorkerRunState::Halted,
@@ -8662,6 +8692,7 @@ fn a_rebuild_or_a_lost_poll_drops_the_handle_and_the_next_tick_attaches_again() 
         message: "scripted lost poll".into(),
         target_state_uncertain: TargetStateKnowledge::Uncertain,
         flash_unchanged: false,
+        verify_effect: None,
     });
     // Lost poll: the poll thread drops the answer of its tick
     let _ = test_driver::poll_tick(&mut hub, session);
@@ -8687,6 +8718,7 @@ fn a_poll_refusal_drops_the_handle_only_when_it_says_the_block_is_gone() {
         message: "scripted poll refusal".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     };
     for (code, drops) in [
         (WorkerErrorCode::RttNotAttached, true),
@@ -9003,6 +9035,7 @@ fn an_exact_joiner_at_another_block_is_refused_naming_the_session_block() {
         message: "scripted poll refusal".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     });
     tick(&mut hub, session);
     hub.workers.script().rtt().poll_error = None;
@@ -9094,6 +9127,7 @@ fn an_exact_member_follows_the_block_the_next_scan_finds() {
         message: "scripted poll refusal".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     });
     tick(&mut hub, session);
     hub.workers.script().rtt().poll_error = None;
@@ -9825,6 +9859,7 @@ fn rtt_refusal(code: WorkerErrorCode) -> WorkerError {
         message: "scripted rtt refusal".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }
 }
 
@@ -10615,6 +10650,7 @@ fn a_command_during_a_rebuild_is_refused_and_the_session_rebuilds_once() {
         message: "scripted lost drain".into(),
         target_state_uncertain: TargetStateKnowledge::Uncertain,
         flash_unchanged: false,
+        verify_effect: None,
     });
     let mut during = None;
     let mut reached = None;
@@ -11500,6 +11536,7 @@ fn a_core_that_ran_since_its_reset_drains_on_subscribe() {
             message: "scripted".into(),
             target_state_uncertain: TargetStateKnowledge::Known,
             flash_unchanged: false,
+            verify_effect: None,
         })
     };
     let breakpoint = || halted_status(StopReason::Breakpoint);
@@ -12560,6 +12597,7 @@ fn a_breakpoint_and_a_watchpoint_at_one_address_are_refused_apart() {
                 message: String::new(),
                 target_state_uncertain: TargetStateKnowledge::Known,
                 flash_unchanged: false,
+                verify_effect: None,
             },
         }],
         lost: None,
@@ -12588,6 +12626,7 @@ fn refused_status() -> WorkerError {
         message: "scripted refused status".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }
 }
 
@@ -13383,6 +13422,7 @@ fn program_with_block(
         restarted: reset == opi_protocol::ResetAfterProgram::Run,
         rtt_control_block: block,
         warnings: Vec::new(),
+        verify_effect: None,
     });
     let command = match program_command() {
         WorkerCommand::FlashProgram {
@@ -13708,6 +13748,7 @@ fn a_new_runs_first_try_is_sent_at_once_inside_a_left_retry_wait() {
         message: "missed".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     };
     assert!(matches!(
         hub.rtt_attach_answered(session, exact(ELF_BLOCK), tried.pass, Err(missed), now),
@@ -14400,6 +14441,7 @@ fn a_steps_other_worker_error_ends_the_subscribe_with_it() {
         message: "step read failed".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }));
     let from = sent_count(&hub);
     let refused = test_driver::rtt_subscribe(&mut hub, session, &owner, 0, RttScan::Ram);
@@ -15216,6 +15258,77 @@ fn a_target_failing_two_checks_passes_only_an_acceptance_naming_both() {
     assert_eq!(issued_operations(&hub), 2);
 }
 
+// Verify of a raw image at the flash start
+fn verify_command() -> WorkerCommand {
+    WorkerCommand::FlashVerify {
+        image_path: "image.bin".into(),
+        format: opi_protocol::ImageFormat::Raw,
+        base_address: Some(0x0800_0000),
+        skip_sections: Vec::new(),
+    }
+}
+
+// Program or verify sent with an acceptance, no erase token
+fn program_or_verify(
+    hub: &mut TestHub<ScriptedDiscoverySource, ScriptedWorkerFactory>,
+    id: SessionId,
+    owner: &ConnectionCredential,
+    method: Method,
+    acceptance: Option<&opi_protocol::UserFileAcceptance>,
+) -> Result<(u64, WorkerReply), SessionError> {
+    let command = if method == Method::FlashVerify {
+        verify_command()
+    } else {
+        program_command()
+    };
+    test_driver::execute_accepted(&mut *hub, id, owner, method, command, None, acceptance)
+}
+
+// Verify gets program's target check: the same refusal for no target,
+// an unsettled identity and a failing user file, and an acceptance
+// naming the failing check lets it through
+#[test]
+fn a_verify_is_refused_and_accepted_as_a_program_is() {
+    use opi_protocol::UserFileCheck::AlgorithmOutsideRam;
+    let owner = ConnectionCredential::issue();
+    for target in [
+        None,
+        Some(with_confidence(None)),
+        Some(with_confidence(Some(IdentityConfidence::Unknown(
+            "ambiguous".into(),
+        )))),
+    ] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let _recording = recording(&mut hub);
+        let id = mutation_session(&mut hub, &owner, target.clone());
+        let program = program_or_verify(&mut hub, id, &owner, Method::FlashProgram, None);
+        assert!(
+            matches!(program, Err(SessionError::MutationRefused(_))),
+            "{target:?} {program:?}"
+        );
+        let verify = program_or_verify(&mut hub, id, &owner, Method::FlashVerify, None);
+        assert_eq!(verify, program, "{target:?}");
+        assert_eq!(issued_operations(&hub), 0, "{target:?}");
+    }
+    let refusal = user_file_refusal(&[AlgorithmOutsideRam]);
+    let mut hub = user_file_hub(&[("stm32f072rb", refusal.clone())]);
+    let _recording = recording(&mut hub);
+    let id = mutation_session(&mut hub, &owner, Some(selected_target()));
+    let refused = Err(SessionError::UserFileCheckFailed(Box::new(refusal)));
+    for method in [Method::FlashProgram, Method::FlashVerify] {
+        assert_eq!(
+            program_or_verify(&mut hub, id, &owner, method, None),
+            refused,
+            "{method:?}"
+        );
+    }
+    assert_eq!(issued_operations(&hub), 0);
+    let accept = acceptance("STM32F072RB", &[AlgorithmOutsideRam]);
+    let verified = program_or_verify(&mut hub, id, &owner, Method::FlashVerify, Some(&accept));
+    assert!(verified.is_ok(), "{verified:?}");
+    assert_eq!(issued_operations(&hub), 1);
+}
+
 // Target with no user file failure ignores a stray acceptance
 #[test]
 fn a_target_without_a_user_file_failure_ignores_a_stray_acceptance() {
@@ -15532,6 +15645,7 @@ fn failing(code: WorkerErrorCode) -> WorkerError {
         message: "scripted link loss".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
         flash_unchanged: false,
+        verify_effect: None,
     }
 }
 
@@ -16718,6 +16832,235 @@ fn a_core_held_at_its_reset_tries_nothing_and_a_run_scans() {
     }
 }
 
+// A verify that says it only read keeps the core as it was, so a halted
+// try still attaches at the last run's header, matched or failed; a verify
+// that ran the algorithm, or does not say what it did, left the core at its
+// reset: no halted try there. A failed verify comes both as a reply and
+// as the typed error the worker link makes of it
+#[test]
+fn only_a_read_back_verify_keeps_the_halted_try_at_the_last_runs_header() {
+    use opi_protocol::VerifyEffect;
+    let verified = |warnings: Vec<String>, effect| WorkerReply::FlashResult {
+        bytes_written: 0,
+        outcome: opi_protocol::FlashOutcome::Verified,
+        restarted: false,
+        rtt_control_block: None,
+        warnings,
+        verify_effect: Some(effect),
+    };
+    let failed = |verify_effect, target_state_uncertain| WorkerReply::Error {
+        code: opi_protocol::WorkerErrorCode::FlashFailed,
+        message: "verify failed".into(),
+        target_state_uncertain,
+        flash_unchanged: false,
+        verify_effect,
+    };
+    let typed = |verify_effect, target_state_uncertain| WorkerError::Typed {
+        code: opi_protocol::WorkerErrorCode::FlashFailed,
+        message: "verify failed".into(),
+        target_state_uncertain,
+        flash_unchanged: false,
+        verify_effect,
+    };
+    let ran = vec![opi_protocol::VERIFY_RAN_WARNING.to_owned()];
+    for (reply, tries) in [
+        (Ok(verified(Vec::new(), VerifyEffect::None)), true),
+        (Ok(verified(ran, VerifyEffect::Algorithm)), false),
+        (
+            Ok(failed(
+                Some(VerifyEffect::None),
+                opi_protocol::TargetStateKnowledge::Known,
+            )),
+            true,
+        ),
+        (
+            Ok(failed(None, opi_protocol::TargetStateKnowledge::Uncertain)),
+            false,
+        ),
+        (
+            Err(typed(
+                Some(VerifyEffect::None),
+                opi_protocol::TargetStateKnowledge::Known,
+            )),
+            true,
+        ),
+        (
+            Err(typed(None, opi_protocol::TargetStateKnowledge::Uncertain)),
+            false,
+        ),
+    ] {
+        let owner = ConnectionCredential::issue();
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session = found_at_axi(&mut hub, &owner, None);
+        match &reply {
+            Ok(reply) => hub.workers.script().set_program_reply(reply.clone()),
+            Err(error) => hub.workers.script().set_verify_error(Some(error.clone())),
+        }
+        let done = test_driver::execute_command(
+            &mut hub,
+            session,
+            &owner,
+            Method::FlashVerify,
+            verify_command(),
+        );
+        assert_eq!(done.is_err(), reply.is_err(), "{reply:?}: {done:?}");
+        target_writes(&hub, 0, &held_at_halt());
+        let mut hub = halt_with_no_handle(HaltPath::Status, hub, session, &owner);
+        let sent = halted_past_the_wait(&mut hub, session);
+        assert_eq!(sent.iter().any(is_rtt), tries, "{reply:?}: {sent:?}");
+    }
+}
+
+// After a reset halt the core's own reason reads as a fault (the vector
+// catch), the session keeps reset, also over a verify that only read
+#[test]
+fn a_verify_that_only_read_keeps_the_reason_of_a_reset_halt() {
+    use opi_protocol::{FlashOutcome, VerifyEffect, WorkerErrorCode};
+    let compared = |outcome| {
+        Ok(WorkerReply::FlashResult {
+            bytes_written: 0,
+            outcome,
+            restarted: false,
+            rtt_control_block: None,
+            warnings: Vec::new(),
+            verify_effect: Some(VerifyEffect::None),
+        })
+    };
+    let failed = Err(WorkerError::Typed {
+        code: WorkerErrorCode::FlashFailed,
+        message: "verify failed".into(),
+        target_state_uncertain: opi_protocol::TargetStateKnowledge::Known,
+        flash_unchanged: false,
+        verify_effect: Some(VerifyEffect::None),
+    });
+    for reply in [
+        compared(FlashOutcome::Verified),
+        compared(FlashOutcome::VerifyFailed),
+        failed,
+    ] {
+        let owner = ConnectionCredential::issue();
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let session = mutation_session(&mut hub, &owner, Some(selected_target()));
+        execute(
+            &mut hub,
+            session,
+            &owner,
+            Method::DebugResetHalt,
+            WorkerCommand::ResetHalt { timeout_ms: 100 },
+        );
+        let script = Arc::clone(hub.workers.script());
+        script.set_status(Ok(halted_status(StopReason::Fault)));
+        match &reply {
+            Ok(reply) => script.set_program_reply(reply.clone()),
+            Err(error) => script.set_verify_error(Some(error.clone())),
+        }
+        let mut events = recording(&mut hub);
+        let done = test_driver::execute_command(
+            &mut hub,
+            session,
+            &owner,
+            Method::FlashVerify,
+            verify_command(),
+        );
+        assert_eq!(done.is_err(), reply.is_err(), "{reply:?}: {done:?}");
+        let snapshot = hub.snapshots().into_iter().next().unwrap();
+        assert_eq!(
+            snapshot.execution,
+            CoreExecution::Halted {
+                stop_reason: StopReason::Reset,
+            },
+            "{reply:?}"
+        );
+        let told = hub.poll(&mut events).unwrap();
+        assert!(
+            told.iter().all(|event| stored_status(event).is_none()),
+            "{reply:?}: {told:?}"
+        );
+    }
+}
+
+// A verify that ran the flash algorithm stopped the core itself, so the
+// session takes the reason read after it, not the one held before
+#[test]
+fn a_verify_that_ran_code_takes_the_reason_read_after_it() {
+    let owner = ConnectionCredential::issue();
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let session = mutation_session(&mut hub, &owner, Some(selected_target()));
+    execute(
+        &mut hub,
+        session,
+        &owner,
+        Method::DebugHalt,
+        WorkerCommand::Halt { timeout_ms: 100 },
+    );
+    let held = hub.snapshots().into_iter().next().unwrap().execution;
+    let read = CoreExecution::Halted {
+        stop_reason: StopReason::Breakpoint,
+    };
+    assert!(matches!(held, CoreExecution::Halted { .. }), "{held:?}");
+    assert_ne!(held, read);
+    let script = Arc::clone(hub.workers.script());
+    script.set_status(Ok(halted_status(StopReason::Breakpoint)));
+    script.set_program_reply(WorkerReply::FlashResult {
+        bytes_written: 0,
+        outcome: opi_protocol::FlashOutcome::Verified,
+        restarted: false,
+        rtt_control_block: None,
+        warnings: vec![opi_protocol::VERIFY_RAN_WARNING.to_owned()],
+        verify_effect: Some(opi_protocol::VerifyEffect::Algorithm),
+    });
+    execute(
+        &mut hub,
+        session,
+        &owner,
+        Method::FlashVerify,
+        verify_command(),
+    );
+    let snapshot = hub.snapshots().into_iter().next().unwrap();
+    assert_eq!(snapshot.execution, read);
+}
+
+// A verify, matching or not, keeps the program's ELF block: the next
+// subscribe tries that block
+#[test]
+fn a_verify_keeps_the_programs_elf_block_for_the_next_subscribe() {
+    for outcome in [
+        opi_protocol::FlashOutcome::Verified,
+        opi_protocol::FlashOutcome::VerifyFailed,
+    ] {
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let session = rtt_flash_session(&mut hub, &owner);
+        flashed(&mut hub, session, &owner, Some(ELF_BLOCK));
+        hub.workers
+            .script()
+            .set_program_reply(WorkerReply::FlashResult {
+                bytes_written: 0,
+                outcome,
+                restarted: false,
+                rtt_control_block: None,
+                warnings: Vec::new(),
+                verify_effect: Some(opi_protocol::VerifyEffect::None),
+            });
+        execute(
+            &mut hub,
+            session,
+            &owner,
+            Method::FlashVerify,
+            verify_command(),
+        );
+        hub.workers.script().rtt().exact_misses = exact_tries() - 1;
+        let from = sent_count(&hub);
+        subscribe_ram(&mut hub, session, &owner, 0);
+        let tries = usize::try_from(exact_tries()).unwrap();
+        assert_eq!(
+            attach_scans(&sent_since(&hub, from)),
+            vec![exact(ELF_BLOCK); tries],
+            "{outcome:?}"
+        );
+    }
+}
+
 // O1: reset outside the hub seen halted after the firmware ran and
 // panicked: the try at last found finds the block set up again and the
 // backlog is read
@@ -17265,6 +17608,7 @@ fn a_program_whose_run_reset_failed_leaves_no_halted_try() {
                 restarted: false,
                 rtt_control_block: Some(AXI_BLOCK),
                 warnings: Vec::new(),
+                verify_effect: None,
             });
         let programmed = test_driver::execute_command(
             &mut hub,
@@ -17440,6 +17784,7 @@ fn an_attach_is_unknown_and_polled_until_a_status_is_read() {
             message: "scripted".into(),
             target_state_uncertain: TargetStateKnowledge::Known,
             flash_unchanged: false,
+            verify_effect: None,
         }));
         let owner = ConnectionCredential::issue();
         let session = test_driver::attach_target(&mut hub, "a", &owner, attach.clone()).unwrap();
