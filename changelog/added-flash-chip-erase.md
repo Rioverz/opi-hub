@@ -1,3 +1,3 @@
-`flash.program` takes `chip_erase`, which erases the whole chip before the write, like probe-rs `--chip-erase`.
-`flash.erase` takes `erase_all`, which erases every flash region and not only main flash. The session status lists those regions first, in `erase_all_regions`.
+`flash.program` takes `chip_erase`, which erases the whole chip before the write, like probe-rs `--chip-erase`. Without the target's own erase sequence, on a target with several flash algorithms the first erases all of its flash and the others erase the sectors the image writes, and where another erasable region is listed, the result says which did what.
+`flash.erase` takes `erase_all`, which erases every flash region and not only main flash. The session status lists those regions first, in `erase_all_regions`. When the target has a debug erase sequence, which a full erase runs, the status says so as `erase_sequence`, and the erase token must repeat it.
 A chip erase may now take as long as probe-rs allows it, at least 300 s, before the hub gives up on it.

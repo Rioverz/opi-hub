@@ -70,5 +70,6 @@ fn not_detected(text: &str) -> WorkerReply {
         code: WorkerErrorCode::TargetNotDetected,
         message: text.to_owned(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }
 }

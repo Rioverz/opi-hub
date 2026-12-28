@@ -41,6 +41,7 @@ fn error_fields(reply: &WorkerReply) -> (WorkerErrorCode, TargetStateKnowledge, 
             code,
             message,
             target_state_uncertain,
+            ..
         } => (*code, *target_state_uncertain, message.as_str()),
         reply => panic!("expected an error reply, got {reply:?}"),
     }

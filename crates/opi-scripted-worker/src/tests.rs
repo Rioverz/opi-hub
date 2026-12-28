@@ -465,6 +465,7 @@ fn a_wrong_image_program_is_refused_known_and_the_rest_is_attached() {
             code,
             message,
             target_state_uncertain,
+            ..
         } => {
             assert_eq!(code, WorkerErrorCode::FlashGateRejected);
             assert_eq!(message, WRONG_IMAGE_DETAIL);

@@ -571,6 +571,7 @@ async fn program_and_erase_give_typed_flash_results_from_a_real_hub() {
         region: FlashRegion::Main,
         identity_unverified: false,
         range: None,
+        erase_sequence: false,
     };
     let erased = bounded(session.erase(FlashRegion::Main, Some(token)))
         .await

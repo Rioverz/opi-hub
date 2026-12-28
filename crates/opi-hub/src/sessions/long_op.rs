@@ -517,6 +517,7 @@ fn no_flash_step() -> WorkerError {
         code: WorkerErrorCode::UnsupportedOperation,
         message: "no flash step reported; flash refused".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }
 }
 

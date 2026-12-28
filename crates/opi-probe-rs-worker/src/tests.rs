@@ -71,6 +71,7 @@ fn a_failed_open_names_the_os_cause() {
         code,
         message,
         target_state_uncertain,
+        ..
     } = open_failure(&failure, None, HostOs::Windows)
     else {
         panic!("expected an error reply");
@@ -2023,7 +2024,8 @@ fn restore_unwritten_is_refused_before_any_erase_where_the_flash_erases_only_the
     const WHOLE_CHIP: &str = "CC2340R5";
     const SACI_REFUSAL: &str = "Something during the interaction with the core went wrong: \
         CC23xx/CC27xx: flashing through SACI starts with a chip erase, which erases the \
-        configuration sectors, but the download doesn't hold them all";
+        configuration sectors, but the download doesn't hold them all; \
+        nothing was written to flash";
     let path = image_file(&[0x5A; 16]);
     let program = |chip: &str, base: u64, skip_erase: bool, restore_unwritten: bool| {
         let mut adapter = ProbeRsAdapter {
@@ -2788,6 +2790,7 @@ fn a_write_to_an_unknown_register_is_refused_and_keeps_the_session() {
             code,
             message,
             target_state_uncertain,
+            ..
         } => {
             assert_eq!(code, WorkerErrorCode::UnsupportedOperation);
             assert_eq!(target_state_uncertain, TargetStateKnowledge::Known);
@@ -5261,6 +5264,7 @@ fn a_refused_speed_is_unsupported_speed_naming_the_request() {
         code,
         message,
         target_state_uncertain,
+        ..
     } = reply
     else {
         panic!("expected Error, got {reply:?}");
@@ -5947,6 +5951,7 @@ fn the_flashed_block_is_the_last_flash_result_that_named_one() {
         code: WorkerErrorCode::FlashFailed,
         message: "program failed".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     };
     let verify_failed = flash_result(FlashOutcome::VerifyFailed, None);
     let ack = WorkerReply::Ack {

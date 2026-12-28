@@ -264,6 +264,9 @@ pub struct SessionFacts {
     /// Regions of a full erase, as the worker listed them
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub erase_all_regions: Vec<EraseRegion>,
+    /// The target has a debug erase sequence (probe-rs `erase_all` runs it)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub erase_sequence: bool,
     /// Non-alias RAM of core 0 a no-block RTT subscribe steps through
     #[serde(default)]
     pub ram_regions: Vec<RamRegion>,
@@ -291,6 +294,7 @@ impl SessionFacts {
             flash_step_ms,
             chip_erase_step_ms,
             erase_all_regions,
+            erase_sequence,
             ram_regions,
             speed_khz,
             // Not a fact: a failed CPUID read must not fail a rebuild
@@ -314,6 +318,7 @@ impl SessionFacts {
             flash_step_ms: *flash_step_ms,
             chip_erase_step_ms: *chip_erase_step_ms,
             erase_all_regions: erase_all_regions.clone(),
+            erase_sequence: *erase_sequence,
             ram_regions: ram_regions.clone(),
             speed_khz: *speed_khz,
         })
@@ -404,6 +409,9 @@ pub struct SessionStatus {
     /// Regions of a full erase reported at attach
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub erase_all_regions: Vec<EraseRegion>,
+    /// The target has a debug erase sequence (probe-rs `erase_all` runs it)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub erase_sequence: bool,
     /// Probe clock in kHz the driver reported at attach
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed_khz: Option<u32>,
@@ -485,6 +493,10 @@ impl SessionSnapshot {
                 .as_ref()
                 .map(|facts| facts.erase_all_regions.clone())
                 .unwrap_or_default(),
+            erase_sequence: self
+                .facts
+                .as_ref()
+                .is_some_and(|facts| facts.erase_sequence),
             speed_khz: self.facts.as_ref().and_then(|facts| facts.speed_khz),
             call_budgets: self
                 .facts

@@ -16,7 +16,7 @@ are removed.
 | upstream commit | `27677f28349a7795c54a647a6d9f043bbfeced74` (upstream `master`, an exact upstream master commit) |
 | OPI fork repo (production) | `https://github.com/Rioverz/opi-engine` |
 | OPI fork branch | `opi/master-27677f28349a` |
-| OPI fork revision | `f268c054a3b480cc57e0bbabc5506ff4225f2209` |
+| OPI fork revision | `d1951cb729f335be8f22a22e35beafb4358fe36d` |
 | legacy vendored core (input) | `<legacy>/vendor/probe-rs-0.32.0-opi` in a local copy of the legacy OPI workspace (`.cargo_vcs_info` sha1 `48f5e4d5…`; historical input only, not the production fork) |
 
 The `origin` remote is OPI's own production fork; `upstream` names the
@@ -30,7 +30,7 @@ series on the approved base is `opi/main`.
 
 The synchronized OPI probe-rs fork is published at
 `https://github.com/Rioverz/opi-engine`, branch `opi/master-27677f28349a`,
-revision `f268c054a…`, with the local and remote branch tips synchronized. It
+revision `d1951cb72…`, with the local and remote branch tips synchronized. It
 carries the OPI patch stack directly on top of the pinned upstream base
 `27677f283…`, an exact upstream master commit (the workspace version there is
 still 0.32.0). The previous publication was branch `opi/main` at `3c74ae57b…`
@@ -44,7 +44,7 @@ pinned — it is not upgraded or rebased without a separate rebaseline decision.
 
 ### Downstream commit stack
 
-The fork adds exactly twenty-eight OPI commits on top of the upstream base, in order:
+The fork adds exactly thirty-five OPI commits on top of the upstream base, in order:
 
 | Order | Commit | Patch ids | Upstream equivalent | Change |
 | --- | --- | --- | --- | --- |
@@ -76,14 +76,21 @@ The fork adds exactly twenty-eight OPI commits on top of the upstream base, in o
 | 25 | `c0cdca1bd3a0cec77a57c535845ca27e2a482305` | OPI-DWT-MATCHED | — | the watchpoints that matched at a halt are kept (a failed read is logged and leaves none), and a watchpoint halt with another cause but BKPT decodes as `Watchpoint` |
 | 26 | `bb0fbf0f8a184bb85434083c11ceb9cdb57c92eb` | OPI-DWT-RESET-WRITE-BACK | — | the session's watchpoints are written back after a reset |
 | 27 | `fc3790464e8d25fcdfc80f51e4aa47c49d1029c5` | OPI-CORTEXM-RUN-STEP-BREAKPOINT | — | run steps first only over a breakpoint it halted on or a breakpoint unit at the PC, and keeps a halt the step raised |
-| 28 | `f268c054a3b480cc57e0bbabc5506ff4225f2209` | OPI-DWT-FLASH-OFF | — | watchpoints are off while a flash routine runs, written back after it (fork tip) |
+| 28 | `f268c054a3b480cc57e0bbabc5506ff4225f2209` | OPI-DWT-FLASH-OFF | — | watchpoints are off while a flash routine runs, written back after it |
+| 29 | `35b8334bda21ffc3dbd5244b610f3e230c31e2f3` | OPI-CHIP-ERASE-LATER-ALGORITHMS | — | a chip erase download whose image spans more than one flash algorithm erases the sectors each later algorithm writes |
+| 30 | `a4dea7fea7c0300c613b1928ee18994142e9830d` | OPI-FLASH-TARGET-EFFECTS | — | program, verify and erase can report what they did to the target (`TargetEffects`): per core an algorithm load, a reset, code run after it, a step that may change flash |
+| 31 | `a44141d068e1be8262d8ce25733c9b57da42495e` | OPI-ELF-WRITTEN-SKIPPED-SECTIONS | — | the ELF sections `skip_sections` named but that are written anyway, because they share a load segment, are logged and returned |
+| 32 | `467721d9533a920a77adc5d7f9a784a5e5ec53fb` | OPI-SEMIHOSTING-CONSOLE-RAW-BYTES | — | `WriteConsoleRequest::read_bytes` returns a semihosting console write without a UTF-8 conversion |
+| 33 | `57419d9f273402e7cb9ad5c10e7cf26d50f4a4b0` | OPI-SEMIHOSTING-STRING-NEAR-UNREADABLE | — | a zero-terminated semihosting string that ends close to memory the probe cannot read is read in bytes, then words, up to the zero |
+| 34 | `5802bb4361e3c545cd2fe2ae0a6376352568425d` | OPI-ERASE-KEEP-CORE-CATCH | — | the reset catch an erase that keeps the core sets for its run is no longer recorded, so a later reset does not turn it on again |
+| 35 | `d1951cb729f335be8f22a22e35beafb4358fe36d` | OPI-ERASE-KEEP-CORE-WATCHPOINT-MATCHES | — | an erase that kept the core puts the matched watchpoints back with the halt reason (fork tip) |
 
 The table is read by `tools/probe_rs_update.py`: full SHAs only, and every patch
 id must have its section under "Patch inventory". An upstream equivalent is an
 upstream commit carrying the same change; when the update target contains it,
 the updater skips that row as already upstream.
 
-`27677f283…` is an ancestor of the fork tip `f268c054a…`. The root
+`27677f283…` is an ancestor of the fork tip `d1951cb72…`. The root
 `Cargo.toml` pins the fork revision; no per-target hashes are kept (removed
 2026-12-01).
 
@@ -391,7 +398,7 @@ No other core file differs for this change; it is additive and defaults to
 | Field | Value |
 | --- | --- |
 | Fork commit | `4a225b48…` |
-| Purpose | probe-rs resets and halts the core before it loads the flash routine, so an erase leaves the core halted inside the routine. With `EraseOptions::keep_core` the erase saves the core's registers, halt reason, run state and the RAM the routine uses, and writes them back after it; a target that cannot be kept is refused before anything is erased (`FlashError::KeepCoreRefused`). OPI's erase asks for it and falls back to the plain erase on a refusal. |
+| Purpose | probe-rs resets and halts the core before it loads the flash routine, so an erase leaves the core halted inside the routine. With `EraseOptions::keep_core` the erase saves the core's registers, halt reason, run state and the RAM the routine uses, and writes them back after it; a target that cannot be kept is refused before anything is erased (`FlashError::KeepCoreRefused`). OPI's erase asks for it and falls back to the plain erase on a refusal. Changed since by OPI-ERASE-KEEP-CORE-CATCH and OPI-ERASE-KEEP-CORE-WATCHPOINT-MATCHES. |
 | Files | `probe-rs/src/flashing/{keep_core.rs, keep_core/tests.rs, erase.rs, error.rs, flasher.rs, mod.rs, compare/context.rs}`, `probe-rs/src/architecture/arm/core/{cortex_m.rs, mod.rs}`, `probe-rs/src/session.rs`, `smoke-tester/src/tests.rs`, `smoke-tester/src/tests/erase_state.rs` and `changelog/added-erase-keep-core.md` |
 | Tests | the `keep_core::tests` unit tests (`refuses_each_reason`, `options_refuse_restore_and_sequence_erase`, `restore_error_typed`, `reset_found_inside_routine_errors` and the rest); the smoke-tester `erase_state` bench tests |
 | Upstream issue/PR | none |
@@ -635,6 +642,100 @@ No other core file differs for this change; it is additive and defaults to
 | Kind | probe-rs bug (found by OPI): a watchpoint could halt the flash routine |
 | opi-hub workaround avoided | the hub clearing and setting every watchpoint around a flash |
 | Known limit | if the status read at the drop fails after routines that all succeeded, the rows are cleared while the flash returns Ok |
+
+### OPI-CHIP-ERASE-LATER-ALGORITHMS — a chip erase download erases every algorithm's flash
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `35b8334b…` |
+| Purpose | When a download asked for a chip erase and its image spanned more than one flash algorithm, only the first algorithm's chip erase ran and the flash of the later ones was programmed with no erase. The first algorithm runs the chip erase, unless one of them cannot, in which case every algorithm erases its sectors as before. Each later algorithm now erases the sectors it writes. With the chip's own erase sequence or a host-side flash sequence, that one erase is taken to cover every algorithm's flash. |
+| Files | `probe-rs/src/flashing/loader.rs`, `changelog/fixed-chip-erase-later-flash-algorithms.md` |
+| Tests | unit tests in `loader.rs`, added by the next commit: `a_chip_erase_with_two_algorithms_at_one_address_runs_each_routine_in_its_own_code`, `a_later_algorithm_whose_chip_erase_fails_is_not_asked_to_erase_the_chip`, `a_sequence_that_cannot_erase_sectors_erases_the_chip_once_unasked` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base erases the flash of every algorithm a chip erase download writes |
+| Kind | probe-rs bug (found by OPI): flash of a later algorithm was programmed without an erase |
+| opi-hub workaround avoided | the hub erasing the later algorithms' sectors itself |
+| Known limit | a chip erase stays partial: flash of a later algorithm the image does not write keeps its content; that a chip's own erase sequence covers every algorithm is assumed, not checked; an image that writes both addresses of one physical flash listed twice (for example LPC55S69, MIMXRT595S) loses the earlier write and still reports verified |
+
+### OPI-FLASH-TARGET-EFFECTS — program, verify and erase report what they did to the target
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `a4dea7fe…` |
+| Purpose | The new `FlashLoader::commit_reporting` and `verify_reporting`, and the new `erase_reporting` and `erase_all_reporting`, return `TargetEffects`, also for a `keep_core` erase; the existing functions keep their signatures. Per core: probe-rs loaded a flash algorithm, reset the core (counted once the reset and halt returned Ok, else marked as possibly reset), ran code or a host flash sequence on it after that reset, ran a step that may reset it unseen, or started a step that may change flash. For the target: a host-side flash sequence or the chip's own erase code ran, and which algorithms started a chip erase. A fact that a step may have done something is set when the step starts. |
+| Files | `probe-rs/src/flashing/{effects.rs, erase.rs, flasher.rs, host_flasher.rs, loader.rs, mod.rs}`, `changelog/added-flash-target-effects.md` |
+| Tests | unit tests in `effects.rs`: `a_later_reset_on_the_same_core_replaces_what_ran_before`, `a_later_step_without_a_reset_keeps_what_ran_before`, `cores_stay_apart_and_an_unused_core_has_no_entry`, `session_flags_or_and_erased_algorithms_append_in_order`, `an_unrecorded_reset_is_replaced_by_a_later_reset_and_ored_otherwise`; `flasher.rs`: `a_first_load_whose_reset_fails_reports_a_possible_reset_and_no_reset`, `a_load_that_keeps_the_halted_core_reports_no_reset`, `a_load_whose_reset_fails_keeps_an_unrecorded_reset`, `a_load_refused_before_the_write_reports_no_algorithm`, `a_routine_after_the_reset_is_reported_even_when_it_fails`, `a_chip_erase_whose_load_or_init_fails_reports_no_chip_erase`, `a_reset_seen_during_an_erase_is_reported_as_possible_on_its_core`, `a_reset_seen_by_the_init_routine_is_reported_as_possible_on_its_core`, `a_reset_seen_by_the_uninit_after_an_erase_is_reported_as_possible_on_its_core`, `a_reset_seen_by_the_uninit_after_a_failed_erase_is_reported_as_possible_on_its_core`; `host_flasher.rs`: `a_sequence_that_fails_to_prepare_is_reported_as_run`, `a_sequence_whose_step_fails_is_reported_as_run`, `a_host_chip_erase_that_fails_is_reported_with_its_algorithm`, `effects_are_taken_once`; `loader.rs`: `a_ram_boot_image_whose_reset_fails_reports_a_possible_reset_of_each_core_of_its_region`, `a_ram_boot_image_whose_reset_works_reports_the_reset_of_each_core_of_its_region`, `a_ram_boot_image_that_skips_the_reset_reports_none`, `a_loaded_flasher_runs_its_routine_without_a_new_load`, `a_failed_init_routine_reports_no_possible_flash_change`, `a_first_erase_that_fails_still_reports_a_possible_flash_change`, `a_flash_change_on_a_second_core_marks_that_core_only_and_outlives_its_reset`, `a_chip_erase_with_two_algorithms_erases_the_chip_with_the_first_and_the_sectors_of_the_later`, `a_good_download_with_two_algorithms_reports_the_reset_core_in_full`, `a_chip_with_a_debug_erase_sequence_is_erased_once`, `a_host_sequence_download_erases_the_chip_once`, `a_chip_erase_that_one_algorithm_cannot_run_falls_back_to_sector_erase`, `a_failing_chip_erase_stops_the_download_before_any_program`, `a_verify_reports_an_algorithm_only_when_it_ran_one`, `an_erase_of_all_flash_names_each_algorithm_that_erased_its_part`, `an_erase_of_all_flash_by_the_debug_sequence_runs_it_once_and_says_so`, `a_preverified_download_of_an_image_the_flash_holds_changes_no_flash`, `a_preverified_download_by_a_chip_only_sequence_skips_the_erase_only_when_the_image_is_held`, `a_sequence_that_supports_no_erase_gets_no_chip_erase`, `a_range_erase_with_restore_programs_the_kept_bytes_after_the_erase`, `a_first_flash_routine_that_fails_is_reported_as_a_possible_flash_change` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base reports what a flash operation did to the target |
+| Kind | missing probe-rs feature (generic) |
+| opi-hub workaround avoided | the worker assuming the worst about the core after every flash |
+| Known limit | a system reset may also reset other cores, whose entries do not say so; with a debug erase or host-side sequence the report names only the algorithm that started it; halting a core and writing an image to RAM are not reported; a reset the chip makes during an algorithm routine (a watchdog) is not marked as possible, only `ran_after_reset` |
+
+### OPI-ELF-WRITTEN-SKIPPED-SECTIONS — skipped ELF sections that are written anyway
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `a44141d0…` |
+| Purpose | A load segment is written whole, so a section `skip_sections` names is still written when it shares a segment with one it does not name. The ELF loader logs a warning for such a segment, and `FlashLoader::written_skipped_sections` returns those section names. |
+| Files | `probe-rs/src/flashing/loader.rs`, `changelog/added-written-skipped-sections.md` |
+| Tests | unit tests in `loader.rs`: `a_skipped_section_sharing_a_segment_is_listed_and_the_segment_still_written`, `a_segment_whose_sections_were_all_skipped_adds_no_data_and_is_not_listed`, `a_section_in_no_load_segment_is_in_no_list`, `a_later_bin_or_hex_load_lists_no_written_skipped_section`, `a_bin_or_hex_load_alone_lists_no_written_skipped_section` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base tells its caller which skipped sections it wrote |
+| Kind | missing probe-rs feature (generic) |
+| opi-hub workaround avoided | the worker repeating the ELF segment rule |
+
+### OPI-SEMIHOSTING-CONSOLE-RAW-BYTES — the raw bytes of a semihosting console write
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `467721d9…` |
+| Purpose | `WriteConsoleRequest::read_bytes` returns the bytes of a semihosting console write without a UTF-8 conversion, so a caller can pass on bytes that are not UTF-8 as the target wrote them. |
+| Files | `probe-rs/src/semihosting.rs`, `changelog/added-write-console-request-read-bytes.md` |
+| Tests | unit tests in `semihosting.rs`: `console_bytes_come_back_raw_and_read_still_converts` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base returns console write bytes unconverted |
+| Kind | missing probe-rs feature (generic) |
+| opi-hub workaround avoided | the worker reading the console string from target memory itself |
+
+### OPI-SEMIHOSTING-STRING-NEAR-UNREADABLE — a semihosting string that ends near unreadable memory
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `57419d9f…` |
+| Purpose | A zero-terminated semihosting string is read in blocks, and a block read past its end failed the whole request when the string ended close to memory the probe cannot read. After a failed block read the block is read again in bytes up to the first word boundary, then in words, stopping at the zero. |
+| Files | `probe-rs/src/semihosting.rs`, `changelog/fixed-semihosting-string-near-unreadable-memory.md` |
+| Tests | unit tests in `semihosting.rs`: `a_string_ending_near_the_end_of_readable_memory_is_read_in_full`, `an_unreadable_byte_before_the_zero_fails_with_the_error_of_its_small_read`, `a_readable_string_longer_than_a_block_is_read_in_blocks`, `an_unaligned_string_is_read_in_bytes_to_the_word_boundary_then_in_words` |
+| Upstream issue/PR | none |
+| Removal condition | remove when the production base reads such a string |
+| Kind | probe-rs bug (found by OPI): a valid string near unreadable memory failed the request |
+| opi-hub workaround avoided | none |
+| Known limit | on Armv7-A/R a read that is not whole aligned words also reads the word after an aligned end, so a byte read just before unreadable memory can still fail; a string near the end of readable memory costs one failed read first |
+
+### OPI-ERASE-KEEP-CORE-CATCH — the reset catch of an erase that kept the core stays out of the recorded catches
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `5802bb43…` |
+| Purpose | An erase with `EraseOptions::keep_core` turned the reset catch on for its run through the client's vector catch call, which also records it. The write-back wrote DEMCR back but left the record, so each later reset turned the catch on again and the reset after it halted at the reset handler. The catch is now written straight to DEMCR and never recorded. When writing the core back fails, DEMCR is still written back. A catch that was on before the erase stays on. |
+| Files | `probe-rs/src/flashing/keep_core.rs`; tests in `probe-rs/src/flashing/keep_core/tests.rs` with `probe-rs/src/probe/fake_probe.rs` |
+| Tests | unit tests in `keep_core/tests.rs`: `a_reset_after_an_erase_sets_only_the_catches_of_the_client`, `a_failed_write_back_leaves_only_the_catches_of_the_client` |
+| Upstream issue/PR | none |
+| Removal condition | remove with OPI-ERASE-KEEP-CORE |
+| Kind | bug in an OPI fork feature, shown on two boards |
+| opi-hub workaround avoided | none |
+
+### OPI-ERASE-KEEP-CORE-WATCHPOINT-MATCHES — an erase that kept the core keeps the matched watchpoints
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `d1951cb7…` |
+| Purpose | A core halted on a watchpoint got its halt reason back after an erase that kept the core, but the addresses that matched were cleared when the flash routine ran. The halt context now holds them, so they come back with the halt reason. |
+| Files | `probe-rs/src/flashing/keep_core.rs`, `probe-rs/src/architecture/arm/core/mod.rs`, `probe-rs/src/architecture/arm/core/dwt_watchpoint.rs`; tests in `probe-rs/src/flashing/keep_core/tests.rs` |
+| Tests | unit test in `keep_core/tests.rs`: `an_erase_keeps_the_watchpoint_that_halted_the_core` |
+| Upstream issue/PR | none |
+| Removal condition | remove with OPI-ERASE-KEEP-CORE |
+| Kind | bug in an OPI fork feature |
+| opi-hub workaround avoided | none |
 
 ## Patch history
 

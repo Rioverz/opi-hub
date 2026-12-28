@@ -92,6 +92,7 @@ fn a_write_fault_is_its_own_error_only_for_write_memory() {
             code: WorkerErrorCode::AccessFault,
             message: "m".into(),
             target_state_uncertain: TargetStateKnowledge::Known,
+            flash_unchanged: false,
         };
         assert!(matches!(
             reply_result(envelope(typed), memory),
@@ -101,6 +102,35 @@ fn a_write_fault_is_its_own_error_only_for_write_memory() {
                 ..
             })
         ));
+    }
+}
+
+// A worker's word that the failed command changed no flash reaches the
+// hub error as sent
+#[test]
+fn an_error_reply_keeps_the_workers_flash_unchanged() {
+    for flash_unchanged in [true, false] {
+        let typed = WorkerReply::Error {
+            code: WorkerErrorCode::FlashFailed,
+            message: "m".into(),
+            target_state_uncertain: TargetStateKnowledge::Uncertain,
+            flash_unchanged,
+        };
+        let envelope = ReplyEnvelope {
+            version: WORKER_IPC_VERSION,
+            generation: 1,
+            request_id: 1,
+            body: typed,
+        };
+        assert_eq!(
+            reply_result(envelope, MemoryKind::Other),
+            Err(WorkerError::Typed {
+                code: WorkerErrorCode::FlashFailed,
+                message: "m".into(),
+                target_state_uncertain: TargetStateKnowledge::Uncertain,
+                flash_unchanged,
+            })
+        );
     }
 }
 
@@ -140,6 +170,7 @@ fn a_read_fault_is_its_own_error_only_for_read_memory() {
         code: WorkerErrorCode::AccessFault,
         message: long.clone(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     };
     let Err(WorkerError::Typed { message: cut, .. }) =
         reply_result(envelope(typed.clone()), MemoryKind::Other)
@@ -220,6 +251,7 @@ fn a_refusal_text_over_the_bound_is_cut_and_marked() {
         code: WorkerErrorCode::AccessFault,
         message: message.into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     };
     let fault = |message: &str| WorkerReply::WriteFault {
         code: WorkerErrorCode::AccessFault,
@@ -302,16 +334,16 @@ fn progress_is_read_past_for_a_flash_and_malformed_for_anything_else() {
     assert_eq!(final_reply(&erase, result.clone()).unwrap(), Some(result));
 }
 
-// Hello at IPC 23 refused
+// Hello at IPC 24 refused
 #[test]
-fn a_hello_answered_at_the_previous_ipc_version_23_is_refused() {
-    assert_eq!(WORKER_IPC_VERSION, 24);
+fn a_hello_answered_at_the_previous_ipc_version_24_is_refused() {
+    assert_eq!(WORKER_IPC_VERSION, 25);
     let mut ready: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../contracts/fixtures/worker_reply_ready.json"
     ))
     .unwrap();
     assert!(reply_envelope(&ready.to_string()).is_ok(), "{ready}");
-    ready["version"] = 23.into();
+    ready["version"] = 24.into();
     assert!(
         matches!(
             reply_envelope(&ready.to_string()),
@@ -477,6 +509,7 @@ fn timing_lines_carry_every_field_and_the_outcome() {
         code: WorkerErrorCode::ReadFailed,
         message: "secret".to_owned(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     });
     assert_eq!(
         typed,
@@ -486,6 +519,7 @@ fn timing_lines_carry_every_field_and_the_outcome() {
         code: WorkerErrorCode::TargetOperationFailed,
         message: "secret".to_owned(),
         target_state_uncertain: TargetStateKnowledge::Uncertain,
+        flash_unchanged: false,
     });
     assert_eq!(
         uncertain,
@@ -2444,6 +2478,7 @@ fn an_open_that_finds_no_target_keeps_the_killed_in_use_mark() {
                 code: WorkerErrorCode::TargetNotDetected,
                 message: "no target".to_owned(),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             },
         ),
         (
@@ -2452,6 +2487,7 @@ fn an_open_that_finds_no_target_keeps_the_killed_in_use_mark() {
                 code: WorkerErrorCode::ProbeBusy,
                 message: "interface is held".to_owned(),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             },
         ),
         ("cancel", WorkerError::Cancelled),
@@ -2684,6 +2720,7 @@ fn a_restart_after_a_typed_error_keeps_its_cause_word() {
             code: WorkerErrorCode::TargetOperationFailed,
             message: "secret".to_owned(),
             target_state_uncertain: TargetStateKnowledge::Uncertain,
+            flash_unchanged: false,
         },
         Duration::from_micros(200),
         &spawn,

@@ -34,7 +34,7 @@ FIXTURES = CONTRACTS / "fixtures"
 
 API_VERSION = "0.4.0"          # RPC_API_VERSION, pre-1.0 caret (docs/CONTRACTS.md section 2)
 JSONRPC_VERSION = "2.0"
-WORKER_IPC_VERSION = 24
+WORKER_IPC_VERSION = 25
 # Largest kHz whose Hz fit 32 bits (MAX_SPEED_KHZ in opi-protocol)
 MAX_SPEED_KHZ = 4294967
 OPENRPC_SPEC = "1.3.2"
@@ -517,11 +517,28 @@ SCHEMAS_DEFS: dict[str, dict] = {
                                "which an erase does not clear, for one with "
                                "several flash algorithms and no single "
                                "default, for which probe-rs refuses the whole "
-                               "full erase, and for one with no flash "
+                               "full erase, for one whose flash algorithm runs "
+                               "on the host when the target has no erase "
+                               "sequence (there it speaks of flash.erase only: "
+                               "a program with chip_erase still erases that "
+                               "region), and for one with no flash "
                                "algorithm: it is not handed to the erase, but "
                                "a chip erase of another region may clear it "
                                "too; "
                                "its erase_token repeats the list"},
+            # Target's debug erase sequence, absent when false
+            "erase_sequence": {
+                "type": "boolean", "default": False,
+                "description": "true when the target has a debug erase "
+                               "sequence, which flash.erase with erase_all "
+                               "runs and which may clear more than "
+                               "erase_all_regions; flash.program with "
+                               "chip_erase may run a host flash sequence's "
+                               "chip erase instead; "
+                               "absent when "
+                               "false; the erase_token repeats it, and a "
+                               "token without it is refused when the status "
+                               "has it"},
             # Probe clock reported at attach, asked or not
             "speed_khz": {
                 **U32,
@@ -1396,7 +1413,14 @@ ERASE_TOKEN = {"type": "object", "additionalProperties": False,
                                                       "default": False},
                               "range": FLASH_RANGE,
                               "erase_all": {"type": "array",
-                                            "items": ERASE_REGION}}}
+                                            "items": ERASE_REGION},
+                              "erase_sequence": {
+                                  "type": "boolean", "default": False,
+                                  "description": "the status's "
+                                                 "erase_sequence, with "
+                                                 "erase_all; refused when "
+                                                 "missing while the status "
+                                                 "has it"}}}
 
 METHODS: list[tuple] = [
     # opi-hub lifecycle and discovery
@@ -2268,6 +2292,8 @@ WORKER_REPLIES = [
                       "chip_erase_step_ms": U32,
                       "erase_all_regions": {"type": "array",
                                             "items": ERASE_REGION},
+                      # Optional: the target has a debug erase sequence (since IPC version 25)
+                      "erase_sequence": {"type": "boolean"},
                       # Optional non-alias RAM of core 0, address order (since IPC version 12)
                       "ram_regions": {"type": "array", "items": {
                           "type": "object", "additionalProperties": False,
@@ -2334,9 +2360,12 @@ WORKER_REPLIES = [
          ["target_request_id", "will_stop"]),
     # Typed failure (target_state_uncertain required, never absent)
     # Upstream CommandOutcomeUnknown comes from this field
+    # Optional flash_unchanged: no step that may change flash started
+    # (since IPC version 25, absent reads as changed)
     _rep("error", {"code": {"type": "string", "enum": WORKER_ERROR_CODES},
                    "message": {"type": "string"},
-                   "target_state_uncertain": {"type": "boolean"}},
+                   "target_state_uncertain": {"type": "boolean"},
+                   "flash_unchanged": {"type": "boolean"}},
          ["code", "message", "target_state_uncertain"]),
     # detect reply (target probe-rs attached, transport used)
     _rep("detected", {"target": {"type": "string"},

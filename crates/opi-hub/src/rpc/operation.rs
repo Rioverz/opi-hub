@@ -639,9 +639,11 @@ pub(super) fn execute_worker_inner(
     }
     let answer = replied.as_ref().ok().and_then(answer_of);
     // One rule for mark and members, flash worker took, state unknown
+    // Not when the worker says no flash changed (the core may have)
     let uncertain = trail.handed
         && replied.as_ref().is_err_and(|error| {
-            super::errors::uncertain(&worker_error(error, Phase::Command, method))
+            !flash_unchanged(error)
+                && super::errors::uncertain(&worker_error(error, Phase::Command, method))
         });
     let marked_at = uncertain.then(crate::unix_time_ms);
     if let Some(at_ms) = marked_at {
@@ -711,6 +713,17 @@ pub(super) fn execute_worker_inner(
         send_flash_line(state, method, session, &reply, failed, recorded, erase_all);
     }
     reply
+}
+
+// The worker says the failed command changed no flash
+fn flash_unchanged(error: &WorkerError) -> bool {
+    matches!(
+        error,
+        WorkerError::Typed {
+            flash_unchanged: true,
+            ..
+        }
+    )
 }
 
 // Whether a flash action line names its record

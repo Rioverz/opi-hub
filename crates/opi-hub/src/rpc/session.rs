@@ -327,6 +327,7 @@ pub(super) fn wire_status(status: &crate::SessionStatus) -> SessionStatus {
         flash_step_ms: status.flash_step_ms,
         chip_erase_step_ms: status.chip_erase_step_ms,
         erase_all_regions: status.erase_all_regions.clone(),
+        erase_sequence: status.erase_sequence,
         speed_khz: status.speed_khz,
         call_budgets: status.call_budgets.clone(),
     }

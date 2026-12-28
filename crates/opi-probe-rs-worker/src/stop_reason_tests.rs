@@ -111,6 +111,7 @@ fn status_reply_follows_the_frozen_status_vocabulary() {
             code,
             message,
             target_state_uncertain,
+            ..
         } => {
             assert_eq!(code, WorkerErrorCode::CoreStateUnknown);
             assert_eq!(target_state_uncertain, TargetStateKnowledge::Known);

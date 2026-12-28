@@ -347,6 +347,7 @@ fn unnamed_entry(
         code: WorkerErrorCode::TargetNotDetected,
         message,
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     };
     match catalog.find_target(attached) {
         Ok(Some((entry, _))) => Ok(entry),

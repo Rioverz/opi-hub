@@ -44,6 +44,7 @@ fn echo_facts() -> SessionFacts {
             end: 0x2000_4000,
         }],
         speed_khz: None,
+        erase_sequence: false,
     }
 }
 
@@ -752,6 +753,7 @@ fn erase_token(target: &str, region: FlashRegion) -> EraseToken {
         region,
         identity_unverified: false,
         range: None,
+        erase_sequence: false,
     }
 }
 
@@ -1415,6 +1417,7 @@ fn only_losses_and_uncertain_outcomes_recover_the_session() {
         code,
         message: String::new(),
         target_state_uncertain: uncertain.into(),
+        flash_unchanged: false,
     };
     let write_fault = |code: WorkerErrorCode, uncertain: bool| WorkerError::WriteFault {
         code,
@@ -2485,6 +2488,7 @@ fn a_status_keeps_the_first_halt_reason_and_maps_every_reply() {
             code,
             message: "scripted".into(),
             target_state_uncertain,
+            flash_unchanged: false,
         })
     };
     assert_eq!(
@@ -2568,6 +2572,7 @@ fn an_attach_reports_what_the_worker_status_says_without_an_extra_event() {
         code: WorkerErrorCode::CoreStateUnknown,
         message: "scripted".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }));
     let owner = ConnectionCredential::issue();
     let session = test_driver::attach_target(&mut hub, "a", &owner, attach_command()).unwrap();
@@ -2614,6 +2619,7 @@ fn a_write_fault_is_a_loss_exactly_when_the_same_typed_failure_is() {
                 code,
                 message: "m".into(),
                 target_state_uncertain,
+                flash_unchanged: false,
             };
             assert_eq!(
                 command_loss(&typed),
@@ -2684,6 +2690,7 @@ fn a_read_fault_is_a_loss_exactly_when_the_same_typed_failure_is() {
                 code,
                 message: "m".into(),
                 target_state_uncertain,
+                flash_unchanged: false,
             };
             for address in [0, 0x2000_0400, u64::MAX] {
                 let fault = WorkerError::ReadFault {
@@ -2725,6 +2732,7 @@ fn a_status_exchange_claims_only_a_free_slot_and_keeps_the_first_halt_reason() {
             code: WorkerErrorCode::CoreNotHalted,
             message: String::new(),
             target_state_uncertain: false.into(),
+            flash_unchanged: false,
         }),
     )
     .unwrap();
@@ -2813,6 +2821,7 @@ fn a_waiting_command_is_not_overtaken_and_each_waiter_clears_only_its_own_count(
             code: WorkerErrorCode::CoreNotHalted,
             message: String::new(),
             target_state_uncertain: false.into(),
+            flash_unchanged: false,
         }),
     )
     .unwrap();
@@ -3548,6 +3557,7 @@ fn an_on_demand_status_refusal_changes_nothing_and_a_malformed_one_never_invents
         code: WorkerErrorCode::ReadFailed,
         message: "scripted".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }));
     let seq = hub.last_event_seq();
     let starts = hub.workers.starts();
@@ -3797,6 +3807,7 @@ fn an_attach_status_maps_every_report_and_a_lost_one_frees_the_probe() {
             code: WorkerErrorCode::CoreStateUnknown,
             message: "scripted".into(),
             target_state_uncertain: TargetStateKnowledge::Uncertain,
+            flash_unchanged: false,
         }),
         Err(WorkerError::Timeout),
     ] {
@@ -3844,6 +3855,7 @@ fn a_rebuild_status_never_invents_a_halt_and_a_bad_one_detaches_once() {
                 code: WorkerErrorCode::CoreStateUnknown,
                 message: "scripted".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             }),
             CoreExecution::Unknown,
         ),
@@ -3925,6 +3937,7 @@ fn a_bad_rebuild_status_detaches_once(owner: &ConnectionCredential) {
             code: WorkerErrorCode::CoreStateUnknown,
             message: "scripted".into(),
             target_state_uncertain: TargetStateKnowledge::Uncertain,
+            flash_unchanged: false,
         }),
     ]
     .into_iter()
@@ -5169,6 +5182,7 @@ fn stored_event_sizes_per_kind_and_per_reconnect() {
         code: WorkerErrorCode::CoreNotHalted,
         message: "x".repeat(LONGEST_REFUSAL_BYTES),
         target_state_uncertain: false.into(),
+        flash_unchanged: false,
     };
     hub.complete_command(session, refused, CommandOutcome::Refused(longest))
         .unwrap();
@@ -5377,6 +5391,7 @@ fn a_completed_command_names_its_sender_as_queued() {
         code: WorkerErrorCode::CoreNotHalted,
         message: "core is running".into(),
         target_state_uncertain: false.into(),
+        flash_unchanged: false,
     };
     let sender = |label: &str| {
         Some(ClientRef {
@@ -5464,6 +5479,7 @@ fn a_finished_command_says_how_long_it_took_from_issue() {
         code: WorkerErrorCode::CoreNotHalted,
         message: "core is running".into(),
         target_state_uncertain: false.into(),
+        flash_unchanged: false,
     };
     let held = u64::try_from(HELD_COMMAND.as_millis()).unwrap();
     let mut endings = Vec::new();
@@ -7210,6 +7226,7 @@ fn a_failed_status_after_a_flash_leaves_its_reply() {
         code: WorkerErrorCode::CoreStateUnknown,
         message: "scripted".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }));
     let (_, reply) = test_driver::execute_command(
         &mut hub,
@@ -7410,6 +7427,7 @@ fn flash_restart_of_reads_the_method_and_reply() {
         code: opi_protocol::WorkerErrorCode::FlashEraseFailed,
         message: "erase failed".into(),
         target_state_uncertain: opi_protocol::TargetStateKnowledge::Uncertain,
+        flash_unchanged: false,
     };
     let fallback = opi_protocol::FALLBACK_ERASE_WARNING;
     let ack = WorkerReply::Ack {
@@ -8643,6 +8661,7 @@ fn a_rebuild_or_a_lost_poll_drops_the_handle_and_the_next_tick_attaches_again() 
         code: WorkerErrorCode::ReadFailed,
         message: "scripted lost poll".into(),
         target_state_uncertain: TargetStateKnowledge::Uncertain,
+        flash_unchanged: false,
     });
     // Lost poll: the poll thread drops the answer of its tick
     let _ = test_driver::poll_tick(&mut hub, session);
@@ -8667,6 +8686,7 @@ fn a_poll_refusal_drops_the_handle_only_when_it_says_the_block_is_gone() {
         code,
         message: "scripted poll refusal".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     };
     for (code, drops) in [
         (WorkerErrorCode::RttNotAttached, true),
@@ -8982,6 +9002,7 @@ fn an_exact_joiner_at_another_block_is_refused_naming_the_session_block() {
         code: WorkerErrorCode::RttNotAttached,
         message: "scripted poll refusal".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     });
     tick(&mut hub, session);
     hub.workers.script().rtt().poll_error = None;
@@ -9072,6 +9093,7 @@ fn an_exact_member_follows_the_block_the_next_scan_finds() {
         code: WorkerErrorCode::RttNotAttached,
         message: "scripted poll refusal".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     });
     tick(&mut hub, session);
     hub.workers.script().rtt().poll_error = None;
@@ -9802,6 +9824,7 @@ fn rtt_refusal(code: WorkerErrorCode) -> WorkerError {
         code,
         message: "scripted rtt refusal".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }
 }
 
@@ -10591,6 +10614,7 @@ fn a_command_during_a_rebuild_is_refused_and_the_session_rebuilds_once() {
         code: WorkerErrorCode::ReadFailed,
         message: "scripted lost drain".into(),
         target_state_uncertain: TargetStateKnowledge::Uncertain,
+        flash_unchanged: false,
     });
     let mut during = None;
     let mut reached = None;
@@ -11475,6 +11499,7 @@ fn a_core_that_ran_since_its_reset_drains_on_subscribe() {
             code: WorkerErrorCode::CoreStateUnknown,
             message: "scripted".into(),
             target_state_uncertain: TargetStateKnowledge::Known,
+            flash_unchanged: false,
         })
     };
     let breakpoint = || halted_status(StopReason::Breakpoint);
@@ -12534,6 +12559,7 @@ fn a_breakpoint_and_a_watchpoint_at_one_address_are_refused_apart() {
                 code: WorkerErrorCode::TargetOperationFailed,
                 message: String::new(),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             },
         }],
         lost: None,
@@ -12561,6 +12587,7 @@ fn refused_status() -> WorkerError {
         code: WorkerErrorCode::CoreStateUnknown,
         message: "scripted refused status".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }
 }
 
@@ -13680,6 +13707,7 @@ fn a_new_runs_first_try_is_sent_at_once_inside_a_left_retry_wait() {
         code: WorkerErrorCode::RttNotFound,
         message: "missed".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     };
     assert!(matches!(
         hub.rtt_attach_answered(session, exact(ELF_BLOCK), tried.pass, Err(missed), now),
@@ -14371,6 +14399,7 @@ fn a_steps_other_worker_error_ends_the_subscribe_with_it() {
         code: WorkerErrorCode::ReadFailed,
         message: "step read failed".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }));
     let from = sent_count(&hub);
     let refused = test_driver::rtt_subscribe(&mut hub, session, &owner, 0, RttScan::Ram);
@@ -15502,6 +15531,7 @@ fn failing(code: WorkerErrorCode) -> WorkerError {
         code,
         message: "scripted link loss".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }
 }
 
@@ -17409,6 +17439,7 @@ fn an_attach_is_unknown_and_polled_until_a_status_is_read() {
             code: WorkerErrorCode::CoreStateUnknown,
             message: "scripted".into(),
             target_state_uncertain: TargetStateKnowledge::Known,
+            flash_unchanged: false,
         }));
         let owner = ConnectionCredential::issue();
         let session = test_driver::attach_target(&mut hub, "a", &owner, attach.clone()).unwrap();

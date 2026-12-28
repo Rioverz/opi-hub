@@ -1,18 +1,31 @@
 //! Full erase regions and the time a chip erase may take
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use opi_protocol::{EraseRegion, FlashRegion, WorkerCommand, WorkerErrorCode};
+use opi_protocol::{
+    CHIP_ERASE_BY_SECTOR_WARNING, ERASE_ALL_BY_SECTOR_WARNING, ERASE_ALL_SEQUENCE_WARNING,
+    EraseRegion, FALLBACK_ERASE_WARNING, FlashRegion, ImageFormat, ResetAfterProgram,
+    WorkerCommand, WorkerErrorCode, WorkerReply,
+};
 use opi_worker_runtime::WorkerAdapter;
-use probe_rs::config::Registry;
+use probe_rs::architecture::arm::sequences::ArmDebugSequence;
+use probe_rs::config::{DebugSequence, Registry, Target};
+use probe_rs::flashing::{
+    CoreEffects, DebugFlashSequence, FlashError, ProgressEvent, ProgressOperation, TargetEffects,
+};
+use probe_rs::probe::fake_probe::FakeProbe;
+use probe_rs::{Permissions, Session};
 
 use crate::adapter::ProbeRsAdapter;
+use crate::algorithm_choice_tests::{OwnErase, attached, built_in, two_banks, with_algorithms};
+use crate::families::TargetRegistry;
 use crate::flash::{
-    ProgramFlags, chip_erase_bound, chip_erase_step, erase_all_regions, longest_flash_step,
-    program_options,
+    FullErase, ProgramFlags, chip_erase_bound, chip_erase_lines, chip_erase_step, erase_all_kept,
+    erase_all_regions, erase_sequence, longest_flash_step, program_options,
 };
 use crate::progress::reporting_options;
-use crate::test_support::{fake_session, refusal};
+use crate::test_support::{fake_session, refusal, temp_path};
 
 fn region(start: u64, end: u64, name: &str, erasable: bool) -> EraseRegion {
     EraseRegion {
@@ -110,9 +123,9 @@ fn chip_erase_sets_only_its_own_probe_rs_option() {
 }
 
 // Full erase without authorization refused, no erase starts
-// Authorized it runs, fails on the fake probe and names main flash
+// Authorized it fails on the fake probe before its first erase and says so
 #[test]
-fn a_full_erase_needs_authorization_and_names_the_regions_it_failed_on() {
+fn a_full_erase_needs_authorization_and_says_when_it_failed_before_its_first_erase() {
     let mut adapter = ProbeRsAdapter {
         session: Some(fake_session("STM32F072RB")),
         ..Default::default()
@@ -128,7 +141,10 @@ fn a_full_erase_needs_authorization_and_names_the_regions_it_failed_on() {
     assert_ne!(code, WorkerErrorCode::FlashEraseFailed, "{message}");
     let (code, _, message) = refusal(adapter.execute(erase(true)));
     assert_eq!(code, WorkerErrorCode::FlashEraseFailed, "{message}");
-    assert!(message.contains("0x08000000..0x08020000"), "{message}");
+    assert!(
+        message.contains("full erase failed before its first erase; nothing was erased"),
+        "{message}"
+    );
     assert!(!message.contains("whole chip erased"), "{message}");
 }
 
@@ -227,4 +243,398 @@ fn a_256kb_stm32g47x_on_the_256kb_only_algorithm_is_named() {
     let variants = g47x_256kb_variants(&families);
     assert_eq!(variants.len(), G47X_256KB_VARIANTS.len());
     assert_eq!(without_the_size_aware_algorithm(&variants), ["STM32G474RC"]);
+}
+
+const BANK_1: &str = "0x08000000..0x08020000 (BANK_1)";
+const BANK_2: &str = "0x08100000..0x08120000 (BANK_2)";
+
+// Two banks, each with its own algorithm, and the names of the two
+fn two_algorithms() -> (Target, [String; 2]) {
+    let target = with_algorithms(two_banks(), &[&[false], &[false]]);
+    let names = [0x0800_0000, 0x0810_0000].map(|start| algorithm_at(&target, start));
+    (target, names)
+}
+
+fn builtin(chip: &str) -> Target {
+    Registry::from_builtin_families()
+        .get_target_by_name(chip)
+        .unwrap()
+}
+
+// Name of the target's flash algorithm for this address
+pub(crate) fn algorithm_at(target: &Target, address: u64) -> String {
+    target
+        .flash_algorithms
+        .iter()
+        .find(|algorithm| algorithm.flash_properties.address_range.contains(&address))
+        .unwrap()
+        .name
+        .clone()
+}
+
+// probe-rs report of an erase that started a step on a core
+fn erase_started() -> TargetEffects {
+    let mut core = CoreEffects::default();
+    core.flash_change_possible = true;
+    let mut effects = TargetEffects::default();
+    effects.cores.push(core);
+    effects
+}
+
+// probe-rs report of what the chip's own code and each algorithm erased
+pub(crate) fn erase_report(sequence_ran: bool, chip_erased: &[String]) -> TargetEffects {
+    let mut effects = erase_started();
+    effects.erase_sequence_ran = sequence_ran;
+    effects.chip_erased_algorithms = chip_erased.to_vec();
+    effects
+}
+
+// F407: BANK_1 and OTP, each served by its own algorithm
+fn f407_algorithms(target: &Target) -> (String, String) {
+    (
+        algorithm_at(target, 0x0800_0000),
+        algorithm_at(target, 0x1FFF_7800),
+    )
+}
+
+// Full erase over a stub that answers each call in turn
+//   calls: result and report of the keep-core call, then of the plain one
+fn full_erase_with(
+    target: &Target,
+    mut calls: Vec<(Result<(), FlashError>, TargetEffects)>,
+) -> WorkerReply {
+    calls.reverse();
+    erase_all_kept(
+        &FullErase::of(target),
+        |_| {},
+        |_, _| calls.pop().expect("one call more than scripted"),
+    )
+}
+
+fn warnings_of(reply: WorkerReply) -> Vec<String> {
+    let WorkerReply::FlashResult { warnings, .. } = reply else {
+        panic!("not a flash result: {reply:?}");
+    };
+    warnings
+}
+
+fn keep_core_refused() -> FlashError {
+    FlashError::KeepCoreRefused {
+        reason: "test target".to_owned(),
+    }
+}
+
+// Two algorithms, one chip erased: each half of the line names its regions
+#[test]
+fn a_chip_erase_names_the_regions_of_the_algorithm_that_chip_erased() {
+    let (target, names) = two_algorithms();
+    for (name, covered, other) in [(0, BANK_1, BANK_2), (1, BANK_2, BANK_1)] {
+        assert_eq!(
+            chip_erase_lines(true, &erase_report(false, &names[name..=name]), &target),
+            [format!(
+                "chip erase ran with the flash algorithm of {covered}; the flash algorithms of \
+                 {other} erased only the sectors the image writes"
+            )]
+        );
+    }
+}
+
+// A program into bank 1 tells what its chip erase did, one without tells nothing
+#[test]
+fn a_program_tells_what_its_chip_erase_did() {
+    let line = format!(
+        "chip erase ran with the flash algorithm of {BANK_1}; the flash algorithms of \
+         {BANK_2} erased only the sectors the image writes"
+    );
+    let path = temp_path("opi-probe-rs-worker-chip-erase");
+    std::fs::write(&path, [1, 2, 3, 4]).unwrap();
+    for (chip_erase, expected) in [(true, vec![line]), (false, Vec::new())] {
+        let (probe, _, _) = FakeProbe::with_mocked_core_running_routines();
+        let (target, _) = two_algorithms();
+        let mut adapter = ProbeRsAdapter {
+            session: Some(
+                probe
+                    .into_probe()
+                    .attach(target, Permissions::default())
+                    .unwrap(),
+            ),
+            ..Default::default()
+        };
+        let reply = adapter.execute(WorkerCommand::FlashProgram {
+            chip_erase,
+            image_path: path.to_str().unwrap().into(),
+            format: ImageFormat::Raw,
+            base_address: Some(0x0800_0000),
+            verify: false,
+            runs: Vec::new(),
+            reset: ResetAfterProgram::Run,
+            skip_erase: false,
+            restore_unwritten: false,
+            preverify: false,
+            disable_double_buffering: false,
+            skip_sections: Vec::new(),
+        });
+        assert_eq!(warnings_of(reply), expected, "{chip_erase}");
+    }
+    std::fs::remove_file(&path).unwrap();
+}
+
+// The chip's own sequence ran: its line only, no region named
+#[test]
+fn a_chip_erase_by_the_chips_own_sequence_gives_the_sequence_line_only() {
+    let target = builtin("STM32F407VGTx");
+    let (bank, _) = f407_algorithms(&target);
+    for chip_erased in [Vec::new(), vec![bank]] {
+        assert_eq!(
+            chip_erase_lines(true, &erase_report(true, &chip_erased), &target),
+            [ERASE_ALL_SEQUENCE_WARNING],
+            "{chip_erased:?}"
+        );
+    }
+}
+
+// probe-rs reports no chip erase: it erased by sector
+#[test]
+fn a_chip_erase_that_ran_no_chip_erase_says_it_erased_by_sector() {
+    for chip in ["STM32F407VGTx", "STM32F072RB"] {
+        assert_eq!(
+            chip_erase_lines(true, &TargetEffects::default(), &builtin(chip)),
+            [CHIP_ERASE_BY_SECTOR_WARNING],
+            "{chip}"
+        );
+    }
+}
+
+// Every algorithm chip erased, the target has one, or only OTP is left,
+// which no erase reaches: no covered line
+#[test]
+fn a_chip_erase_of_every_algorithm_or_of_the_only_one_names_no_regions() {
+    let f407 = builtin("STM32F407VGTx");
+    let (bank, otp) = f407_algorithms(&f407);
+    for chip_erased in [vec![bank.clone()], vec![bank, otp]] {
+        let effects = erase_report(false, &chip_erased);
+        assert!(
+            chip_erase_lines(true, &effects, &f407).is_empty(),
+            "{chip_erased:?}"
+        );
+    }
+    let f072 = builtin("STM32F072RB");
+    let only = algorithm_at(&f072, 0x0800_0000);
+    assert!(chip_erase_lines(true, &erase_report(false, &[only]), &f072).is_empty());
+}
+
+// No chip erase asked: no chip erase line, whatever probe-rs reports
+#[test]
+fn a_program_without_chip_erase_gets_no_chip_erase_line() {
+    let target = builtin("STM32F407VGTx");
+    let (bank, _) = f407_algorithms(&target);
+    for effects in [
+        TargetEffects::default(),
+        erase_report(true, &[]),
+        erase_report(false, &[bank]),
+    ] {
+        assert!(
+            chip_erase_lines(false, &effects, &target).is_empty(),
+            "{effects:?}"
+        );
+    }
+}
+
+/// Target code that flashes from the host, with or without a chip erase
+#[derive(Debug, Clone, Copy)]
+struct HostFlash {
+    chip_erase: bool,
+}
+
+impl ArmDebugSequence for HostFlash {
+    fn debug_flash_sequence(&self) -> Option<Arc<dyn DebugFlashSequence>> {
+        Some(Arc::new(*self))
+    }
+}
+
+impl DebugFlashSequence for HostFlash {
+    fn erase_all(&self, _: &mut Session) -> Result<(), probe_rs::Error> {
+        unreachable!()
+    }
+
+    fn program(&self, _: &mut Session, _: u64, _: &[u8]) -> Result<(), probe_rs::Error> {
+        unreachable!()
+    }
+
+    fn supports_chip_erase(&self) -> bool {
+        self.chip_erase
+    }
+}
+
+// As probe-rs `erase_all`: only the debug erase sequence counts, a host
+// flash sequence does not, with a chip erase of its own or without
+#[test]
+fn a_host_flash_sequence_is_no_erase_sequence() {
+    let host = |chip_erase| DebugSequence::Arm(Arc::new(HostFlash { chip_erase }));
+    for (sequence, expected) in [
+        (None, false),
+        (Some(host(false)), false),
+        (Some(host(true)), false),
+        (Some(DebugSequence::Arm(Arc::new(OwnErase))), true),
+    ] {
+        let row = format!("{sequence:?}");
+        let mut target = built_in("STM32F072RB");
+        if let Some(sequence) = sequence {
+            target.debug_sequence = sequence;
+        }
+        let adapter = attached(target, TargetRegistry::default());
+        let session = adapter.session.as_ref().unwrap();
+        assert_eq!(erase_sequence(session), expected, "{row}");
+    }
+}
+
+// The lines follow what probe-rs reports ran: by sector are the regions of
+// each algorithm that ran no chip erase, none when the chip's own code ran
+#[test]
+fn a_full_erase_names_what_probe_rs_reports_it_ran() {
+    let (target, names) = two_algorithms();
+    let both = format!("{BANK_1}, {BANK_2}");
+    for (sequence_ran, chip_erased, by_sector) in [
+        (false, &names[..], None),
+        (false, &names[..1], Some(BANK_2)),
+        (false, &names[1..], Some(BANK_1)),
+        (false, &[], Some(&*both)),
+        (true, &[], None),
+        (true, &names[..1], None),
+    ] {
+        let row = format!("{sequence_ran} {chip_erased:?}");
+        let effects = erase_report(sequence_ran, chip_erased);
+        let warnings = warnings_of(full_erase_with(&target, vec![(Ok(()), effects)]));
+        let told = warnings
+            .iter()
+            .find_map(|line| line.strip_prefix(ERASE_ALL_BY_SECTOR_WARNING));
+        let expected = by_sector.map(|regions| format!(": {regions}"));
+        assert_eq!(told, expected.as_deref(), "{row}: {warnings:?}");
+        assert_eq!(
+            warnings
+                .iter()
+                .any(|line| line == ERASE_ALL_SEQUENCE_WARNING),
+            sequence_ran,
+            "{row}: {warnings:?}"
+        );
+    }
+}
+
+// Keep-core refused, then the plain erase: either call's sequence counts
+#[test]
+fn a_full_erase_retry_joins_the_sequence_report_of_both_calls() {
+    let target = builtin("STM32F407VGTx");
+    for (first, second) in [(true, false), (false, true)] {
+        let warnings = warnings_of(full_erase_with(
+            &target,
+            vec![
+                (Err(keep_core_refused()), erase_report(first, &[])),
+                (Ok(()), erase_report(second, &[])),
+            ],
+        ));
+        assert!(
+            warnings.iter().any(|line| line == FALLBACK_ERASE_WARNING),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|line| line == ERASE_ALL_SEQUENCE_WARNING),
+            "first {first}, second {second}: {warnings:?}"
+        );
+    }
+}
+
+// Keep-core refused, then a failed plain erase: a step either call started
+// counts, so the failure names the regions, never "nothing was erased"
+#[test]
+fn a_full_erase_retry_joins_the_erase_steps_of_both_calls() {
+    let target = builtin("STM32F407VGTx");
+    let (bank, _) = f407_algorithms(&target);
+    let chip_erased = erase_report(false, &[bank]);
+    for (first, second) in [
+        (chip_erased.clone(), TargetEffects::default()),
+        (TargetEffects::default(), chip_erased),
+        (erase_started(), TargetEffects::default()),
+        (TargetEffects::default(), erase_started()),
+    ] {
+        let row = format!("{first:?} {second:?}");
+        let (code, _, message) = refusal(full_erase_with(
+            &target,
+            vec![
+                (Err(keep_core_refused()), first),
+                (Err(FlashError::Verify), second),
+            ],
+        ));
+        assert_eq!(code, WorkerErrorCode::FlashEraseFailed, "{message}");
+        assert!(
+            message.contains("full erase: done nothing; failed in 0x08000000..0x08100000 (BANK_1)"),
+            "{row}: {message}"
+        );
+    }
+}
+
+// A failure tells what probe-rs reports: its own sequence first, then
+// whether a step started, then the algorithms that finished
+#[test]
+fn a_failed_full_erase_names_the_regions_done_and_the_one_that_failed() {
+    let (target, names) = two_algorithms();
+    let sequence = "the target's own erase sequence failed, any flash may be erased".to_owned();
+    let mut only_the_sequence = TargetEffects::default();
+    only_the_sequence.erase_sequence_ran = true;
+    let nothing = format!("full erase: done nothing; failed in {BANK_1}");
+    let second = format!("full erase: done {BANK_1}; failed in {BANK_2}");
+    for (ended, effects, expected) in [
+        (0, erase_report(true, &names[..1]), sequence.clone()),
+        (1, only_the_sequence, sequence),
+        (
+            0,
+            TargetEffects::default(),
+            "full erase failed before its first erase; nothing was erased".to_owned(),
+        ),
+        (0, erase_started(), nothing.clone()),
+        (0, erase_report(false, &names[..1]), nothing),
+        (1, erase_started(), second.clone()),
+        (1, erase_report(false, &names), second),
+    ] {
+        let row = format!("{ended} {effects:?}");
+        let (code, _, message) = refusal(failed_erase(&target, ended, effects, FlashError::Verify));
+        assert_eq!(code, WorkerErrorCode::FlashEraseFailed, "{message}");
+        assert!(message.starts_with(&expected), "{row}: {message}");
+    }
+}
+
+// Every algorithm finished, only the core was not restored: no region failed
+#[test]
+fn a_full_erase_whose_restore_alone_failed_names_no_failed_region() {
+    let (target, names) = two_algorithms();
+    let failure = FlashError::KeepCoreRestoreFailed {
+        run_error: None,
+        source: Box::new(FlashError::Verify),
+    };
+    let reply = failed_erase(&target, 2, erase_report(false, &names), failure);
+    let (_, _, message) = refusal(reply);
+    let expected =
+        format!("full erase: done {BANK_1}, {BANK_2}; the core was not restored, reset the target");
+    assert!(message.starts_with(&expected), "{message}");
+}
+
+// Full erase that fails after some algorithms finished
+fn failed_erase(
+    target: &Target,
+    ended: usize,
+    effects: TargetEffects,
+    failure: FlashError,
+) -> WorkerReply {
+    let mut answer = Some((Err(failure), effects));
+    erase_all_kept(
+        &FullErase::of(target),
+        |_| {},
+        |progress, _| {
+            for _ in 0..ended {
+                progress.emit(ProgressEvent::Finished(ProgressOperation::Erase));
+            }
+            answer.take().expect("one call")
+        },
+    )
 }

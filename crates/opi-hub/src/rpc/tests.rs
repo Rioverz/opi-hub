@@ -38,6 +38,7 @@ fn every_worker_error() -> Vec<WorkerError> {
         code,
         message: String::new(),
         target_state_uncertain: uncertain.into(),
+        flash_unchanged: false,
     };
     let samples = vec![
         WorkerError::QueueFull,
@@ -117,6 +118,7 @@ fn a_write_fault_maps_as_a_typed_failure_and_adds_where_and_how_much() {
         code,
         message: "faulted".into(),
         target_state_uncertain: uncertain.into(),
+        flash_unchanged: false,
     };
     // Same code rule as typed failure (survivable refusal, uncertain, lost)
     for (code, uncertain, rpc_code) in [
@@ -162,6 +164,7 @@ fn a_read_fault_maps_as_a_typed_failure_and_adds_where_only() {
         code,
         message: "faulted".into(),
         target_state_uncertain: uncertain.into(),
+        flash_unchanged: false,
     };
     for (code, uncertain, rpc_code) in [
         (WorkerErrorCode::AccessFault, false, -32030),
@@ -702,6 +705,7 @@ fn an_unsupported_access_width_is_capability_unavailable() {
         code: WorkerErrorCode::UnsupportedAccessWidth,
         message: "the access port does no 16-bit transfers".into(),
         target_state_uncertain: false.into(),
+        flash_unchanged: false,
     });
     let response = hub_failure(RpcId::Number(4), &error);
     let failure = response.error.expect("a failure");
@@ -1200,6 +1204,7 @@ fn session_ids_are_opaque_strings_and_memory_reads_are_capped() {
         flash_step_ms: None,
         ram_regions: Vec::new(),
         speed_khz: None,
+        erase_sequence: false,
     };
     let some = capabilities(&snapshot(Some(facts)));
     assert_eq!(some["debug"], true);
@@ -2568,6 +2573,7 @@ impl DetectionChannel for FakeChannel {
                     code,
                     message: "refused".into(),
                     target_state_uncertain: TargetStateKnowledge::Known,
+                    flash_unchanged: false,
                 }));
             }
             Reply::Perform => {}
@@ -3164,6 +3170,7 @@ fn every_worker_fault_after_acceptance_gives_a_reason() {
         code,
         message: "m".into(),
         target_state_uncertain: uncertain.into(),
+        flash_unchanged: false,
     };
     for (error, reason) in [
         (WorkerError::Timeout, "operation_timeout"),
@@ -3248,6 +3255,7 @@ fn every_code_and_knowledge_keeps_todays_reply_and_detach_reason() {
                 code,
                 message: "m".into(),
                 target_state_uncertain: knowledge,
+                flash_unchanged: false,
             };
             let (reply_code, data) = worker_failure(&error);
             let data = data.unwrap_or_else(|| panic!("{label}: no data"));
@@ -3716,6 +3724,7 @@ fn hub_and_worker_failures_map_to_their_frozen_codes() {
         code: WorkerErrorCode::TargetLost,
         message: "gone".into(),
         target_state_uncertain: uncertain.into(),
+        flash_unchanged: false,
     };
     let cases: Vec<(SessionError, i32, &str, Option<bool>)> = vec![
         (
@@ -3769,6 +3778,7 @@ fn hub_and_worker_failures_map_to_their_frozen_codes() {
                 code: WorkerErrorCode::CoreNotHalted,
                 message: "running".into(),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             }
             .into(),
             -32012,
@@ -8245,6 +8255,7 @@ fn reported_watchpoint_comparators_make_watchpoints_executable() {
         flash_step_ms: None,
         ram_regions: Vec::new(),
         speed_khz: None,
+        erase_sequence: false,
     };
     let snapshot = crate::SessionSnapshot {
         session_id: SessionId::from_be_bytes(1_u128.to_be_bytes()),
@@ -11299,6 +11310,214 @@ fn a_command_past_its_deadline_is_answered_uncertain_and_its_worker_released() {
     let _ = std::fs::remove_file(&hold);
 }
 
+// Chip erase step the scripted worker reports (answered at once)
+const SCRIPTED_CHIP_ERASE_STEP_MS: u32 = 1_000;
+
+// Scripted session whose attach lists one full erase region and says
+// whether the target has a debug erase sequence
+//   return: the state, its workers, the owner and the session id
+fn erase_sequence_session(
+    on: bool,
+) -> (RpcState, ScriptedWorkerFactory, ConnectionCredential, Value) {
+    let (state, workers) = scripted_state();
+    workers.script().set_erase_sequence(on);
+    workers.script().set_chip_erase(
+        SCRIPTED_CHIP_ERASE_STEP_MS,
+        vec![opi_protocol::EraseRegion {
+            start: 0x0800_0000,
+            end: 0x0802_0000,
+            name: Some("BANK_1".into()),
+            erasable: true,
+        }],
+    );
+    workers
+        .script()
+        .set_program_reply(WorkerReply::FlashResult {
+            bytes_written: 3,
+            outcome: FlashOutcome::Verified,
+            restarted: true,
+            rtt_control_block: None,
+            warnings: Vec::new(),
+        });
+    let owner = ConnectionCredential::issue();
+    let session = scripted_attach(&state, &owner);
+    (state, workers, owner, session)
+}
+
+// Full erase token from the status the user saw, sequence flag as given
+fn full_erase_token(
+    state: &RpcState,
+    owner: &ConnectionCredential,
+    session: &Value,
+    erase_sequence: bool,
+) -> Value {
+    let status = rpc_as(
+        state,
+        owner,
+        "session.status",
+        json!({"session_id": session}),
+    );
+    let target: opi_protocol::TargetIdentity =
+        serde_json::from_value(status["result"]["target"].clone()).unwrap();
+    let regions: Vec<opi_protocol::EraseRegion> =
+        serde_json::from_value(status["result"]["erase_all_regions"].clone()).unwrap();
+    let token = opi_protocol::EraseToken::for_full_erase(&target, regions, erase_sequence);
+    serde_json::to_value(token).unwrap()
+}
+
+// A full erase (flash.erase) or a chip erase program with this token
+//   return: the reply and whether the worker got the command
+fn chip_wide_erase(
+    state: &RpcState,
+    workers: &ScriptedWorkerFactory,
+    owner: &ConnectionCredential,
+    session: &Value,
+    method: &str,
+    token: &Value,
+) -> (Value, bool) {
+    let params = if method == "flash.erase" {
+        json!({"session_id": session, "client_id": "owner", "region": "main",
+               "erase_all": true, "erase_token": token})
+    } else {
+        json!({"session_id": session, "client_id": "owner", "image": "AAAA", "format": "raw",
+               "base_address": 0x0800_0000, "chip_erase": true, "erase_token": token})
+    };
+    let sent = workers.script().commands().len();
+    let reply = rpc_as(state, owner, method, params);
+    let reached = workers.script().commands()[sent..].iter().any(|command| {
+        matches!(
+            command,
+            WorkerCommand::FlashErase { .. } | WorkerCommand::FlashProgram { .. }
+        )
+    });
+    (reply, reached)
+}
+
+// The worker says the target has a debug erase sequence: status says so before
+// any erase; without it the member is absent
+#[test]
+fn the_status_says_the_chips_own_erase_sequence_runs_only_when_the_worker_said_so() {
+    for on in [true, false] {
+        let (state, _, owner, session) = erase_sequence_session(on);
+        let status = rpc_as(
+            &state,
+            &owner,
+            "session.status",
+            json!({"session_id": session}),
+        );
+        let result = &status["result"];
+        assert!(result["erase_all_regions"].is_array(), "{status}");
+        if on {
+            assert_eq!(result["erase_sequence"], true, "{status}");
+        } else {
+            assert!(result.get("erase_sequence").is_none(), "{status}");
+        }
+    }
+}
+
+// With the chip's own sequence, a full or chip erase needs the token
+// that repeats it; the token with it passes
+#[test]
+fn a_full_or_chip_erase_needs_the_token_that_repeats_the_erase_sequence() {
+    for method in ["flash.erase", "flash.program"] {
+        let (state, workers, owner, session) = erase_sequence_session(true);
+        let plain = full_erase_token(&state, &owner, &session, false);
+        let (refused, reached) =
+            chip_wide_erase(&state, &workers, &owner, &session, method, &plain);
+        assert_refused(&refused, -32019, "erase_token_mismatch");
+        assert!(!reached, "{method}: {refused}");
+        let repeated = full_erase_token(&state, &owner, &session, true);
+        let (passed, reached) =
+            chip_wide_erase(&state, &workers, &owner, &session, method, &repeated);
+        assert!(passed["result"].is_object(), "{method}: {passed}");
+        assert!(reached, "{method}: {passed}");
+    }
+}
+
+// Without the chip's own sequence, a token that says it runs is refused
+#[test]
+fn a_token_that_claims_an_erase_sequence_the_status_does_not_list_is_refused() {
+    for method in ["flash.erase", "flash.program"] {
+        let (state, workers, owner, session) = erase_sequence_session(false);
+        let claimed = full_erase_token(&state, &owner, &session, true);
+        let (refused, reached) =
+            chip_wide_erase(&state, &workers, &owner, &session, method, &claimed);
+        assert_refused(&refused, -32019, "erase_token_mismatch");
+        assert!(!reached, "{method}: {refused}");
+        let plain = full_erase_token(&state, &owner, &session, false);
+        let (passed, reached) = chip_wide_erase(&state, &workers, &owner, &session, method, &plain);
+        assert!(passed["result"].is_object(), "{method}: {passed}");
+        assert!(reached, "{method}: {passed}");
+    }
+}
+
+// A program the worker fails with its flash_unchanged word
+//   return: the reply, the session status after it, and whether the
+//   worker got the program
+fn failed_program(flash_unchanged: bool) -> (Value, Value, bool) {
+    let (state, workers) = scripted_state();
+    workers.script().set_program_error(Some(WorkerError::Typed {
+        code: WorkerErrorCode::FlashFailed,
+        message: "scripted program failure".into(),
+        target_state_uncertain: opi_protocol::TargetStateKnowledge::Uncertain,
+        flash_unchanged,
+    }));
+    let owner = ConnectionCredential::issue();
+    let session = scripted_attach(&state, &owner);
+    let sent = workers.script().commands().len();
+    let failed = rpc_as(
+        &state,
+        &owner,
+        "flash.program",
+        json!({"session_id": session, "client_id": "owner", "image": "AAAA",
+               "format": "raw", "base_address": 0x0800_0000}),
+    );
+    let reached = workers.script().commands()[sent..]
+        .iter()
+        .any(|command| matches!(command, WorkerCommand::FlashProgram { .. }));
+    let status = rpc_as(
+        &state,
+        &owner,
+        "session.status",
+        json!({"session_id": session}),
+    );
+    (failed, status, reached)
+}
+
+// The worker says the failed program wrote nothing: flash_failed with
+// no flash mark in the status and no next step
+#[test]
+fn a_failed_program_that_wrote_nothing_sets_no_flash_mark_and_no_next_step() {
+    let (failed, status, reached) = failed_program(true);
+    assert!(reached, "{failed}");
+    assert_eq!(failed["error"]["data"]["code"], "flash_failed", "{failed}");
+    assert!(
+        failed["error"]["data"].get("next_step").is_none(),
+        "{failed}"
+    );
+    assert!(
+        status["result"].get("flash_uncertain_since_ms").is_none(),
+        "{status}"
+    );
+}
+
+// A failed program the worker does not say wrote nothing (an old worker
+// sends no member): the flash mark and the next step as before
+#[test]
+fn a_failed_program_that_may_have_written_marks_the_flash_and_names_its_next_step() {
+    let (failed, status, reached) = failed_program(false);
+    assert!(reached, "{failed}");
+    assert_eq!(failed["error"]["data"]["code"], "flash_failed", "{failed}");
+    assert_eq!(
+        failed["error"]["data"]["next_step"], "flash.program",
+        "{failed}"
+    );
+    assert!(
+        status["result"]["flash_uncertain_since_ms"].is_u64(),
+        "{status}"
+    );
+}
+
 // Flash the worker answers Expired, as the driver at its cutoff
 // Refused operation_in_flight: no loss, no mark, same controller
 #[test]
@@ -12638,6 +12857,7 @@ fn an_uncertain_failure_is_one_whose_data_says_the_target_state_is_unknown() {
         code: WorkerErrorCode::FlashFailed,
         message: "failed".into(),
         target_state_uncertain: uncertain.into(),
+        flash_unchanged: false,
     };
     for (error, uncertain) in [
         (WorkerError::Crashed, true),
@@ -13431,6 +13651,7 @@ fn unread_counts_are_null_and_an_unread_core_state_is_unknown_on_the_wire() {
             code: WorkerErrorCode::CoreStateUnknown,
             message: "scripted".into(),
             target_state_uncertain: opi_protocol::TargetStateKnowledge::Known,
+            flash_unchanged: false,
         }));
         let attached = attach_at_speed(&state, &json!(4000));
         let status = &attached["result"]["status"];
@@ -13505,6 +13726,7 @@ fn the_enforced_memory_limit_is_the_advertised_one() {
         flash_step_ms: None,
         ram_regions: Vec::new(),
         speed_khz: None,
+        erase_sequence: false,
     };
     let cases = [
         (snapshot(None), MAX_MEMORY_BLOCK_BYTES),
@@ -16048,6 +16270,7 @@ fn worker_rows_match_the_contract_and_the_class_map() {
                 code,
                 message: String::new(),
                 target_state_uncertain: knowledge,
+                flash_unchanged: false,
             };
             for phase in [Phase::Command, Phase::Attach] {
                 let reason = worker_error(&error, phase, Method::DebugReadMemory).reason;
@@ -16141,6 +16364,7 @@ fn every_hub_error_lands_on_its_contract_row() {
                 code,
                 message: "m".into(),
                 target_state_uncertain: knowledge,
+                flash_unchanged: false,
             });
         }
     }
@@ -16339,11 +16563,13 @@ fn an_attach_worker_fault_takes_its_command_code_not_detection_failed() {
         code: WorkerErrorCode::TargetLocked,
         message: "locked".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     };
     let refused = WorkerError::Typed {
         code: WorkerErrorCode::InvalidWorkerState,
         message: "no".into(),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     };
     for (error, code, word) in [
         (WorkerError::Crashed, -32025, "worker_crashed"),
@@ -16402,6 +16628,7 @@ fn an_attach_that_finds_no_target_answers_detection_failed_and_stop() {
             code,
             message: "attach".into(),
             target_state_uncertain: TargetStateKnowledge::Known,
+            flash_unchanged: false,
         };
         let reply = attach_failure(RpcId::Number(1), &error).error.unwrap();
         assert_eq!(reply.code, rpc_code, "{error:?}");

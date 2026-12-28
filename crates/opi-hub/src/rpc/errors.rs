@@ -336,6 +336,7 @@ pub(super) fn worker_error(error: &WorkerError, phase: Phase, method: Method) ->
             code,
             message,
             target_state_uncertain,
+            ..
         } => typed_error(*code, *target_state_uncertain, phase).detail(message.as_str()),
         WorkerError::WriteFault {
             code,

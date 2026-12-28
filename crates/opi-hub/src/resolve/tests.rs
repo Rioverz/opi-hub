@@ -13,6 +13,7 @@ fn a_worker_error_with_text_keeps_the_text_as_detail() {
             code,
             message: "x".into(),
             target_state_uncertain: state,
+            flash_unchanged: false,
         },
         WorkerError::ReadFault {
             code,

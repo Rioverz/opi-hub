@@ -264,6 +264,7 @@ fn not_found(searched: u64, list: &[RamRegion]) -> WorkerError {
              pass control_block or opi rtt --elf"
         ),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }
 }
 
@@ -278,10 +279,12 @@ fn with_stale_hint(error: WorkerError) -> WorkerError {
             code,
             message,
             target_state_uncertain,
+            flash_unchanged,
         } => WorkerError::Typed {
             code,
             message: format!("{message}; {STALE_BLOCK_HINT}"),
             target_state_uncertain,
+            flash_unchanged,
         },
         other => other,
     }
@@ -299,5 +302,6 @@ fn ambiguous(found: &BTreeMap<u64, RttFound>) -> WorkerError {
             addresses.join(", ")
         ),
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }
 }

@@ -264,6 +264,11 @@ pub struct SessionStatus {
     /// Empty from older hub and when none was reported
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub erase_all_regions: Vec<EraseRegion>,
+    /// The target has a debug erase sequence (probe-rs `erase_all` runs it)
+    ///
+    /// It may clear more than `erase_all_regions`, absent when false
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub erase_sequence: bool,
     /// Probe clock in kHz the driver reported at attach
     ///
     /// Absent when the driver reported none

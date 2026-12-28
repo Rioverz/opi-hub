@@ -175,6 +175,7 @@ pub(crate) fn attached_reply(
         flash_step_ms,
         chip_erase_step_ms,
         erase_all_regions,
+        erase_sequence: false,
         ram_regions,
         speed_khz,
         core_mismatch: None,

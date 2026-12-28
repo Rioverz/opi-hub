@@ -171,7 +171,7 @@ def adapter_arm_errors(adapter: str, variants: dict[str, str]) -> list[str]:
 # Flash arms check safe point before the call that changes target
 # Cancel answered will_stop true must stop it there
 # Write call of each body in attached.rs that has a safe point of its own
-SAFE_POINTS = {"flash_program": "loader.commit(", "flash_erase": "erase_reported(",
+SAFE_POINTS = {"flash_program": "loader.commit_reporting(", "flash_erase": "erase_reported(",
                "flash_erase_all": "erase_all_kept(", "flash_erase_range": "erase_kept("}
 # Functions in attached.rs holding the bodies of each flash command
 # FlashErase takes one of three (main flash, every region, a range)
@@ -181,7 +181,7 @@ FLASH_BODIES = {"FlashProgram": ("flash_program",),
 # Range erase of a client, writes only through the body it hands over to
 RANGE_ERASE, RANGE_ERASE_BODY = "flash_erase_sectors", "flash_erase_range"
 # Every call in attached.rs that writes flash
-FLASH_WRITE = re.compile(r"\bloader\.commit\(|\berase_(?:reported|kept|all_kept|with_options|all_with_options)\(")
+FLASH_WRITE = re.compile(r"\bloader\.commit(?:_reporting)?\(|\berase_(?:reported|kept|all_kept|with_options|all_with_options)\(")
 # Shared erase of the main flash erase (never resets either)
 SHARED_ERASE = "erase_reported"
 # Whole check (a call whose answer is dropped stops no flash)
@@ -251,12 +251,13 @@ def safe_point_errors(adapter: str, attached: str) -> list[str]:
 # Reset called once, in the Ok arm of the commit result
 # Erase, failed or unverified program leaves core alone
 PROGRAM_RESET = "reset_after_program("
-PROGRAM_RESET_ARM = re.compile(r"match probed\(\|\| loader\.commit\([^)]*\)\) \{\s*Ok\(\(\)\) =>\s*\{?\s*"
+PROGRAM_RESET_ARM = re.compile(r"let \(committed, effects\) = probed\(\|\| loader\.commit_reporting\([^)]*\)\);\s*"
+                               r"let mut reply = match committed \{\s*Ok\(\(\)\) =>\s*\{?\s*"
                                + re.escape(PROGRAM_RESET))
 
 
 def program_reset_errors(attached: str) -> list[str]:
-    """FlashProgram body resets only in the Ok arm of loader.commit
+    """FlashProgram body resets only in the Ok arm of loader.commit_reporting
 
     No erase body nor the shared erase ever resets, comments stripped
     A missing body is reported by safe_point_errors"""
@@ -264,7 +265,7 @@ def program_reset_errors(attached: str) -> list[str]:
     errors = []
     if program is not None and (program.count(PROGRAM_RESET) != 1 or not PROGRAM_RESET_ARM.search(program)):
         errors.append("ProbeRsAdapter's FlashProgram arm does not reset the core once, only when "
-                      "loader.commit returns Ok")
+                      "loader.commit_reporting returns Ok")
     for name in (*FLASH_BODIES["FlashErase"], *FLASH_BODIES["FlashEraseRange"], SHARED_ERASE):
         body = function_body(attached, name)
         if body is not None and PROGRAM_RESET in body:
@@ -359,12 +360,12 @@ def adapter_arm_mutants(adapter: str, attached: str) -> list[tuple[str, Path, st
                                           dropped + "    let options")
     reset_arm = ("reset_after_program(\n            session,\n            reset,\n"
                  "            rtt_block,\n            last,\n            previous,\n"
-                 "            program_reply(Ok(()), verify, written, rtt_block),\n        )")
-    no_reset = replaced_once(attached, reset_arm, "program_reply(Ok(()), verify, written, rtt_block)")
-    failed_arm = "failed => program_reply(failed, verify, written, None)"
+                 "            program_reply(Ok(()), &effects, verify, written, rtt_block),\n        )")
+    no_reset = replaced_once(attached, reset_arm, "program_reply(Ok(()), &effects, verify, written, rtt_block)")
+    failed_arm = "failed => program_reply(failed, &effects, verify, written, None)"
     reset_on_failure = replaced_once(
         attached, failed_arm,
-        "failed => reset_after_program(session, reset, None, None, program_reply(failed, verify, written, None))")
+        "failed => reset_after_program(session, reset, None, None, program_reply(failed, &effects, verify, written, None))")
     reset_first = replaced_once(no_reset, "    let options",
                                 "    reset_after_program(session, ResetAfterProgram::Run, None, None, WorkerReply::Ack { stop_reason: None });\n"
                                 "    let options")

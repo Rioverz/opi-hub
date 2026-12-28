@@ -728,6 +728,7 @@ fn a_command_at_another_ipc_version_is_answered_and_the_worker_keeps_serving() {
                     "worker IPC version {WORKER_IPC_VERSION}; the command was version {theirs}"
                 ),
                 target_state_uncertain: TargetStateKnowledge::Known,
+                flash_unchanged: false,
             }
         );
     }
@@ -851,6 +852,7 @@ impl WorkerAdapter for Flashing {
                     code: WorkerErrorCode::InvalidImageEncoding,
                     message: "bad image".into(),
                     target_state_uncertain: TargetStateKnowledge::Known,
+                    flash_unchanged: false,
                 }
             }
             Plan::Reports(count) => {

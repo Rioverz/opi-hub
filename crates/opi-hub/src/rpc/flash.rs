@@ -173,6 +173,7 @@ fn image_error(code: WorkerErrorCode, message: String) -> WorkerError {
         code,
         message,
         target_state_uncertain: TargetStateKnowledge::Known,
+        flash_unchanged: false,
     }
 }
 
@@ -468,7 +469,7 @@ fn erase_token(id: &RpcId, params: Option<&Value>) -> Result<Option<EraseToken>,
     EraseToken::deserialize(token).map(Some).map_err(|_| {
         Box::new(invalid_params(
             id.clone(),
-            "erase_token must be {\"target\": string, \"region\": \"main\", \"option\", \"otp\" or \"external\"}, with \"range\": {\"start\", \"end\"} for a range or \"erase_all\": the erase_all_regions of the status for a full or chip erase",
+            "erase_token must be {\"target\": string, \"region\": \"main\", \"option\", \"otp\" or \"external\"}, with \"range\": {\"start\", \"end\"} for a range or \"erase_all\": the erase_all_regions of the status, with \"erase_sequence\": the status's erase_sequence, for a full or chip erase",
         ))
     })
 }

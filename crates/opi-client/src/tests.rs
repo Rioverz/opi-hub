@@ -1463,6 +1463,7 @@ async fn the_sixteen_target_calls_send_the_name_only_on_the_mutating_ones() {
         region: FlashRegion::Main,
         identity_unverified: false,
         range: None,
+        erase_sequence: false,
     };
     session.erase(FlashRegion::Main, Some(token)).await.unwrap();
     client.close().await;
@@ -4836,6 +4837,7 @@ async fn erase_range_sends_its_range_and_erase_sends_none() {
         identity_unverified: false,
         range: Some(range),
         erase_all: None,
+        erase_sequence: false,
     };
     session
         .erase_range(range, true, Some(token), None)
@@ -4879,6 +4881,7 @@ fn full_token() -> EraseToken {
             name: Some("BANK_1".into()),
             erasable: true,
         }]),
+        erase_sequence: false,
     }
 }
 
