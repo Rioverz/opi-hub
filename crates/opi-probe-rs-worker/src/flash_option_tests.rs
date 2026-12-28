@@ -1,17 +1,26 @@
 //! probe-rs download options, skipped ELF sections and range erase
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use opi_protocol::{
-    FlashRange, FlashRegion, FlashStage, ImageFormat, ResetAfterProgram, TargetStateKnowledge,
-    WorkerCommand, WorkerErrorCode,
+    CHIP_ERASE_BY_SECTOR_WARNING, FlashOutcome, FlashRange, FlashRegion, FlashStage, ImageFormat,
+    ResetAfterProgram, TargetStateKnowledge, WorkerCommand, WorkerErrorCode, WorkerReply,
 };
 
 use opi_worker_runtime::WorkerAdapter;
-use probe_rs::config::Registry;
+use probe_rs::architecture::arm::sequences::{ArmDebugSequence, DebugEraseSequence};
+use probe_rs::architecture::arm::{ArmDebugInterface, ArmError};
+use probe_rs::config::{DebugSequence, Registry};
+use probe_rs::flashing::DebugFlashSequence;
+use probe_rs::probe::fake_probe::FakeProbe;
+use probe_rs::{Permissions, Session};
 
 use crate::adapter::ProbeRsAdapter;
-use crate::flash::{ProgramFlags, ProgramImage, image_loader, program_options, sectors_of};
+use crate::flash::{
+    ProgramFlags, ProgramImage, SkipContext, SkipOutcome, SkippedSection, image_loader,
+    image_loader_for, program_options, sectors_of, skip_line,
+};
 use crate::progress::reporting_options;
 use crate::test_support::{fake_session, refusal, temp_path};
 
@@ -20,28 +29,44 @@ const MAIN_FLASH: u32 = 0x0800_0000;
 const EXTERNAL_FLASH: u32 = 0x9000_0000;
 const BYTES: [u8; 16] = [0x5A; 16];
 
+// Name, address and bytes of one ELF section
+type Section<'a> = (&'a str, u32, &'a [u8]);
+
 // Arm ELF32 with one PROGBITS section in its own load segment per row
-fn elf_of(sections: &[(&str, u32, &[u8])]) -> Vec<u8> {
+fn elf_of(sections: &[Section<'_>]) -> Vec<u8> {
+    let own: Vec<_> = sections.iter().map(std::slice::from_ref).collect();
+    elf_in_segments(&own)
+}
+
+// Arm ELF32 with one load segment per row, its PROGBITS sections back to back
+fn elf_in_segments(rows: &[&[Section<'_>]]) -> Vec<u8> {
     const HEADER: usize = 52;
     const SEGMENT: usize = 32;
     const SECTION: u16 = 40;
     let len = |bytes: usize| u32::try_from(bytes).unwrap();
-    let count = u16::try_from(sections.len()).unwrap();
+    let segment_count = u16::try_from(rows.len()).unwrap();
+    let count = u16::try_from(rows.concat().len()).unwrap();
     let mut names = b"\0.shstrtab\0".to_vec();
     let mut data = Vec::new();
     let mut segments: Vec<u32> = Vec::new();
     // Null section
     let mut table: Vec<u32> = vec![0; 10];
-    let data_at = HEADER + SEGMENT * sections.len();
-    for (name, address, bytes) in sections {
-        let at = len(data_at + data.len());
-        let size = len(bytes.len());
-        segments.extend([1, at, *address, *address, size, size, 6, 4]);
-        table.extend([len(names.len()), 1, 3, *address, at, size, 0, 0, 4, 0]);
-        names.extend_from_slice(name.as_bytes());
-        names.push(0);
-        data.extend_from_slice(bytes);
-        data.resize(data.len().next_multiple_of(4), 0);
+    let data_at = HEADER + SEGMENT * rows.len();
+    for sections in rows {
+        let start = len(data_at + data.len());
+        let mut end = start;
+        for (name, address, bytes) in *sections {
+            let at = len(data_at + data.len());
+            let size = len(bytes.len());
+            end = at + size;
+            table.extend([len(names.len()), 1, 3, *address, at, size, 0, 0, 4, 0]);
+            names.extend_from_slice(name.as_bytes());
+            names.push(0);
+            data.extend_from_slice(bytes);
+            data.resize(data.len().next_multiple_of(4), 0);
+        }
+        let (address, size) = (sections[0].1, end - start);
+        segments.extend([1, start, address, address, size, size, 6, 4]);
     }
     let names_at = data_at + data.len();
     let table_at = (names_at + names.len()).next_multiple_of(4);
@@ -62,9 +87,12 @@ fn elf_of(sections: &[(&str, u32, &[u8])]) -> Vec<u8> {
     halves(&mut elf, &[2, 40]);
     words(
         &mut elf,
-        &[1, sections[0].1, len(HEADER), len(table_at), 0x0500_0000],
+        &[1, rows[0][0].1, len(HEADER), len(table_at), 0x0500_0000],
     );
-    halves(&mut elf, &[52, 32, count, SECTION, count + 2, count + 1]);
+    halves(
+        &mut elf,
+        &[52, 32, segment_count, SECTION, count + 2, count + 1],
+    );
     words(&mut elf, &segments);
     elf.extend_from_slice(&data);
     elf.extend_from_slice(&names);
@@ -225,10 +253,367 @@ fn a_skipped_section_is_not_loaded_and_is_named() {
         data.sort();
         assert_eq!(data, expected, "{skip:?}");
         assert_eq!(loaded.skipped.len(), skip.len(), "{:?}", loaded.skipped);
-        for (line, name) in loaded.skipped.iter().zip(&skip) {
-            assert!(line.contains(name.as_str()), "{name}: {line}");
+        for (section, name) in loaded.skipped.iter().zip(&skip) {
+            assert_eq!(&section.name, name);
         }
     }
+    let _ = std::fs::remove_file(&path);
+}
+
+// .text and .config share a load segment, .table and .crc too, .own is alone
+const SHARED_ROWS: [&[Section<'static>]; 3] = [
+    &[
+        (".text", MAIN_FLASH, &BYTES),
+        (".config", MAIN_FLASH + 0x10, &[0xC5; 8]),
+    ],
+    &[
+        (".table", MAIN_FLASH + 0x1000, &[0x7A; 8]),
+        (".crc", MAIN_FLASH + 0x1008, &[0xCC; 4]),
+    ],
+    &[(".own", MAIN_FLASH + 0x2000, &[0x33; 8])],
+];
+
+// A skipped section is loaded with its segment while a section there is kept
+// Program and verify load the same bytes and tell the same outcome
+#[test]
+fn a_skipped_section_is_told_written_only_when_its_segment_is_still_loaded() {
+    use SkipOutcome::{Missing, Skipped, Written};
+    let path = temp_path("opi-probe-rs-worker-segments");
+    std::fs::write(&path, elf_in_segments(&SHARED_ROWS)).unwrap();
+    let main = u64::from(MAIN_FLASH);
+    let (first, second, own) = (main, main + 0x1000, main + 0x2000);
+    let rows: [(&[&str], &[u64], &[SkipOutcome]); 6] = [
+        (&[".config"], &[first, second, own], &[Written]),
+        (&[".own"], &[first, second], &[Skipped]),
+        (&[".table", ".crc"], &[first, own], &[Skipped, Skipped]),
+        (
+            &[".crc", ".text"],
+            &[first, second, own],
+            &[Written, Written],
+        ),
+        (
+            &[".text", ".config", ".crc"],
+            &[second, own],
+            &[Skipped, Skipped, Written],
+        ),
+        (
+            &[".own", ".absent", ".config"],
+            &[first, second],
+            &[Skipped, Missing, Written],
+        ),
+    ];
+    for (skip, loaded_at, outcomes) in rows {
+        let skip = names(skip);
+        let expected: Vec<_> = skip
+            .iter()
+            .zip(outcomes)
+            .map(|(name, outcome)| SkippedSection {
+                name: name.clone(),
+                outcome: *outcome,
+            })
+            .collect();
+        for verify in [false, true] {
+            let image = ProgramImage {
+                path: &path,
+                format: ImageFormat::Elf,
+                base_address: None,
+                runs: &[],
+                skip_sections: &skip,
+            };
+            let loaded = image_loader_for(
+                &mut fake_session("STM32F072RB"),
+                crate::families::TargetRegistry::default().registry(),
+                &image,
+                verify,
+            )
+            .unwrap();
+            let mut at: Vec<u64> = loaded.loader.data().map(|(address, _)| address).collect();
+            at.sort_unstable();
+            assert_eq!(at, loaded_at, "{skip:?}, verify {verify}");
+            assert_eq!(loaded.skipped, expected, "verify {verify}");
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
+const SHARED: &str =
+    "section .config not skipped: it shares a load segment with a section that is not skipped";
+const NOT_WRITTEN: &str = "section .own skipped, not written";
+const SECTOR_CAVEAT: &str = "section .own skipped, not written; if a sector it shares is erased, \
+                             its old bytes there are lost unless restore_unwritten is true";
+const CHIP_ERASED: &str = "section .own skipped, not written; its old bytes are lost if \
+                           the chip erase or a sector erase covered them";
+
+// One line per outcome; only a skipped section tells about an erase
+#[test]
+fn a_skip_line_says_what_became_of_the_section() {
+    let program = |restore_unwritten, chip_erased| SkipContext::Program {
+        restore_unwritten,
+        chip_erased,
+    };
+    let line = |name: &str, outcome, context| {
+        let name = name.to_owned();
+        skip_line(&SkippedSection { name, outcome }, context)
+    };
+    for (context, expected) in [
+        (program(false, false), SECTOR_CAVEAT),
+        (program(true, false), NOT_WRITTEN),
+        (program(false, true), CHIP_ERASED),
+        (SkipContext::Verify, "section .own skipped, not compared"),
+    ] {
+        assert_eq!(line(".own", SkipOutcome::Skipped, context), expected);
+        assert_eq!(
+            line(".absent", SkipOutcome::Missing, context),
+            "section .absent is not in the image, nothing skipped for it"
+        );
+        assert_eq!(line(".config", SkipOutcome::Written, context), SHARED);
+    }
+}
+
+// Target code that flashes from the host, all of it or up to one address
+#[derive(Debug, Clone, Copy)]
+struct HostFlash {
+    chip_erase: bool,
+    sector_erase: bool,
+    fails_at: Option<u64>,
+}
+
+impl ArmDebugSequence for HostFlash {
+    fn debug_flash_sequence(&self) -> Option<Arc<dyn DebugFlashSequence>> {
+        Some(Arc::new(*self))
+    }
+}
+
+impl DebugFlashSequence for HostFlash {
+    fn erase_all(&self, _: &mut Session) -> Result<(), probe_rs::Error> {
+        Ok(())
+    }
+
+    fn erase_sector(&self, _: &mut Session, _: u64) -> Result<(), probe_rs::Error> {
+        Ok(())
+    }
+
+    fn program(&self, _: &mut Session, at: u64, _: &[u8]) -> Result<(), probe_rs::Error> {
+        if self.fails_at == Some(at) {
+            return Err(probe_rs::Error::Other("no write here".to_owned()));
+        }
+        Ok(())
+    }
+
+    fn supports_chip_erase(&self) -> bool {
+        self.chip_erase
+    }
+
+    fn supports_sector_erase(&self) -> bool {
+        self.sector_erase
+    }
+}
+
+const EITHER_ERASE: HostFlash = HostFlash {
+    chip_erase: true,
+    sector_erase: true,
+    fails_at: None,
+};
+const SECTORS_ONLY: HostFlash = HostFlash {
+    chip_erase: false,
+    ..EITHER_ERASE
+};
+const WHOLE_CHIP_ONLY: HostFlash = HostFlash {
+    sector_erase: false,
+    ..EITHER_ERASE
+};
+
+// Chip that erases itself whole and is written by its flash algorithm
+#[derive(Debug)]
+struct ErasesItself;
+
+impl DebugEraseSequence for ErasesItself {
+    fn erase_all(&self, _: &mut dyn ArmDebugInterface) -> Result<(), ArmError> {
+        Ok(())
+    }
+}
+
+impl ArmDebugSequence for ErasesItself {
+    fn debug_erase_sequence(&self) -> Option<Arc<dyn DebugEraseSequence>> {
+        Some(Arc::new(Self))
+    }
+}
+
+// Reply to a command on an F072 with this debug sequence
+fn flashed_by(
+    probe: FakeProbe,
+    sequence: Arc<dyn ArmDebugSequence>,
+    command: WorkerCommand,
+) -> WorkerReply {
+    let mut target = Registry::from_builtin_families()
+        .get_target_by_name("STM32F072RB")
+        .unwrap();
+    target.debug_sequence = DebugSequence::Arm(sequence);
+    let session = probe
+        .into_probe()
+        .attach(target, Permissions::default())
+        .unwrap();
+    let mut adapter = ProbeRsAdapter {
+        session: Some(session),
+        ..Default::default()
+    };
+    adapter.execute(command)
+}
+
+// Reply of a chip that is flashed from the host and reads as empty
+fn host_flashed(flash: HostFlash, command: WorkerCommand) -> WorkerReply {
+    flashed_by(FakeProbe::with_mocked_core(), Arc::new(flash), command)
+}
+
+// Outcome of a flash result, with its skip and chip erase lines
+fn section_lines(reply: WorkerReply) -> (FlashOutcome, Vec<String>) {
+    let WorkerReply::FlashResult {
+        outcome,
+        mut warnings,
+        ..
+    } = reply
+    else {
+        panic!("not a flash result: {reply:?}");
+    };
+    warnings.retain(|line| line.starts_with("section ") || line == CHIP_ERASE_BY_SECTOR_WARNING);
+    (outcome, warnings)
+}
+
+// Program of the shared rows and a section in external flash
+fn skipping_program(image_path: &str, skip_sections: &[String]) -> WorkerCommand {
+    WorkerCommand::FlashProgram {
+        chip_erase: false,
+        image_path: image_path.to_owned(),
+        format: ImageFormat::Elf,
+        base_address: None,
+        verify: false,
+        runs: Vec::new(),
+        reset: ResetAfterProgram::Run,
+        skip_erase: false,
+        restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: skip_sections.to_vec(),
+    }
+}
+
+// A chip erase line follows what probe-rs did, not the option asked for
+// The external section gets no other line: nobody knows what reached it
+#[test]
+fn a_program_and_a_verify_tell_what_became_of_each_skipped_section() {
+    let path = temp_path("opi-probe-rs-worker-skip-lines");
+    let mut rows = SHARED_ROWS.to_vec();
+    rows.push(&[(".extflash", EXTERNAL_FLASH, &BYTES)]);
+    std::fs::write(&path, elf_in_segments(&rows)).unwrap();
+    let image_path = path.to_str().unwrap();
+    let skipped = names(&[".config", ".own", ".extflash"]);
+    // The fake flash holds nothing, so a program that verifies finds that
+    for (option, flash, ending) in [
+        ("none", EITHER_ERASE, SECTOR_CAVEAT),
+        ("none", WHOLE_CHIP_ONLY, CHIP_ERASED),
+        ("verify", EITHER_ERASE, SECTOR_CAVEAT),
+        ("preverify", EITHER_ERASE, SECTOR_CAVEAT),
+        ("restore_unwritten", EITHER_ERASE, NOT_WRITTEN),
+        ("chip_erase", EITHER_ERASE, CHIP_ERASED),
+        ("chip_erase", SECTORS_ONLY, SECTOR_CAVEAT),
+    ] {
+        let mut command = skipping_program(image_path, &skipped);
+        let WorkerCommand::FlashProgram {
+            chip_erase,
+            verify,
+            restore_unwritten,
+            preverify,
+            ..
+        } = &mut command
+        else {
+            unreachable!()
+        };
+        *chip_erase = option == "chip_erase";
+        *verify = option == "verify";
+        *restore_unwritten = option == "restore_unwritten";
+        *preverify = option == "preverify";
+        let external = ending.replace(".own", ".extflash");
+        let mut expected = vec![SHARED, ending, &external];
+        if *chip_erase && !flash.chip_erase {
+            expected.push(CHIP_ERASE_BY_SECTOR_WARNING);
+        }
+        let outcome = if *verify {
+            FlashOutcome::VerifyFailed
+        } else {
+            FlashOutcome::Programmed
+        };
+        let (done, lines) = section_lines(host_flashed(flash, command));
+        assert_eq!(done, outcome, "{option} on {flash:?}");
+        assert_eq!(lines, expected, "{option} on {flash:?}");
+    }
+    let verify = WorkerCommand::FlashVerify {
+        image_path: image_path.to_owned(),
+        format: ImageFormat::Elf,
+        base_address: None,
+        skip_sections: skipped,
+    };
+    assert_eq!(
+        section_lines(host_flashed(EITHER_ERASE, verify)).1,
+        [
+            SHARED,
+            "section .own skipped, not compared",
+            "section .extflash skipped, not compared"
+        ]
+    );
+    let _ = std::fs::remove_file(&path);
+}
+
+// Lines of a program with nothing to write, and of a chip erase that no
+// flash algorithm ran
+#[test]
+fn a_program_that_changes_nothing_and_a_chip_that_erases_itself_name_the_skipped_section() {
+    // The fake flash reads as zero, so it holds this sector already
+    const SECTOR: [u8; 0x800] = [0; 0x800];
+    let path = temp_path("opi-probe-rs-worker-skip-unusual");
+    let elf = elf_of(&[
+        (".text", MAIN_FLASH, &SECTOR),
+        (".own", MAIN_FLASH + 0x1000, &BYTES),
+    ]);
+    std::fs::write(&path, elf).unwrap();
+    let program = || skipping_program(path.to_str().unwrap(), &names(&[".own"]));
+    // Nothing to write, as a write would fail
+    let mut same = program();
+    if let WorkerCommand::FlashProgram { preverify, .. } = &mut same {
+        *preverify = true;
+    }
+    let no_write = HostFlash {
+        fails_at: Some(MAIN_FLASH.into()),
+        ..EITHER_ERASE
+    };
+    let (outcome, lines) = section_lines(host_flashed(no_write, same));
+    assert_eq!(outcome, FlashOutcome::Programmed);
+    assert_eq!(lines, [SECTOR_CAVEAT]);
+    let mut whole = program();
+    if let WorkerCommand::FlashProgram { chip_erase, .. } = &mut whole {
+        *chip_erase = true;
+    }
+    let (runs_code, ..) = FakeProbe::with_mocked_core_running_routines();
+    let (outcome, lines) = section_lines(flashed_by(runs_code, Arc::new(ErasesItself), whole));
+    assert_eq!(outcome, FlashOutcome::Programmed);
+    assert_eq!(lines, [CHIP_ERASED]);
+    let _ = std::fs::remove_file(&path);
+}
+
+// The first segment is written, the second fails: an error has no lines
+#[test]
+fn a_program_that_fails_after_a_write_says_nothing_of_its_skipped_sections() {
+    let path = temp_path("opi-probe-rs-worker-skip-failed");
+    std::fs::write(&path, elf_in_segments(&SHARED_ROWS)).unwrap();
+    let flash = HostFlash {
+        fails_at: Some(u64::from(MAIN_FLASH) + 0x1000),
+        ..EITHER_ERASE
+    };
+    let command = skipping_program(path.to_str().unwrap(), &names(&[".config", ".own"]));
+    let (code, knowledge, message) = refusal(host_flashed(flash, command));
+    assert_eq!(code, WorkerErrorCode::FlashFailed, "{message}");
+    assert_eq!(knowledge, TargetStateKnowledge::Uncertain, "{message}");
+    assert!(message.contains("no write here"), "{message}");
+    assert!(!message.contains("section ."), "{message}");
     let _ = std::fs::remove_file(&path);
 }
 

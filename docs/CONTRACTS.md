@@ -437,12 +437,15 @@ Each is a contract fact of 1.0.
   `restore_unwritten: true` -32012 (`data.code` `unsupported_operation`) before anything is erased (a check that
   goes when probe-rs refuses it itself). A value that is not a boolean or null is refused -32602 (null reads as
   false). An additive change: an older hub refuses the param as unknown.
-- **Other probe-rs options of a program:** `flash.program` takes `preverify` (compare each sector with the image
-  first, and skip those that match), `disable_double_buffering` (for a program that times out) and `skip_sections`
-  (names of ELF sections not to write; the result's `warnings` say what became of each name). Their defaults are
-  probe-rs's: off, off and none. `reset` is `run` (the default) or `halt`, which leaves the core halted at the reset
-  vector. A compare sends `flash.progress` with the stage `compare`. `bytes_written` counts the whole image, skipped
-  sectors included.
+- **Other probe-rs options of a program:** `flash.program` takes `preverify` (compare each sector with the image first,
+  and skip those that match), `disable_double_buffering` (for a program that times out) and `skip_sections` (names of
+  ELF sections not to write; the result's `warnings` say what became of each name). A skipped section that shares an ELF
+  load segment with a section not skipped is not skipped: it is written with it. The result's `warnings` say so; a
+  program that fails returns an error without these lines. A skipped section's old bytes are lost where the program
+  erases a sector it shares, unless `restore_unwritten` is true and the program finishes, and wherever a chip erase
+  covers them. Their defaults are probe-rs's: off, off and none. `reset` is `run` (the default) or `halt`, which leaves
+  the core halted at the reset vector. A compare sends `flash.progress` with the stage `compare`. `bytes_written` counts
+  the whole image, skipped sectors included.
 - **Checking flash against an image:** `flash.verify` takes the image params of a program (`format`, `image` or
   `upload`, `base_address`, `skip_sections`, `accept_failed_checks`) and no others. It compares flash with the image and
   writes nothing. An image with no data is refused with `invalid_image_encoding`. The result is a `FlashResult` with

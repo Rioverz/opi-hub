@@ -1039,8 +1039,8 @@ pub(crate) struct LoadedImage {
     pub(crate) loader: FlashLoader,
     /// RTT symbol address of an ELF (none for other formats)
     pub(crate) rtt_block: Option<u64>,
-    /// One line per section name asked to skip
-    pub(crate) skipped: Vec<String>,
+    /// One entry per section name asked to skip
+    pub(crate) skipped: Vec<SkippedSection>,
 }
 
 /// Loader holding the image bytes (nothing written), and its RTT block
@@ -1110,16 +1110,20 @@ pub(crate) fn image_loader_for(
         ImageFormat::Elf => {
             let bytes = elf_gate(path, session.target())?;
             rtt_block = elf_rtt_block(&bytes);
-            let left = if verify {
-                "not compared"
-            } else {
-                "not written"
-            };
-            skipped = skipped_lines(&bytes, image.skip_sections, left);
+            let present = elf_section_names(&bytes);
             let options = ElfOptions {
                 skip_sections: image.skip_sections.to_vec(),
             };
-            probed(|| build_loader(session, registry, path, ElfLoader(options), None))
+            let loaded = probed(|| build_loader(session, registry, path, ElfLoader(options), None));
+            // probe-rs says which skipped sections it still loaded
+            if let Ok(loader) = &loaded {
+                skipped = skip_outcomes(
+                    image.skip_sections,
+                    &present,
+                    loader.written_skipped_sections(),
+                );
+            }
+            loaded
         }
         ImageFormat::Hex => probed(|| build_loader(session, registry, path, HexLoader, None)),
     };
@@ -1140,29 +1144,100 @@ pub(crate) const SKIP_SECTIONS_NEEDS_ELF: &str =
 pub(crate) const SKIP_SECTIONS_NEEDS_ELF_VERIFY: &str =
     "skip_sections needs an ELF image, hex and raw images have no sections";
 
-/// Line per section name asked to skip: `left` (what was not done),
-/// or not in the ELF
-fn skipped_lines(elf: &[u8], names: &[String], left: &str) -> Vec<String> {
-    if names.is_empty() {
-        return Vec::new();
-    }
-    let present: Vec<String> = object::File::parse(elf)
+/// What became of one section name asked to skip
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SkipOutcome {
+    /// No section of that name in the ELF
+    Missing,
+    /// probe-rs loads it, a section not skipped shares its segment
+    Written,
+    /// In the ELF and left out of the loaded data
+    Skipped,
+}
+
+/// One section name asked to skip and what became of it
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SkippedSection {
+    pub(crate) name: String,
+    pub(crate) outcome: SkipOutcome,
+}
+
+/// What a skip line says beside the outcome
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SkipContext {
+    /// A program: its restore option and whether any chip erase ran
+    Program {
+        restore_unwritten: bool,
+        chip_erased: bool,
+    },
+    /// A verify, which erases nothing
+    Verify,
+}
+
+// Section names of an ELF (none if it does not parse)
+fn elf_section_names(elf: &[u8]) -> Vec<String> {
+    object::File::parse(elf)
         .map(|file| {
             file.sections()
                 .filter_map(|section| section.name().ok().map(str::to_owned))
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// Outcome per name asked to skip
+///   present: section names of the ELF
+///   written: the skipped sections probe-rs reports it still loaded
+pub(crate) fn skip_outcomes(
+    names: &[String],
+    present: &[String],
+    written: &[String],
+) -> Vec<SkippedSection> {
     names
         .iter()
-        .map(|name| {
-            if present.contains(name) {
-                format!("section {name} skipped, {left}")
+        .map(|name| SkippedSection {
+            name: name.clone(),
+            outcome: if !present.contains(name) {
+                SkipOutcome::Missing
+            } else if written.contains(name) {
+                SkipOutcome::Written
             } else {
-                format!("section {name} is not in the image, nothing skipped for it")
-            }
+                SkipOutcome::Skipped
+            },
         })
         .collect()
+}
+
+/// Warning line of one section name asked to skip
+pub(crate) fn skip_line(section: &SkippedSection, context: SkipContext) -> String {
+    let name = &section.name;
+    match (section.outcome, context) {
+        (SkipOutcome::Missing, _) => {
+            format!("section {name} is not in the image, nothing skipped for it")
+        }
+        (SkipOutcome::Written, _) => format!(
+            "section {name} not skipped: it shares a load segment with a section that is not skipped"
+        ),
+        (SkipOutcome::Skipped, SkipContext::Verify) => {
+            format!("section {name} skipped, not compared")
+        }
+        (
+            SkipOutcome::Skipped,
+            SkipContext::Program {
+                restore_unwritten,
+                chip_erased,
+            },
+        ) => {
+            let lost = if chip_erased {
+                "; its old bytes are lost if the chip erase or a sector erase covered them"
+            } else if restore_unwritten {
+                ""
+            } else {
+                "; if a sector it shares is erased, its old bytes there are lost unless restore_unwritten is true"
+            };
+            format!("section {name} skipped, not written{lost}")
+        }
+    }
 }
 
 // RTT control block address the ELF defines (none if no symbol)

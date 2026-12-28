@@ -42,7 +42,8 @@ pub struct FlashProgramParams {
     pub preverify: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disable_double_buffering: Option<bool>,
-    /// ELF sections not written
+    /// ELF sections to leave out (ELF only); one that shares a load
+    /// segment with a section not named is still written
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skip_sections: Vec<String>,
     /// Run or halt at the reset vector after the write (run when None)
@@ -81,7 +82,8 @@ pub struct FlashVerifyParams {
     pub upload: Option<UploadId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_address: Option<u64>,
-    /// ELF sections to skip
+    /// ELF sections to skip (an ELF image only); one that shares a load
+    /// segment with a section not named is still compared
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skip_sections: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

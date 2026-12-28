@@ -76,7 +76,8 @@ enum Image {
 /// Options of `Session::verify` and `Session::verify_upload`
 #[derive(Debug, Clone, Default)]
 pub struct VerifyOptions {
-    /// ELF sections to skip (an ELF image only)
+    /// ELF sections to skip (an ELF image only); one that shares a load
+    /// segment with a section not named is still compared
     pub skip_sections: Vec<String>,
     /// Failed checks of the target's user file accepted, as for program
     pub accept_failed_checks: Option<UserFileAcceptance>,
@@ -104,7 +105,8 @@ pub struct ProgramOptions {
     pub preverify: Option<bool>,
     /// For a program that fails with timeouts
     pub disable_double_buffering: Option<bool>,
-    /// ELF sections not written (an ELF image only)
+    /// ELF sections to leave out (ELF only); one that shares a load
+    /// segment with a section not named is still written
     pub skip_sections: Vec<String>,
     /// Run the image or halt at its reset vector after the write
     pub reset: Option<ResetAfterProgram>,
