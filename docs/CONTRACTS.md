@@ -689,8 +689,9 @@ Anything else is refused with 403. A client that connects to the URL in `endpoin
 Some WebSocket libraries may add the header by themselves, so check yours.
 
 **Timing today.** The hub pings every 15 s and closes a connection it has heard nothing from for 60 s. A client that
-keeps reading answers the pings and stays connected. The hub drops a connection whose TLS handshake and upgrade take
-over 2 s. These values may change (section 6, timing).
+keeps up with what the hub sends answers the pings and stays connected. One that reads more slowly can be closed; see
+"Slow clients" in the [known limits](../README.md#chips-and-probes). The hub drops a connection whose TLS handshake and
+upgrade take over 2 s. These values may change (section 6, timing).
 
 **Systems.** The key, token and TLS rules hold on every system. The folder and file rules below, and all the cases, are
 for Linux only. They look at owner and mode, and on macOS and other Unix systems an access list can let another account
