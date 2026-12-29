@@ -115,7 +115,7 @@ pub(crate) fn tried_again(
 ) -> bool {
     let retried = |error: &WorkerError, attach: bool| {
         matches!(error, WorkerError::Typed { code, .. }
-        if code_class(*code) == CodeClass::Loss
+        if matches!(code_class(*code), CodeClass::Loss(_))
             || (attach
                 && matches!(
                     code,
@@ -134,6 +134,7 @@ pub(crate) fn tried_again(
 pub enum HubLoss {
     ClientDisconnected,
     ProbeDisconnected,
+    ProbeFailed,
     TargetLost,
     WorkerCrashed,
     OperationTimedOut,
@@ -300,7 +301,8 @@ pub(crate) fn command_loss(error: &WorkerError) -> Option<HubLoss> {
 // Every code listed, so a new code must be placed here to compile
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CodeClass {
-    Loss,
+    /// Link lost, with the recovery reason when the state is known
+    Loss(HubLoss),
     RttGone,
     Unavailable,
     Refusal,
@@ -308,9 +310,9 @@ pub(crate) enum CodeClass {
 
 pub(crate) fn code_class(code: WorkerErrorCode) -> CodeClass {
     match code {
-        WorkerErrorCode::TargetLost
-        | WorkerErrorCode::ProbeFailed
-        | WorkerErrorCode::ProbeDisconnected => CodeClass::Loss,
+        WorkerErrorCode::TargetLost => CodeClass::Loss(HubLoss::TargetLost),
+        WorkerErrorCode::ProbeFailed => CodeClass::Loss(HubLoss::ProbeFailed),
+        WorkerErrorCode::ProbeDisconnected => CodeClass::Loss(HubLoss::ProbeDisconnected),
         WorkerErrorCode::RttNotAttached | WorkerErrorCode::RttCorrupted => CodeClass::RttGone,
         WorkerErrorCode::UnsupportedAccessWidth => CodeClass::Unavailable,
         WorkerErrorCode::AccessFault
@@ -361,7 +363,7 @@ pub(crate) enum Disposition {
 
 pub(crate) fn disposition(code: WorkerErrorCode, knowledge: TargetStateKnowledge) -> Disposition {
     match (code_class(code), knowledge) {
-        (CodeClass::Loss, TargetStateKnowledge::Known | TargetStateKnowledge::Uncertain) => {
+        (CodeClass::Loss(_), TargetStateKnowledge::Known | TargetStateKnowledge::Uncertain) => {
             Disposition::LinkLoss
         }
         (
@@ -376,20 +378,17 @@ pub(crate) fn disposition(code: WorkerErrorCode, knowledge: TargetStateKnowledge
 }
 
 /// Recovery reason of a typed worker fault, uncertain wins
-///
-/// One table feeds the reply and the recovery reason
 pub(crate) fn recovery_reason(
     code: WorkerErrorCode,
     knowledge: TargetStateKnowledge,
 ) -> Option<HubLoss> {
-    match (knowledge, disposition(code, knowledge)) {
-        (TargetStateKnowledge::Uncertain, Disposition::LinkLoss | Disposition::UnknownOutcome) => {
-            Some(HubLoss::OutcomeUncertain)
-        }
-        (TargetStateKnowledge::Known, Disposition::LinkLoss) => Some(HubLoss::TargetLost),
-        // Known never gives UnknownOutcome, its arm answers as Keep
-        (TargetStateKnowledge::Uncertain, Disposition::Keep)
-        | (TargetStateKnowledge::Known, Disposition::Keep | Disposition::UnknownOutcome) => None,
+    match (code_class(code), knowledge) {
+        (_, TargetStateKnowledge::Uncertain) => Some(HubLoss::OutcomeUncertain),
+        (CodeClass::Loss(reason), TargetStateKnowledge::Known) => Some(reason),
+        (
+            CodeClass::RttGone | CodeClass::Unavailable | CodeClass::Refusal,
+            TargetStateKnowledge::Known,
+        ) => None,
     }
 }
 
