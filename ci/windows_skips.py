@@ -19,10 +19,11 @@ from pathlib import Path
 
 SKIPS = Path(__file__).with_name("windows-skips.txt")
 SKIP_LINE = re.compile(r"(\w+)::(.+?): +(\S.*)")
-PROGRAM = re.compile(r"\s*Running .*[\\/]([^\\/]+)-[0-9a-f]{16}(?:\.exe)?\)")
-DOC_TESTS = re.compile(r"\s*Doc-tests ")
+PROGRAM = re.compile(r"Running .*[\\/]([^\\/]+)-[0-9a-f]{16}(?:\.exe)?\)")
+DOC_TESTS = re.compile(r" Doc-tests ")
 LISTED = re.compile(r"(.+): test")
-RAN = re.compile(r"test (.+?)(?: - should panic| - compile fail| - compile)? \.\.\.(?! ignored)")
+# A lookahead, so a "test " in a message before the result hides nothing
+RAN = re.compile(r"(?=test (.+?)(?: - should panic| - compile fail| - compile)? \.\.\.(?! ignored))")
 
 
 def read(path: Path = SKIPS) -> dict[str, str]:
@@ -45,18 +46,22 @@ def cargo_args(skips: dict[str, str]) -> list[str]:
 
 
 def tests(log: str) -> tuple[set[str], set[str]]:
-    """The tests cargo listed and the tests it ran, as program::path"""
+    """The tests cargo listed and the tests it ran, as program::path
+
+    A program under test writes to the same log, so its message can stand
+    before a header or a result on one line
+    """
     listed: set[str] = set()
     ran: set[str] = set()
     program = "?"
     for line in log.splitlines():
-        running = PROGRAM.match(line)
-        if running or DOC_TESTS.match(line):
+        running = PROGRAM.search(line)
+        if running or DOC_TESTS.search(line):
             program = running.group(1) if running else "doc"
         elif match := LISTED.fullmatch(line):
             listed.add(f"{program}::{match.group(1)}")
-        elif match := RAN.match(line):
-            ran.add(f"{program}::{match.group(1)}")
+        else:
+            ran.update(f"{program}::{match.group(1)}" for match in RAN.finditer(line))
     return listed, ran
 
 
