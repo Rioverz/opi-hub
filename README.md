@@ -46,14 +46,14 @@ SEGGER is a trademark of SEGGER Microcontroller GmbH. Raspberry Pi is a trademar
 
 ## Install
 
-Linux on x86_64 is the supported platform; aarch64 is planned. The release installer puts `opi-hub`, its probe worker, `opi` and
+OPI supports Linux on x86_64 (aarch64 is planned) and, from 0.11.0 on, Windows 11 on x86_64. On Linux, the release installer puts `opi-hub`, its probe worker, `opi` and
 `opi-mcp` in `~/.opi/bin`:
 
 ```console
 $ curl -fsSL https://rioverz.com/opi/install.sh | sh
 ```
 
-The [install page](https://github.com/Rioverz/opi/blob/main/install/README.md) has the install command with a fixed version for CI, how the download is checked, and how to update and uninstall. To build from source instead, see [Build from source](#build-from-source).
+The [OPI README](https://github.com/Rioverz/opi#install) and its [install page](https://github.com/Rioverz/opi/blob/main/install/README.md) have the install lines, also for a fixed version, and from 0.11.0 on those for Windows 11. The install page also says how the download is checked and how to update and uninstall. To build from source instead, see [Build from source](#build-from-source).
 
 ## Probe access
 
@@ -108,7 +108,7 @@ One write takes only what fits in the target's buffer. `bytes_written` may be le
 
 ## Build from source
 
-You need Git, so Cargo can fetch its pinned git dependencies, and Rust. `rust-toolchain.toml` pins Rust 1.96.0 with clippy and rustfmt; rustup installs it on first use.
+You need Git, so Cargo can fetch its pinned git dependencies, a C compiler, and Rust. `rust-toolchain.toml` pins Rust 1.96.0 with clippy and rustfmt; rustup installs it on first use.
 
 ```console
 $ cargo fetch --locked      # once; the checks run offline
@@ -122,7 +122,7 @@ Tests need more tools (`cargo-deny`, Python 3.11 or newer). [Contributing](CONTR
 | Option | Environment | What it does |
 | --- | --- | --- |
 | `--port <n>` or `--listen <addr:port>` | `OPI_HUB_PORT`, `OPI_HUB_LISTEN` | Where to listen, on loopback. Default: first free port of 8391 to 8399. The two options conflict. |
-| `--data-dir <path>` | `OPI_HUB_DATA_DIR` | The hub's state folder. Default on Linux: `$XDG_STATE_HOME/opi-hub`, else `~/.local/state/opi-hub`. |
+| `--data-dir <path>` | `OPI_HUB_DATA_DIR` | The hub's state folder. Default on Linux: `$XDG_STATE_HOME/opi-hub`, else `~/.local/state/opi-hub`. On Windows: `%LOCALAPPDATA%\OPI\Hub`. |
 | `--user-target-dir <path>` | `OPI_HUB_USER_TARGET_DIR` | Folder of user target files. |
 | `--allow-origin <origin>` | | Allow a browser origin. Repeatable. |
 | `--log-values` | | Session files keep memory and register values. |

@@ -8,6 +8,7 @@ You need:
 
 - Rust with clippy and rustfmt, at the version `rust-toolchain.toml` pins; rustup installs it on first use.
 - Git, so Cargo can fetch the debug engine's fork.
+- A C compiler, such as gcc.
 - `cargo-deny`. The `static` tests run `cargo deny check bans`, `cargo deny check licenses` and `cargo deny check advisories`. The advisories check fetches the RustSec database from github.com; offline it checks the last kept database and prints its date.
 - Python 3.11 or newer for `tools/` (`py -3` on Windows, `python3` on Linux).
 - Linux: the probe needs the udev rule `packaging/linux/60-opi.rules`. When a probe cannot be opened, `opi doctor` prints that rule and the commands that install it.
@@ -82,7 +83,7 @@ Read this table before you change code or add a dependency.
 
 ## Windows
 
-Linux on x86_64 is the supported platform. These notes are for contributors who build on Windows; there is no Windows release.
+Linux on x86_64 and Windows 11 on x86_64 are the supported platforms. These notes are for contributors who build on Windows.
 
 On Windows use `py -3` in place of `python3`.
 
