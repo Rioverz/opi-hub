@@ -574,6 +574,7 @@ pub struct OperationSummary {
     /// Decoded image length (`flash.program`)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_bytes: Option<u64>,
+    /// Of a raw image only
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_address: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

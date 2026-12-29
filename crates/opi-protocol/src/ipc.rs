@@ -706,7 +706,12 @@ pub enum WorkerReply {
         /// RTT block address of a finished ELF program (symbol defined)
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rtt_control_block: Option<u64>,
+        /// Lowest flash address of the image,
+        /// none for an erase or an image with no data
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lowest_address: Option<u64>,
         /// Warning lines of a program outside boot flash,
+        /// of a base address the image does not use,
         /// of a failed reset halt after a program (last line)
         /// or of an erase that could not keep the core
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -866,6 +871,7 @@ impl WorkerReply {
             outcome: FlashOutcome::Erased,
             restarted: false,
             rtt_control_block: None,
+            lowest_address: None,
             warnings,
             verify_effect: None,
             reset_halted: false,

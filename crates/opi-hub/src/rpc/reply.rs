@@ -8,12 +8,12 @@ use opi_protocol::{
     RpcErrorData, RttWritten, WorkerDetachReason, WorkerErrorCode,
 };
 
-// Flash operation address and region (for FlashResult)
+// Flash operation address and region of the request (for FlashResult)
+// No address for an image, only the worker reply knows where it lies
 pub(super) fn flash_affected(command: &WorkerCommand) -> (Option<u64>, Option<FlashRegion>) {
     match command {
-        WorkerCommand::FlashProgram { base_address, .. }
-        | WorkerCommand::FlashVerify { base_address, .. } => {
-            (*base_address, Some(FlashRegion::Main))
+        WorkerCommand::FlashProgram { .. } | WorkerCommand::FlashVerify { .. } => {
+            (None, Some(FlashRegion::Main))
         }
         WorkerCommand::FlashErase { region, range, .. } => {
             (range.map(|range| range.start), Some(*region))
@@ -119,12 +119,13 @@ pub(super) fn render_reply(
             WorkerReply::FlashResult {
                 bytes_written,
                 outcome,
+                lowest_address,
                 warnings,
                 ..
             } => encoded(&FlashResult {
                 operation_id,
                 outcome: outcome.into(),
-                affected_address: affected.0,
+                affected_address: lowest_address.or(affected.0),
                 affected_region: affected.1.map(Into::into),
                 warnings,
                 bytes_written: Some(bytes_written),

@@ -459,6 +459,7 @@ impl WorkerScript {
                 outcome: opi_protocol::FlashOutcome::Verified,
                 restarted: false,
                 rtt_control_block: None,
+                lowest_address: None,
                 warnings: Vec::new(),
                 verify_effect: Some(opi_protocol::VerifyEffect::None),
                 reset_halted: false,

@@ -1,6 +1,8 @@
 //! Worker operation start and finish
 
-use opi_protocol::{Lenient, OPERATION_VALUE_BYTES, OperationSummary, RttScan, UserFileAcceptance};
+use opi_protocol::{
+    ImageFormat, Lenient, OPERATION_VALUE_BYTES, OperationSummary, RttScan, UserFileAcceptance,
+};
 
 use super::*;
 
@@ -1131,7 +1133,7 @@ fn issued_summary(command: &WorkerCommand, image_bytes: Option<u64>) -> Option<O
             ..
         } => Some(OperationSummary {
             image_bytes,
-            base_address: *base_address,
+            base_address: base_address.filter(|_| *format == ImageFormat::Raw),
             format: Some((*format).into()),
             ..OperationSummary::default()
         }),

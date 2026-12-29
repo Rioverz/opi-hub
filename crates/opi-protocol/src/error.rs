@@ -806,7 +806,7 @@ impl ErrorReason {
             Self::CancelledBytesWritten => STOPPED_BYTES,
             Self::DeadlineMayHaveRun => STOPPED_MAYBE_BYTES,
             Self::WorkerCrashed { .. } => CRASH_MEMBERS,
-            Self::FlashResetFailed => &[("outcome", true), ("bytes_written", true)],
+            Self::FlashResetFailed => &[("outcome", true), ("bytes_written", true), ("warnings", false)],
             Self::UnitsExhausted(DebugUnit::Breakpoint) => &[("limit", false)],
             Self::UnitsExhausted(DebugUnit::Watchpoint) => &[
                 ("limit", false),
@@ -953,7 +953,7 @@ pub struct RpcErrorData {
     pub outcome: Option<Lenient<FlashOutcome>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes_written: Option<u64>,
-    /// Warning lines of that write outside boot flash (-32028)
+    /// Warning lines of that write (-32028)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warnings: Option<Vec<String>>,
     /// Every member the contract does not name

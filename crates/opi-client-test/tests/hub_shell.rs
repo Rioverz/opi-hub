@@ -1068,6 +1068,7 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
                 outcome: opi_protocol::FlashOutcome::Verified,
                 restarted: true,
                 rtt_control_block: None,
+                lowest_address: Some(0x0800_0000),
                 warnings: Vec::new(),
                 reset_halted: false,
                 verify_effect: None,
@@ -1080,6 +1081,7 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
                 outcome: opi_protocol::FlashOutcome::Programmed,
                 restarted: true,
                 rtt_control_block: None,
+                lowest_address: Some(0x0800_0000),
                 warnings: Vec::new(),
                 reset_halted: false,
                 verify_effect: None,
@@ -1097,6 +1099,7 @@ fn a_flash_read_past_its_progress_gets_the_same_result() {
                 outcome: opi_protocol::FlashOutcome::Erased,
                 restarted: false,
                 rtt_control_block: None,
+                lowest_address: None,
                 warnings: Vec::new(),
                 reset_halted: false,
                 verify_effect: None,
@@ -1201,6 +1204,7 @@ fn the_scripted_worker_reports_each_stage_before_a_flash_result() {
                 outcome: opi_protocol::FlashOutcome::Verified,
                 restarted: true,
                 rtt_control_block: None,
+                lowest_address: Some(0x0800_0000),
                 warnings: Vec::new(),
                 reset_halted: false,
                 verify_effect: None,
@@ -9017,6 +9021,37 @@ fn operation_events(
         .filter_map(|next| next.params.clone())
         .filter(|params| params["operation"]["operation_id"] == *operation_id)
         .collect()
+}
+
+// The issued event has a base address only when the image goes there
+#[tokio::test]
+async fn a_flash_event_has_the_base_address_of_a_raw_image_only() {
+    let log = command_log("base-in-events");
+    let task = progress_server("success", &[], &log, CommandDeadlines::FROZEN).await;
+    let mut owner = negotiated(&task).await;
+    let session = flash_session(&mut owner).await;
+    let mut watcher = negotiated(&task).await;
+    subscribed_from(&mut watcher).await;
+    for method in ["flash.program", "flash.verify"] {
+        for (format, image, bytes, base) in [
+            ("elf", ELF_HEADER, ELF_HEADER_BYTES, None),
+            ("hex", "OjAwMDAwMDAxRkYK", 12, None),
+            ("raw", "AQID", 3, Some(0x0800_4000_u32)),
+        ] {
+            let asked = serde_json::json!({"format": format, "image": image,
+                                           "base_address": 0x0800_4000_u32});
+            let flashed = rpc(&mut owner, method, session_params(method, &session, &asked)).await;
+            assert!(flashed.result.is_some(), "{method} {format}: {flashed:?}");
+            let events = next_operation(&mut watcher).await;
+            let mut summary = serde_json::json!({"image_bytes": bytes, "format": format});
+            if let Some(base) = base {
+                summary["base_address"] = base.into();
+            }
+            assert_eq!(events[0]["summary"], summary, "{method}: {events:?}");
+        }
+    }
+    task.shutdown().await;
+    let _ = std::fs::remove_file(log);
 }
 
 // Flash and erase events alone say what ran, under one operation id

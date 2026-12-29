@@ -3468,6 +3468,7 @@ fn worker_replies_render_as_their_frozen_results() {
                 outcome,
                 restarted: false,
                 rtt_control_block: None,
+                lowest_address: None,
                 warnings: Vec::new(),
                 reset_halted: false,
                 verify_effect: None,
@@ -11418,6 +11419,7 @@ fn erase_sequence_session(
             outcome: FlashOutcome::Verified,
             restarted: true,
             rtt_control_block: None,
+            lowest_address: None,
             warnings: Vec::new(),
             reset_halted: false,
             verify_effect: None,
@@ -13243,6 +13245,195 @@ async fn a_written_program_whose_run_reset_did_not_restart_answers_program_reset
     }
 }
 
+// flash.program or flash.verify of an image, at base when there is one
+fn flashed_at(
+    (state, owner, session): &(RpcState, ConnectionCredential, Value),
+    method: &str,
+    (format, image): (&str, &str),
+    base: Option<u32>,
+) -> Value {
+    let mut params =
+        json!({"session_id": session, "client_id": "cli", "format": format, "image": image});
+    if let Some(base) = base {
+        params["base_address"] = json!(base);
+    }
+    call_as(
+        state,
+        owner,
+        &mut Negotiation::Accepted,
+        method,
+        Some(params),
+    )
+}
+
+// Images of the scripted worker, which puts every elf and hex at 0x08000000
+const ELF_IMAGE: (&str, &str) = ("elf", "f0VMRgEBAQ==");
+// :00000001FF
+const HEX_IMAGE: (&str, &str) = ("hex", "OjAwMDAwMDAxRkYK");
+const RAW_IMAGE: (&str, &str) = ("raw", "AQID");
+
+// Line of a base address of 0x08004000 that the image did not use
+fn unused_base_line() -> Value {
+    json!([
+        "base_address 0x08004000 was not used: an elf or hex image has its own addresses \
+         (lowest 0x08000000)"
+    ])
+}
+
+// The answer names where the image is, not the base address of the request
+#[tokio::test]
+async fn a_program_and_a_verify_answer_the_address_of_the_image() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let session = program_session("success", "stm32f030c8");
+    for method in ["flash.program", "flash.verify"] {
+        for (image, base, address, warnings) in [
+            (
+                ELF_IMAGE,
+                Some(0x0800_4000),
+                0x0800_0000,
+                Some(unused_base_line()),
+            ),
+            (ELF_IMAGE, None, 0x0800_0000, None),
+            (
+                HEX_IMAGE,
+                Some(0x0800_4000),
+                0x0800_0000,
+                Some(unused_base_line()),
+            ),
+            (HEX_IMAGE, None, 0x0800_0000, None),
+            (RAW_IMAGE, Some(0x0800_4000), 0x0800_4000, None),
+        ] {
+            let reply = flashed_at(&session, method, image, base);
+            let result = &reply["result"];
+            assert_eq!(result["affected_address"], address, "{method}: {reply}");
+            assert_eq!(
+                result.get("warnings"),
+                warnings.as_ref(),
+                "{method}: {reply}"
+            );
+        }
+    }
+}
+
+// A failed run reset still tells that the base address was not used
+#[tokio::test]
+async fn a_failed_run_reset_keeps_the_unused_base_line() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let session = program_session("reset-fails-after-program", "stm32f030c8");
+    let reply = flashed_at(&session, "flash.program", ELF_IMAGE, Some(0x0800_4000));
+    assert_eq!(reply["error"]["code"], -32028, "{reply}");
+    assert_eq!(
+        reply["error"]["data"]["warnings"],
+        unused_base_line(),
+        "{reply}"
+    );
+}
+
+// The worker named no address, so the request's base address is not given for one
+#[test]
+fn a_flash_reply_without_an_address_answers_none() {
+    let format = opi_protocol::ImageFormat::Raw;
+    let base_address = Some(0x0800_4000);
+    let verify = WorkerCommand::FlashVerify {
+        image_path: String::new(),
+        format,
+        base_address,
+        skip_sections: Vec::new(),
+    };
+    let program = WorkerCommand::FlashProgram {
+        image_path: String::new(),
+        format,
+        base_address,
+        verify: false,
+        runs: Vec::new(),
+        reset: opi_protocol::ResetAfterProgram::Run,
+        chip_erase: false,
+        skip_erase: false,
+        restore_unwritten: false,
+        preverify: false,
+        disable_double_buffering: false,
+        skip_sections: Vec::new(),
+    };
+    for (method, command) in [
+        (Method::FlashProgram, program),
+        (Method::FlashVerify, verify),
+    ] {
+        let affected = flash_affected(&command);
+        let reply = WorkerReply::FlashResult {
+            bytes_written: 0,
+            outcome: FlashOutcome::Verified,
+            restarted: false,
+            rtt_control_block: None,
+            lowest_address: None,
+            warnings: Vec::new(),
+            verify_effect: None,
+            reset_halted: false,
+        };
+        let rendered = render_reply(method, 7, reply, &affected).unwrap();
+        assert_eq!(rendered["affected_address"], Value::Null, "{rendered}");
+        assert_eq!(rendered["affected_region"], "main", "{rendered}");
+    }
+}
+
+// A flash that failed is an error without an address and without lines
+#[tokio::test]
+async fn a_failed_flash_says_nothing_of_the_unused_base() {
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let session = program_session("uncertain-on-flash", "stm32f030c8");
+    let reply = flashed_at(&session, "flash.program", ELF_IMAGE, Some(0x0800_4000));
+    let error = &reply["error"];
+    assert_eq!(error["data"]["code"], "flash_failed", "{reply}");
+    assert!(error["data"].get("warnings").is_none(), "{reply}");
+    assert!(!reply.to_string().contains("base_address"), "{reply}");
+}
+
+// An erase has no image: it answers the start of the range asked for
+#[tokio::test]
+async fn a_range_erase_answers_the_start_of_its_range() {
+    const START: u32 = 0x0800_4000;
+    const END: u32 = 0x0800_8000;
+    let _one_start = SCRIPTED_STARTS.lock().await;
+    let (state, owner, session) = program_session("success", "stm32f030c8");
+    let reply = call_as(
+        &state,
+        &owner,
+        &mut Negotiation::Accepted,
+        "flash.erase",
+        Some(
+            json!({"session_id": session, "client_id": "cli", "region": "main",
+                    "start": START, "end": END,
+                    "erase_token": {"target": "STM32F030C8", "region": "main",
+                                    "range": {"start": START, "end": END}}}),
+        ),
+    );
+    assert_eq!(reply["result"]["affected_address"], START, "{reply}");
+}
+
+// The contract lists a program's failed reset, and the warnings it carries
+#[test]
+fn the_contract_declares_the_failed_reset_of_a_program_with_its_warnings() {
+    let contract = contract_file("openrpc.json");
+    let row = |rows: &Value, key: &str, value: Value| {
+        let found = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row[key] == value);
+        found.cloned().unwrap_or_else(|| panic!("no {key} {value}"))
+    };
+    let program = row(&contract["methods"], "name", json!("flash.program"));
+    let _declared = row(&program["errors"], "code", json!(-32028));
+    let failed = row(&contract["x-error-codes"], "code", json!(-32028));
+    let warnings = row(&failed["reasons"][0]["members"], "name", json!("warnings"));
+    assert_eq!(warnings["required"], false, "{failed}");
+    let errors = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ERRORS.md");
+    let errors = std::fs::read_to_string(errors).unwrap();
+    let listed = errors
+        .lines()
+        .find(|line| line.starts_with("| `program_reset_failed` |"));
+    assert!(listed.unwrap().contains("`warnings`"), "{listed:?}");
+}
+
 // Run reset failure after a write outside boot flash keeps warnings
 // Warnings in -32028 data only when the write had some
 #[test]
@@ -13253,6 +13444,7 @@ fn a_program_reset_failure_carries_the_warnings_of_its_write() {
             outcome: opi_protocol::FlashOutcome::Verified,
             restarted: false,
             rtt_control_block: None,
+            lowest_address: None,
             warnings,
             reset_halted: false,
             verify_effect: None,
@@ -18713,6 +18905,7 @@ fn flashed_at_the_same_breakpoint(marked: bool) {
             outcome: FlashOutcome::Verified,
             restarted: true,
             rtt_control_block: Some(FLASHED_BLOCK),
+            lowest_address: None,
             warnings: Vec::new(),
             reset_halted: false,
             verify_effect: None,

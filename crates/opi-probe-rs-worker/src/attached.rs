@@ -2,7 +2,9 @@
 use std::ops::Range;
 
 use opi_protocol::TargetStateKnowledge::Known;
-use opi_protocol::{FlashRange, ResetAfterProgram, VerifyEffect, WorkerErrorCode, WorkerReply};
+use opi_protocol::{
+    FlashRange, ResetAfterProgram, VerifyEffect, WorkerErrorCode, WorkerReply, unused_base_warning,
+};
 use opi_worker_runtime::Running;
 use probe_rs::config::Registry;
 use probe_rs::flashing::{EraseOptions, FlashProgress, erase_all_reporting, erase_reporting};
@@ -113,6 +115,8 @@ pub(crate) fn flash_program(
         session.target(),
     ));
     attach_chunk_warnings(&mut reply, lines);
+    attach_lowest_address(&mut reply, &chunks);
+    attach_unused_base(&mut reply, image);
     reply
 }
 
@@ -206,6 +210,8 @@ pub(crate) fn flash_verify(
     let (result, effects) = probed(|| loader.verify_reporting(session, &mut progress));
     let mut reply = verify_reply(result, &effects);
     attach_chunk_warnings(&mut reply, lines);
+    attach_lowest_address(&mut reply, &chunks);
+    attach_unused_base(&mut reply, image);
     reply
 }
 
@@ -214,6 +220,26 @@ pub(crate) fn flash_verify(
 pub(crate) fn attach_chunk_warnings(reply: &mut WorkerReply, lines: Vec<String>) {
     if let WorkerReply::FlashResult { warnings, .. } = reply {
         warnings.splice(0..0, lines);
+    }
+}
+
+// Put the lowest image address in any flash result, a mismatch too
+pub(crate) fn attach_lowest_address(reply: &mut WorkerReply, chunks: &[Range<u64>]) {
+    if let WorkerReply::FlashResult { lowest_address, .. } = reply {
+        *lowest_address = chunks.iter().map(|chunk| chunk.start).min();
+    }
+}
+
+// Name a base address the image does not use, first line
+pub(crate) fn attach_unused_base(reply: &mut WorkerReply, image: &ProgramImage<'_>) {
+    if let WorkerReply::FlashResult {
+        lowest_address: Some(lowest),
+        warnings,
+        ..
+    } = reply
+    {
+        let unused = unused_base_warning(image.format, image.base_address, *lowest);
+        warnings.splice(0..0, unused);
     }
 }
 

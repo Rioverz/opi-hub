@@ -6,7 +6,10 @@
       "bytes_written": 1024,
       "code": "program_reset_failed",
       "outcome": "programmed",
-      "target_state_uncertain": false
+      "target_state_uncertain": false,
+      "warnings": [
+        "image bytes 0x08100000-0x081003ff go to DATA, outside boot flash; OPI cannot tell from probe-rs data whether this region is one-time-programmable or protection"
+      ]
     },
     "message": "The image was written but the reset after it failed."
   },

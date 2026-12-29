@@ -414,7 +414,7 @@ The image was written but the reset after it failed.
 
 | Reason | Condition | Action | Uncertain | Members | Origin |
 |---|---|---|---|---|---|
-| `program_reset_failed` |  | `check_target` | false | `outcome` (required), `bytes_written` (required) |  |
+| `program_reset_failed` |  | `check_target` | false | `outcome` (required), `bytes_written` (required), `warnings` |  |
 
 ### -32029 `TargetLocked`
 

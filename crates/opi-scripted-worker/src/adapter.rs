@@ -22,7 +22,9 @@ use crate::fixture::{
     probe_serial,
 };
 use crate::log::{flush, heartbeat_for, heartbeat_forever, log, log_command, log_failed};
-use crate::replies::{FLASH_BYTES, Flood, flash_stages, logged, scripted_error, unanswered};
+use crate::replies::{
+    FLASH_BYTES, Flood, flash_stages, image_lowest, logged, scripted_error, unanswered,
+};
 use crate::scenario::Scenario;
 use crate::semihosting::ScriptedConsole;
 
@@ -406,11 +408,22 @@ impl WorkerAdapter for ScriptedAdapter {
         }
         let verify = matches!(command, WorkerCommand::FlashVerify { .. });
         let breakpoint_set = matches!(command, WorkerCommand::BreakpointSet { .. });
+        let placed = image_lowest(&command);
         self.console.note(self.scenario, &command);
-        let reply = match self.scenario_reply(&command) {
+        let mut reply = match self.scenario_reply(&command) {
             Some(reply) => reply,
             None => self.plain_reply(command),
         };
+        if let WorkerReply::FlashResult {
+            lowest_address,
+            warnings,
+            ..
+        } = &mut reply
+            && let Some((lowest, unused)) = placed
+        {
+            *lowest_address = Some(lowest);
+            warnings.splice(0..0, unused);
+        }
         if breakpoint_set && matches!(reply, WorkerReply::Ack { .. }) {
             self.breakpoint_acked = true;
         }

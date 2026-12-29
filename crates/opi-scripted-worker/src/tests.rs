@@ -631,6 +631,7 @@ fn a_program_reports_the_bytes_of_its_file_or_runs() {
                 outcome: FlashOutcome::Verified,
                 restarted,
                 rtt_control_block: None,
+                lowest_address: Some(0x0800_0000),
                 warnings: Vec::new(),
                 reset_halted: !restarted,
                 verify_effect: None,
@@ -651,6 +652,40 @@ fn a_program_reports_the_bytes_of_its_file_or_runs() {
         "{reply:?}"
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Only a raw image goes to a base address in the second flash region
+#[test]
+fn an_elf_is_not_told_to_be_in_the_region_of_its_unused_base() {
+    let mut adapter = adapter_in(Scenario::SecondFlashRegion);
+    for (image, line) in [
+        (
+            ImageFormat::Elf,
+            "base_address 0x08100000 was not used: an elf or hex image has its own addresses \
+             (lowest 0x08000000)",
+        ),
+        (
+            ImageFormat::Raw,
+            "image bytes 0x08100000-0x08100000 go to DATA",
+        ),
+    ] {
+        let mut command = program_image(true);
+        if let WorkerCommand::FlashProgram {
+            format,
+            base_address,
+            ..
+        } = &mut command
+        {
+            (*format, *base_address) = (image, Some(0x0810_0000));
+        }
+        match adapter.execute(command) {
+            WorkerReply::FlashResult { warnings, .. } => {
+                assert_eq!(warnings.len(), 1, "{warnings:?}");
+                assert!(warnings[0].starts_with(line), "{warnings:?}");
+            }
+            reply => panic!("expected a flash result, got {reply:?}"),
+        }
+    }
 }
 
 // A GDB load leaves the core halted at reset, a client program runs it
@@ -751,6 +786,7 @@ fn a_run_reset_that_fails_after_a_program_is_logged_and_not_restarted() {
             outcome: FlashOutcome::Verified,
             restarted: false,
             rtt_control_block: None,
+            lowest_address: Some(0x0800_0000),
             warnings: Vec::new(),
             reset_halted: false,
             verify_effect: None,

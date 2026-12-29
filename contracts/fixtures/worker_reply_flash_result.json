@@ -1,6 +1,7 @@
 {
   "body": {
     "bytes_written": 4096,
+    "lowest_address": 134217728,
     "outcome": "verified",
     "reply": "flash_result",
     "restarted": true,

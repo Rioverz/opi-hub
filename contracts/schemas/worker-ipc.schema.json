@@ -1262,6 +1262,10 @@
               "minimum": 0,
               "type": "integer"
             },
+            "lowest_address": {
+              "minimum": 0,
+              "type": "integer"
+            },
             "outcome": {
               "enum": [
                 "programmed",
