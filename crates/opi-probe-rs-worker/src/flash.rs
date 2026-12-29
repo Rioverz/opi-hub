@@ -772,6 +772,7 @@ pub(crate) fn program_reply(
         // Only reset after program sets it
         restarted: false,
         rtt_control_block,
+        lowest_address: None,
         warnings: Vec::new(),
         verify_effect: None,
         // Set by the reset after a finished program
@@ -842,6 +843,7 @@ pub(crate) fn verify_reply(result: Result<(), FlashError>, effects: &TargetEffec
         outcome,
         restarted: false,
         rtt_control_block: None,
+        lowest_address: None,
         warnings: line.map(str::to_owned).into_iter().collect(),
         verify_effect: effect,
         reset_halted: false,

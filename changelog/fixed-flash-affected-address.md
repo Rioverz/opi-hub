@@ -1,0 +1,1 @@
+`flash.program` reports the lowest address of the image in `affected_address`, not the `base_address` of the request. An ELF or HEX image does not use `base_address`; a finished flash now warns when the request names one. The `session.operation` event gives `base_address` only for a raw image.

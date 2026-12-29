@@ -796,13 +796,18 @@ SCHEMAS_DEFS: dict[str, dict] = {
         "properties": {
             "operation_id": U64,
             "outcome": {"type": "string", "enum": FLASH_OUTCOMES},
-            "affected_address": {"oneOf": [HEX_ADDR, {"type": "null"}]},
+            "affected_address": {"oneOf": [HEX_ADDR, {"type": "null"}],
+                                 "description": "flash.program and "
+                                                "flash.verify: the lowest "
+                                                "address of the image, "
+                                                "leaving out skipped "
+                                                "sections; null when the "
+                                                "image has no data"},
             "affected_region": {"oneOf": [sref("FlashRegionKind"),
                                           {"type": "null"}]},
             "bytes_written": U64,
-            # Optional lines on a program outside boot flash, skipped
-            # sections, the sectors of a range erase and the regions of a
-            # full erase
+            # Optional lines, such as on a program outside boot flash
+            # or a base address the image does not use
             "warnings": {"type": "array", "items": {"type": "string"}},
         },
     },
@@ -815,7 +820,10 @@ SCHEMAS_DEFS: dict[str, dict] = {
             "image_bytes": {"allOf": [U64],
                             "description": "flash.program: the decoded "
                                            "image's length"},
-            "base_address": HEX_ADDR,
+            "base_address": {"allOf": [HEX_ADDR],
+                             "description": "flash.program and "
+                                            "flash.verify: of a raw image "
+                                            "only"},
             "format": {"type": "string", "enum": IMAGE_FORMATS},
             "region": sref("FlashRegionKind"),
             "address": HEX_ADDR,
@@ -900,7 +908,7 @@ SCHEMAS_DEFS: dict[str, dict] = {
             # program_reset_failed: what the write did before the reset
             "outcome": {"type": "string"},
             "bytes_written": U64,
-            # and its warning lines outside boot flash, absent when none
+            # and its warning lines, absent when none
             "warnings": {"type": "array", "items": {"type": "string"}},
             # opi-hub breakpoint or watchpoint units in use (all of them)
             "limit": U32,
@@ -1227,7 +1235,7 @@ def _error_rows() -> dict[int, list[dict]]:
         ],
         -32027: [_row("origin_rejected", "stop", "false")],
         -32028: [_row("program_reset_failed", "check_target", "false",
-                      ["outcome!", "bytes_written!"])],
+                      ["outcome!", "bytes_written!", "warnings"])],
         -32029: [_row("target_locked", "stop", "false", WORKER_MEMBERS,
                       origin="target")],
         -32030: [_row("access_fault", "fix_request", "false", WORKER_MEMBERS,
@@ -1821,7 +1829,9 @@ METHODS: list[tuple] = [
 
     # Flash (mutating, FlashResult carries operation_id)
     ("flash.program", "Program an ELF/HEX/raw image through probe-rs. Raw "
-     "requires an explicit base address. Emits flash.progress; returns the "
+     "requires an explicit base address; an ELF or HEX image has its own "
+     "addresses and does not use base_address (the result's warnings say so "
+     "when it is given). Emits flash.progress; returns the "
      "final result. A program erases every flash sector the image touches, "
      "whole, and then writes the image. Bytes in those sectors that the image "
      "does not cover read as erased afterwards, so settings, a bootloader or "
@@ -1847,7 +1857,8 @@ METHODS: list[tuple] = [
      "anything is erased. A skipped section that shares an ELF load segment "
      "with a section not skipped is not skipped: it is written with it. The "
      "result's warnings say so; a program that fails returns an error without "
-     "these lines. A skipped section's old bytes are lost where the program "
+     "these lines, except program_reset_failed (-32028), where the image was "
+     "written and the error carries them. A skipped section's old bytes are lost where the program "
      "erases a sector it shares, unless restore_unwritten is true and the "
      "program finishes, and wherever a chip erase covers them. "
      "With chip_erase true (probe-rs's --chip-erase) the whole chip is erased "
@@ -1885,10 +1896,13 @@ METHODS: list[tuple] = [
             "accept_failed_checks": USER_FILE_ACCEPTANCE},
            ["format"]),
      sref("FlashResult"),
-     MUTATE_ERRS + ["FlashGateRejected", "CapabilityUnavailable"]),
+     MUTATE_ERRS + ["FlashGateRejected", "CapabilityUnavailable",
+                    "FlashResetFailed"]),
     ("flash.verify", "Compare flash with an ELF/HEX/raw image through "
      "probe-rs; nothing is erased or written. Raw requires an explicit base "
-     "address. Emits flash.progress with stage verify; returns the final "
+     "address; an ELF or HEX image has its own addresses and does not use "
+     "base_address (the result's warnings say so when it is given). Emits "
+     "flash.progress with stage verify; returns the final "
      "result with outcome verified or verify_failed (a mismatch is a result, "
      "not an error) and bytes_written 0. A probe-rs failure during the "
      "compare, after a verify that only read, is flash_failed with probe-rs's "
@@ -2429,6 +2443,9 @@ WORKER_REPLIES = [
                           "restarted": {"type": "boolean"},
                           # Optional RTT block of finished ELF program (since IPC version 11)
                           "rtt_control_block": U64,
+                          # Optional lowest flash address of the image, none
+                          # for an erase (since IPC version 29)
+                          "lowest_address": U64,
                           # Optional warning lines of a program outside
                           # boot flash (since IPC version 13)
                           "warnings": {"type": "array",
@@ -3600,7 +3617,8 @@ _WORKER_REPLY_BODIES: dict[str, dict] = {
     "flash_progress": {"stage": "program", "bytes_done": 2048,
                        "total_bytes": 4096},
     "flash_result": {"outcome": "verified", "bytes_written": 4096,
-                     "restarted": True, "rtt_control_block": 536870912},
+                     "restarted": True, "rtt_control_block": 536870912,
+                     "lowest_address": 134217728},
     "cancelled": {"target_request_id": 18},
     "cancel_ack": {"target_request_id": 18, "will_stop": True},
     "error": {"code": "target_operation_failed",
@@ -3864,6 +3882,9 @@ _ERROR_MEMBER_SAMPLES = {
     "limit": 6,
     "outcome": "programmed",
     "bytes_written": 1024,
+    "warnings": ["image bytes 0x08100000-0x081003ff go to DATA, outside "
+                 "boot flash; OPI cannot tell from probe-rs data whether "
+                 "this region is one-time-programmable or protection"],
 }
 
 # -32010 message the hub writes for each reason: the text of the Rust

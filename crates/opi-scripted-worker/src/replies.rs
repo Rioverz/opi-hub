@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 
 use opi_protocol::{
     DetachState, FALLBACK_ERASE_WARNING, FlashOutcome, FlashRegion, FlashStage, FrameLocation,
-    ImageRun, MAX_MEMORY_BLOCK_BYTES, RESET_HALT_FAILED_WARNING, RamRegion, ResetAfterProgram,
-    RttChannelMode, RttDownChannel, RttReadBytes, RttUpChannel, RttWriteData, StackFrameInfo,
-    StopReason, TargetStateKnowledge, TargetTransport, VERIFY_RAN_WARNING, VerifyEffect,
-    WorkerCommand, WorkerDetachReason, WorkerErrorCode, WorkerReply, WorkerRunState,
-    outside_boot_warnings,
+    ImageFormat, ImageRun, MAX_MEMORY_BLOCK_BYTES, RESET_HALT_FAILED_WARNING, RamRegion,
+    ResetAfterProgram, RttChannelMode, RttDownChannel, RttReadBytes, RttUpChannel, RttWriteData,
+    StackFrameInfo, StopReason, TargetStateKnowledge, TargetTransport, VERIFY_RAN_WARNING,
+    VerifyEffect, WorkerCommand, WorkerDetachReason, WorkerErrorCode, WorkerReply, WorkerRunState,
+    outside_boot_warnings, unused_base_warning,
 };
 use opi_worker_runtime::Answer;
 
@@ -258,6 +258,7 @@ impl ScriptedAdapter {
                     outcome: FlashOutcome::VerifyFailed,
                     restarted: false,
                     rtt_control_block: None,
+                    lowest_address: None,
                     warnings: Vec::new(),
                     verify_effect: Some(VerifyEffect::None),
                     reset_halted: false,
@@ -272,6 +273,7 @@ impl ScriptedAdapter {
                     outcome: FlashOutcome::VerifyFailed,
                     restarted: false,
                     rtt_control_block: None,
+                    lowest_address: None,
                     warnings: Vec::new(),
                     verify_effect: None,
                     reset_halted: false,
@@ -903,12 +905,16 @@ impl ScriptedAdapter {
             WorkerCommand::DescribeTarget => crate::description::description(),
             WorkerCommand::FlashProgram {
                 image_path,
+                format,
                 base_address,
                 verify,
                 runs,
                 reset,
                 ..
-            } => self.program(&image_path, base_address, &runs, verify, reset),
+            } => {
+                let base = base_address.filter(|_| format == ImageFormat::Raw);
+                self.program(&image_path, base, &runs, verify, reset)
+            }
             WorkerCommand::FlashVerify { image_path, .. } => self.verify(&image_path),
             // Names its regions as the worker does
             WorkerCommand::FlashErase {
@@ -1349,6 +1355,7 @@ impl ScriptedAdapter {
             },
             restarted,
             rtt_control_block: None,
+            lowest_address: None,
             warnings,
             verify_effect: None,
             reset_halted: reset == ResetAfterProgram::Halt && halted.is_some(),
@@ -1381,6 +1388,7 @@ impl ScriptedAdapter {
             outcome: FlashOutcome::Verified,
             restarted: false,
             rtt_control_block: None,
+            lowest_address: None,
             warnings,
             verify_effect: Some(effect),
             reset_halted: false,
@@ -1597,6 +1605,33 @@ fn target_lost(message: &str) -> WorkerReply {
 
 /// Scripted program bytes and each stage total
 pub(crate) const FLASH_BYTES: u64 = 1;
+
+/// Lowest image address of a flash command, and its unused base line
+///
+/// An elf or hex image is not parsed, main flash start stands in
+pub(crate) fn image_lowest(command: &WorkerCommand) -> Option<(u64, Option<String>)> {
+    let (format, base_address, runs) = match command {
+        WorkerCommand::FlashProgram {
+            format,
+            base_address,
+            runs,
+            ..
+        } => (*format, *base_address, runs.as_slice()),
+        WorkerCommand::FlashVerify {
+            format,
+            base_address,
+            ..
+        } => (*format, *base_address, &[][..]),
+        _ => return None,
+    };
+    let lowest = runs
+        .iter()
+        .map(|run| run.address)
+        .min()
+        .or(base_address.filter(|_| format == ImageFormat::Raw))
+        .unwrap_or(crate::description::MAIN_FLASH_START.into());
+    Some((lowest, unused_base_warning(format, base_address, lowest)))
+}
 
 /// Stages a flash command claims
 ///

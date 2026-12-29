@@ -413,7 +413,7 @@ fn program_grant(
     )
 }
 
-// base_address absent or null for elf and hex, required for raw
+// base_address required for raw, not used for elf and hex
 // Refuse other non-integer before write (never read as no address)
 fn program(
     caller: Caller<'_>,

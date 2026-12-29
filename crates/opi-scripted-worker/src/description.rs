@@ -23,7 +23,7 @@ const LARGE_FLASH: FlashMap = FlashMap {
     block: 0x2_0000,
 };
 
-const MAIN_FLASH_START: u32 = 0x800_0000;
+pub(crate) const MAIN_FLASH_START: u32 = 0x800_0000;
 // Second flash region outside boot flash (a data bank)
 const DATA_FLASH: FlashMap = FlashMap {
     start: 0x810_0000,

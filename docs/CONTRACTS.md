@@ -449,9 +449,10 @@ Each is a contract fact of 1.0.
   and skip those that match), `disable_double_buffering` (for a program that times out) and `skip_sections` (names of
   ELF sections not to write; the result's `warnings` say what became of each name). A skipped section that shares an ELF
   load segment with a section not skipped is not skipped: it is written with it. The result's `warnings` say so; a
-  program that fails returns an error without these lines. A skipped section's old bytes are lost where the program
-  erases a sector it shares, unless `restore_unwritten` is true and the program finishes, and wherever a chip erase
-  covers them. Their defaults are probe-rs's: off, off and none. `reset` is `run` (the default) or `halt`, which leaves
+  program that fails returns an error without these lines, except `program_reset_failed` (-32028), where the image was
+  written and the error carries them. A skipped section's old bytes are lost where the program erases a sector it
+  shares, unless `restore_unwritten` is true and the program finishes, and wherever a chip erase covers them. Their
+  defaults are probe-rs's: off, off and none. `reset` is `run` (the default) or `halt`, which leaves
   the core halted at the reset vector. A compare sends `flash.progress` with the stage `compare`. `bytes_written` counts
   the whole image, skipped sectors included.
 - **Checking flash against an image:** `flash.verify` takes the image params of a program (`format`, `image` or

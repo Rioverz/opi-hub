@@ -13,7 +13,7 @@ use probe_rs::architecture::arm::sequences::{
     ArmDebugSequence, DebugEraseSequence, DefaultArmSequence,
 };
 use probe_rs::architecture::arm::{ArmDebugInterface, ArmError};
-use probe_rs::config::{DebugSequence, Registry};
+use probe_rs::config::{DebugSequence, MemoryAccess, MemoryRegion, Registry};
 use probe_rs::flashing::DebugFlashSequence;
 use probe_rs::probe::fake_probe::FakeProbe;
 use probe_rs::{Permissions, Session};
@@ -614,12 +614,16 @@ fn a_program_that_fails_after_a_write_says_nothing_of_its_skipped_sections() {
         fails_at: Some(u64::from(MAIN_FLASH) + 0x1000),
         ..EITHER_ERASE
     };
-    let command = skipping_program(path.to_str().unwrap(), &names(&[".config", ".own"]));
+    let mut command = skipping_program(path.to_str().unwrap(), &names(&[".config", ".own"]));
+    if let WorkerCommand::FlashProgram { base_address, .. } = &mut command {
+        *base_address = Some(u64::from(MAIN_FLASH) + 0x2000);
+    }
     let (code, knowledge, message) = refusal(host_flashed(flash, command));
     assert_eq!(code, WorkerErrorCode::FlashFailed, "{message}");
     assert_eq!(knowledge, TargetStateKnowledge::Uncertain, "{message}");
     assert!(message.contains("no write here"), "{message}");
     assert!(!message.contains("section ."), "{message}");
+    assert!(!message.contains("base_address"), "{message}");
     let _ = std::fs::remove_file(&path);
 }
 
@@ -902,4 +906,310 @@ fn a_program_checks_the_images_chip_in_the_registry_the_session_uses() {
             "{chip}: {message}"
         );
     }
+}
+
+// Intel hex of one data record per row at main flash
+fn hex_of(rows: &[(u16, &[u8])]) -> Vec<u8> {
+    let record = |offset: u16, kind: u8, bytes: &[u8]| {
+        let mut all = vec![u8::try_from(bytes.len()).unwrap()];
+        all.extend(offset.to_be_bytes());
+        all.push(kind);
+        all.extend(bytes);
+        let sum = all.iter().fold(0_u8, |sum, byte| sum.wrapping_add(*byte));
+        all.push(sum.wrapping_neg());
+        let digits: Vec<_> = all.iter().map(|byte| format!("{byte:02X}")).collect();
+        format!(":{}\n", digits.concat())
+    };
+    let mut text = record(0, 4, &[0x08, 0x00]);
+    for (offset, bytes) in rows {
+        text += &record(*offset, 0, bytes);
+    }
+    text += &record(0, 1, &[]);
+    text.into_bytes()
+}
+
+// Outcome, lowest address and base address lines of a plain program, one with
+// restore_unwritten, one with preverify, one with verify, then of a verify
+fn flash_addresses(
+    image: &[u8],
+    format: ImageFormat,
+    base_address: Option<u64>,
+    skip: &[&str],
+) -> [(FlashOutcome, Option<u64>, Vec<String>); 5] {
+    let path = temp_path("opi-probe-rs-worker-lowest");
+    std::fs::write(&path, image).unwrap();
+    let image_path = path.to_str().unwrap();
+    let program = |option: &str| {
+        let mut command = skipping_program(image_path, &names(skip));
+        if let WorkerCommand::FlashProgram {
+            format: asked,
+            base_address: base,
+            restore_unwritten,
+            preverify,
+            verify,
+            ..
+        } = &mut command
+        {
+            (*asked, *base) = (format, base_address);
+            *restore_unwritten = option == "restore_unwritten";
+            *preverify = option == "preverify";
+            *verify = option == "verify";
+        }
+        command
+    };
+    let verify = WorkerCommand::FlashVerify {
+        image_path: image_path.to_owned(),
+        format,
+        base_address,
+        skip_sections: names(skip),
+    };
+    let told = [
+        program("none"),
+        program("restore_unwritten"),
+        program("preverify"),
+        program("verify"),
+        verify,
+    ]
+    .map(|command| {
+        let WorkerReply::FlashResult {
+            outcome,
+            lowest_address,
+            mut warnings,
+            ..
+        } = host_flashed(EITHER_ERASE, command)
+        else {
+            panic!("not a flash result");
+        };
+        warnings.retain(|line| line.contains("base_address"));
+        (outcome, lowest_address, warnings)
+    });
+    let _ = std::fs::remove_file(&path);
+    told
+}
+
+// The answer is not the first segment of the file, not the start of its sector,
+// which restore_unwritten writes too, and not the first segment that differs,
+// the only one preverify has to write
+// A base address no elf or hex image uses is told once, also after a mismatch
+#[test]
+fn a_program_and_a_verify_name_the_lowest_address_and_an_unused_base() {
+    const SECTOR: u64 = MAIN_FLASH as u64 + 0x800;
+    const LOW: u64 = SECTOR + 0x110;
+    const HIGH: u64 = MAIN_FLASH as u64 + 0x1000;
+    let two = |low_at: u64, low: &[u8], high: &[u8]| {
+        elf_of(&[
+            (".high", u32::try_from(HIGH).unwrap(), high),
+            (".low", u32::try_from(low_at).unwrap(), low),
+        ])
+    };
+    // The fake flash reads as zero, so it holds a sector of zeros already
+    let held = [0; 0x800];
+    let same = two(SECTOR, &held, &held);
+    let low_same = two(SECTOR, &held, &BYTES);
+    let other = two(LOW, &BYTES, &BYTES);
+    let hex = hex_of(&[(0x1000, &BYTES), (0x910, &BYTES)]);
+    // A skipped .text is still written with its segment, unless all of it is skipped
+    let shared = elf_in_segments(&SHARED_ROWS);
+    let start = u64::from(MAIN_FLASH);
+    let below = Some(start);
+    let base = Some(u64::from(MAIN_FLASH) + 0x4000);
+    let rows: [(&[u8], _, _, &[&str], _, _); 13] = [
+        (&same, ImageFormat::Elf, base, &[], SECTOR, true),
+        (&low_same, ImageFormat::Elf, base, &[], SECTOR, true),
+        (&other, ImageFormat::Elf, base, &[], LOW, true),
+        (&other, ImageFormat::Elf, None, &[], LOW, false),
+        (&other, ImageFormat::Elf, Some(LOW), &[], LOW, true),
+        (&other, ImageFormat::Elf, below, &[], LOW, true),
+        (&shared, ImageFormat::Elf, base, &[".text"], start, true),
+        (
+            &shared,
+            ImageFormat::Elf,
+            base,
+            &[".text", ".config"],
+            HIGH,
+            true,
+        ),
+        (&other, ImageFormat::Elf, base, &[".low"], HIGH, true),
+        (&other, ImageFormat::Elf, None, &[".high"], LOW, false),
+        (&hex, ImageFormat::Hex, base, &[], LOW, true),
+        (&hex, ImageFormat::Hex, None, &[], LOW, false),
+        (&BYTES, ImageFormat::Raw, Some(HIGH), &[], HIGH, false),
+    ];
+    for (image, format, base, skip, lowest, unused) in rows {
+        let line: Vec<String> = base
+            .filter(|_| unused)
+            .map(|base| {
+                format!(
+                    "base_address {base:#010x} was not used: an elf or hex image has its own \
+                     addresses (lowest {lowest:#010x})"
+                )
+            })
+            .into_iter()
+            .collect();
+        let verified = if image == same {
+            FlashOutcome::Verified
+        } else {
+            FlashOutcome::VerifyFailed
+        };
+        let programmed = (FlashOutcome::Programmed, Some(lowest), line.clone());
+        assert_eq!(
+            flash_addresses(image, format, base, skip),
+            [
+                programmed.clone(),
+                programmed.clone(),
+                programmed,
+                (verified, Some(lowest), line.clone()),
+                (verified, Some(lowest), line),
+            ],
+            "{format:?}, base {base:x?}, skip {skip:?}"
+        );
+    }
+}
+
+// Code in ITCM at 0x0 would be the lowest address: the whole image is refused
+// before a write, though its other segment is in flash
+#[test]
+fn an_elf_with_an_itcm_segment_is_refused_before_a_write() {
+    let elf = elf_of(&[(".text", MAIN_FLASH, &BYTES), (".itcm", 0, &BYTES)]);
+    let path = temp_path("opi-probe-rs-worker-itcm");
+    std::fs::write(&path, elf).unwrap();
+    let mut target = Registry::from_builtin_families()
+        .get_target_by_name("STM32H743VITx")
+        .unwrap();
+    // A write would work, so only the refusal keeps the flash as it is
+    target.debug_sequence = DebugSequence::Arm(Arc::new(EITHER_ERASE));
+    let session = FakeProbe::with_mocked_core()
+        .into_probe()
+        .attach(target, Permissions::default())
+        .unwrap();
+    let mut adapter = ProbeRsAdapter {
+        session: Some(session),
+        ..Default::default()
+    };
+    let reply = adapter.execute(skipping_program(path.to_str().unwrap(), &[]));
+    let _ = std::fs::remove_file(&path);
+    let (code, knowledge, message) = refusal(reply);
+    assert_eq!(code, WorkerErrorCode::UnsupportedFlashRegion, "{message}");
+    assert_eq!(knowledge, TargetStateKnowledge::Known, "{message}");
+    assert!(message.contains("0x00000000..0x00000010"), "{message}");
+}
+
+// Lines of a program: the base address, the region outside boot flash, the
+// skipped section, and a failed reset halt last
+#[test]
+fn an_unused_base_goes_before_the_other_lines_of_a_program() {
+    const DATA_START: u64 = 0x0801_0000;
+    let mut target = Registry::from_builtin_families()
+        .get_target_by_name("STM32F072RB")
+        .unwrap();
+    // The upper half of main flash becomes a region the chip does not boot from
+    let main = target
+        .memory_map
+        .iter_mut()
+        .find_map(|region| match region {
+            MemoryRegion::Nvm(nvm) if nvm.range.contains(&DATA_START) => Some(nvm),
+            _ => None,
+        });
+    let main = main.unwrap();
+    let mut data = main.clone();
+    main.range.end = DATA_START;
+    data.range.start = DATA_START;
+    data.name = Some("DATA".to_owned());
+    data.access = Some(MemoryAccess {
+        boot: false,
+        ..data.access.unwrap_or_default()
+    });
+    target.memory_map.push(MemoryRegion::Nvm(data));
+    target.debug_sequence = DebugSequence::Arm(Arc::new(EITHER_ERASE));
+    let session = FakeProbe::with_mocked_core()
+        .into_probe()
+        .attach(target, Permissions::default())
+        .unwrap();
+    let mut adapter = ProbeRsAdapter {
+        session: Some(session),
+        ..Default::default()
+    };
+    let elf = elf_of(&[
+        (".text", MAIN_FLASH, &BYTES),
+        (".data", MAIN_FLASH + 0x1_0000, &BYTES),
+        (".own", MAIN_FLASH + 0x1000, &BYTES),
+    ]);
+    let path = temp_path("opi-probe-rs-worker-base-first");
+    std::fs::write(&path, elf).unwrap();
+    let mut command = skipping_program(path.to_str().unwrap(), &names(&[".own"]));
+    if let WorkerCommand::FlashProgram {
+        base_address,
+        reset,
+        ..
+    } = &mut command
+    {
+        *base_address = Some(0x0800_4000);
+        *reset = ResetAfterProgram::Halt;
+    }
+    let reply = adapter.execute(command);
+    let _ = std::fs::remove_file(&path);
+    let WorkerReply::FlashResult { warnings, .. } = reply else {
+        panic!("not a flash result: {reply:?}");
+    };
+    assert_eq!(warnings.len(), 4, "{warnings:?}");
+    for (line, start) in warnings.iter().zip([
+        "base_address 0x08004000 was not used",
+        "image bytes 0x08010000-0x0801000f go to DATA",
+        SECTOR_CAVEAT,
+        opi_protocol::RESET_HALT_FAILED_WARNING,
+    ]) {
+        assert!(line.starts_with(start), "{start}: {warnings:?}");
+    }
+}
+
+// An image without data is at no address, so no line can name one
+#[test]
+fn a_program_without_data_has_no_lowest_address() {
+    let path = temp_path("opi-probe-rs-worker-empty");
+    for (image, format) in [
+        (hex_of(&[]), ImageFormat::Hex),
+        (Vec::new(), ImageFormat::Raw),
+    ] {
+        std::fs::write(&path, image).unwrap();
+        let mut command = skipping_program(path.to_str().unwrap(), &[]);
+        if let WorkerCommand::FlashProgram {
+            format: asked,
+            base_address,
+            ..
+        } = &mut command
+        {
+            (*asked, *base_address) = (format, Some(0x0800_4000));
+        }
+        let reply = host_flashed(EITHER_ERASE, command);
+        let WorkerReply::FlashResult {
+            bytes_written,
+            lowest_address,
+            warnings,
+            ..
+        } = reply
+        else {
+            panic!("{format:?}: {reply:?}");
+        };
+        assert_eq!((bytes_written, lowest_address), (0, None), "{format:?}");
+        assert!(warnings.is_empty(), "{format:?}: {warnings:?}");
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
+// The lowest chunk is the answer in any order of the chunks
+#[test]
+fn the_lowest_address_does_not_depend_on_the_chunk_order() {
+    let chunks = [0x0800_4000..0x0800_4010, 0x0800_0100..0x0800_0110];
+    let mut reply = WorkerReply::erased(Vec::new());
+    crate::attached::attach_lowest_address(&mut reply, &chunks);
+    assert!(
+        matches!(
+            reply,
+            WorkerReply::FlashResult {
+                lowest_address: Some(0x0800_0100),
+                ..
+            }
+        ),
+        "{reply:?}"
+    );
 }

@@ -1896,6 +1896,7 @@ fn a_flash_result_says_whether_the_core_restarted() {
             outcome: FlashOutcome::Verified,
             restarted: true,
             rtt_control_block: Some(0x2000_0000),
+            lowest_address: Some(0x0800_0000),
             warnings: Vec::new(),
             reset_halted: false,
             verify_effect: None,

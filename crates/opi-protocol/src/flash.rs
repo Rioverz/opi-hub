@@ -203,6 +203,7 @@ pub struct FlashResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes_written: Option<u64>,
     /// Warning lines of a program outside boot flash,
+    /// of a base address the image does not use,
     /// of the sections a program skipped, of the sectors a range erase cleared,
     /// of the regions of a full erase, of a chip erase done by sector,
     /// of a failed reset halt after a program (last line)
@@ -253,6 +254,24 @@ pub const CHIP_ERASE_BY_SECTOR_WARNING: &str = "this target has no chip erase fo
 /// The debug engine's error follows it
 pub const RESET_HALT_FAILED_WARNING: &str = "the flash is written, but the reset halt after it failed, so the \
     core may be running (monitor reset halt stops it): ";
+
+/// Warning of a base address an elf or hex image does not use
+///
+///   lowest: lowest flash address of the image
+pub fn unused_base_warning(
+    format: ImageFormat,
+    base_address: Option<u64>,
+    lowest: u64,
+) -> Option<String> {
+    let base_address = base_address?;
+    match format {
+        ImageFormat::Raw => None,
+        ImageFormat::Elf | ImageFormat::Hex => Some(format!(
+            "base_address {base_address:#010x} was not used: an elf or hex image has \
+             its own addresses (lowest {lowest:#010x})"
+        )),
+    }
+}
 
 /// Warning lines for image bytes in NVM regions outside boot flash
 ///

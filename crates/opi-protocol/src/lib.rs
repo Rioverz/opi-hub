@@ -76,6 +76,7 @@ pub use flash::{
     FALLBACK_ERASE_WARNING, FlashEraseParams, FlashProgramParams, FlashProgressParams,
     FlashProgressStage, FlashResult, FlashVerifyParams, RESET_HALT_FAILED_WARNING,
     UserFileAcceptance, VERIFY_RAN_WARNING, VERIFY_SEQUENCE_WARNING, outside_boot_warnings,
+    unused_base_warning,
 };
 pub use hub::{
     ACCESS_KEY_FILE, AccessKeyRecord, CutFlash, CutProbe, DISCOVERY_FILE, DiscoveryRecord,
