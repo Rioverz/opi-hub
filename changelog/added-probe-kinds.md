@@ -1,1 +1,0 @@
-Black Magic Probe, XDS110, FTDI, WCH-Link, CH347 and TI ICDI probes are listed with their own `kind` (`blackmagic`, `xds110`, `ftdi`, `wlink`, `ch347`, `ti_icdi`) and capability word instead of `other`.

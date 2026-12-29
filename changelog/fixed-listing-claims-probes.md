@@ -1,2 +1,0 @@
-`probe.list` no longer opens CMSIS-DAP probes to see whether another program holds them, so two listings at once no longer make a free probe look busy. Attaching to a probe whose USB interface another program or a kernel driver has claimed answers `busy_device`.
-On Windows, an attach to a CMSIS-DAP probe that is not on the WinUSB driver now ends with how to put it there. `opi doctor` no longer says it, because a listing opens no probe.

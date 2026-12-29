@@ -1,2 +1,0 @@
-`flash.program` takes four new options: `preverify` skips the sectors that already hold the image, `skip_sections` leaves out ELF sections by name, `disable_double_buffering` is for probes that time out, and `reset: "halt"` leaves the core halted at the reset vector. A named section that shares a load segment with one you did not name is still written, and the result's warnings say so.
-`flash.erase` can erase only the sectors an address range touches (`start` and `end`).
