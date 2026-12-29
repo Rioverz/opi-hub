@@ -1455,11 +1455,11 @@ fn only_losses_and_uncertain_outcomes_recover_the_session() {
         ),
         (
             typed(WorkerErrorCode::ProbeFailed, false),
-            Some(HubLoss::TargetLost),
+            Some(HubLoss::ProbeFailed),
         ),
         (
             typed(WorkerErrorCode::ProbeDisconnected, false),
-            Some(HubLoss::TargetLost),
+            Some(HubLoss::ProbeDisconnected),
         ),
         (typed(WorkerErrorCode::CoreNotHalted, false), None),
         (typed(WorkerErrorCode::AccessFault, false), None),
@@ -1470,7 +1470,7 @@ fn only_losses_and_uncertain_outcomes_recover_the_session() {
         ),
         (
             write_fault(WorkerErrorCode::ProbeDisconnected, false),
-            Some(HubLoss::TargetLost),
+            Some(HubLoss::ProbeDisconnected),
         ),
         (write_fault(WorkerErrorCode::AccessFault, false), None),
         (
@@ -1852,6 +1852,7 @@ fn only_the_owner_holds_and_releases_the_lease() {
 fn every_loss_cause_emits_its_recovery_events() {
     for cause in [
         HubLoss::ProbeDisconnected,
+        HubLoss::ProbeFailed,
         HubLoss::TargetLost,
         HubLoss::WorkerCrashed,
         HubLoss::OperationTimedOut,
@@ -2610,24 +2611,27 @@ fn execution_now(hub: &SessionHub<ScriptedWorker>, session: SessionId) -> CoreEx
         .execution
 }
 
+// Reason of each code that loses the link, target state known
+fn known_loss(code: WorkerErrorCode) -> Option<HubLoss> {
+    match code {
+        WorkerErrorCode::TargetLost => Some(HubLoss::TargetLost),
+        WorkerErrorCode::ProbeFailed => Some(HubLoss::ProbeFailed),
+        WorkerErrorCode::ProbeDisconnected => Some(HubLoss::ProbeDisconnected),
+        _ => None,
+    }
+}
+
 // Write fault is loss exactly when same typed failure is, any numbers
-// Uncertain always recovers, known loss codes are the three listed
+// Uncertain always recovers, known loss codes are those of known_loss
 #[test]
 fn a_write_fault_is_a_loss_exactly_when_the_same_typed_failure_is() {
-    let losses = [
-        WorkerErrorCode::TargetLost,
-        WorkerErrorCode::ProbeFailed,
-        WorkerErrorCode::ProbeDisconnected,
-    ];
     for code in WorkerErrorCode::ALL {
         for target_state_uncertain in [TargetStateKnowledge::Known, TargetStateKnowledge::Uncertain]
         {
             let expected = if target_state_uncertain.is_uncertain() {
                 Some(HubLoss::OutcomeUncertain)
-            } else if losses.contains(&code) {
-                Some(HubLoss::TargetLost)
             } else {
-                None
+                known_loss(code)
             };
             let typed = WorkerError::Typed {
                 code,
@@ -2663,11 +2667,6 @@ fn a_write_fault_is_a_loss_exactly_when_the_same_typed_failure_is() {
 // Expected answers are literals, not read from the table
 #[test]
 fn every_code_and_knowledge_keeps_todays_disposition_reason_and_rtt_drop() {
-    let losses = [
-        WorkerErrorCode::TargetLost,
-        WorkerErrorCode::ProbeFailed,
-        WorkerErrorCode::ProbeDisconnected,
-    ];
     let rtt_gone = [
         WorkerErrorCode::RttNotAttached,
         WorkerErrorCode::RttCorrupted,
@@ -2675,11 +2674,11 @@ fn every_code_and_knowledge_keeps_todays_disposition_reason_and_rtt_drop() {
     for code in WorkerErrorCode::ALL {
         for knowledge in [TargetStateKnowledge::Known, TargetStateKnowledge::Uncertain] {
             let label = format!("{code:?} {knowledge:?}");
-            let (want_disposition, want_reason) = if losses.contains(&code) {
+            let (want_disposition, want_reason) = if let Some(known) = known_loss(code) {
                 let reason = if knowledge.is_uncertain() {
                     HubLoss::OutcomeUncertain
                 } else {
-                    HubLoss::TargetLost
+                    known
                 };
                 (Disposition::LinkLoss, Some(reason))
             } else if knowledge.is_uncertain() {

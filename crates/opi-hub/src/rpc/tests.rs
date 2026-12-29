@@ -12962,6 +12962,49 @@ fn an_uncertain_failure_is_one_whose_data_says_the_target_state_is_unknown() {
     }
 }
 
+// Recovery event names the code the worker sent, uncertain state wins
+#[test]
+fn a_rebuild_event_names_the_code_the_worker_failed_with() {
+    use opi_protocol::TargetStateKnowledge::{Known, Uncertain};
+    for (code, knowledge, reason) in [
+        (WorkerErrorCode::ProbeFailed, Known, "probe_failed"),
+        (
+            WorkerErrorCode::ProbeDisconnected,
+            Known,
+            "probe_disconnected",
+        ),
+        (WorkerErrorCode::TargetLost, Known, "target_lost"),
+        (WorkerErrorCode::ProbeFailed, Uncertain, "outcome_uncertain"),
+    ] {
+        let (state, workers) = scripted_state();
+        let owner = ConnectionCredential::issue();
+        let session = scripted_attach(&state, &owner);
+        let watcher = ConnectionCredential::issue();
+        let (_, mut subscription) = state.lock().hub.subscribe(&watcher);
+        workers.script().set_status(Err(crate::WorkerError::Typed {
+            code,
+            message: "scripted".into(),
+            target_state_uncertain: knowledge,
+            flash_unchanged: false,
+            verify_effect: None,
+        }));
+        call_as(
+            &state,
+            &owner,
+            &mut Negotiation::Accepted,
+            "session.status",
+            Some(json!({"session_id": session})),
+        );
+        let events = state.lock().hub.poll(&mut subscription).unwrap();
+        let sent = events
+            .iter()
+            .map(|event| serde_json::to_value(notification(event)).unwrap())
+            .find(|sent| sent["method"] == "session.target_recovered")
+            .unwrap_or_else(|| panic!("{code:?} {knowledge:?}: {events:?}"));
+        assert_eq!(sent["params"]["reason"], reason, "{knowledge:?}: {sent}");
+    }
+}
+
 // Mark clear goes out as state change of same params, mark absent
 #[test]
 fn a_flash_mark_clear_reaches_the_wire_as_a_state_change() {
@@ -16627,7 +16670,7 @@ fn invalid_params_data() -> Value {
 // Contract word of a worker code class
 fn class_word(class: crate::sessions::CodeClass) -> &'static str {
     match class {
-        crate::sessions::CodeClass::Loss => "loss",
+        crate::sessions::CodeClass::Loss(_) => "loss",
         crate::sessions::CodeClass::RttGone => "rtt_gone",
         crate::sessions::CodeClass::Unavailable => "unavailable",
         crate::sessions::CodeClass::Refusal => "refusal",
