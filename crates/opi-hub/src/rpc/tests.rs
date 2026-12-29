@@ -9855,6 +9855,32 @@ fn a_staged_image_whose_file_is_already_gone_logs_the_failed_delete_with_its_pat
     assert_eq!(lines.len(), 1, "{shown}\n{logged}");
 }
 
+// Upload file already gone at drop: failed delete logged with its path
+#[test]
+fn an_upload_whose_file_is_already_gone_logs_the_failed_delete_with_its_path() {
+    let log = installed_hub_log();
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = upload::Uploads::default();
+    let connection = ConnectionCredential::issue().connection_id();
+    let Ok(id) = uploads.create(dir.path(), connection) else {
+        panic!("no upload made");
+    };
+    let Ok(upload) = uploads.get(connection, id) else {
+        panic!("the upload is gone");
+    };
+    let (path, _) = upload.snapshot();
+    drop(upload);
+    std::fs::remove_file(&path).unwrap();
+    assert!(uploads.discard(connection, id).is_ok());
+    let logged = std::fs::read_to_string(log).unwrap();
+    let shown = format!("{path:?}");
+    let lines: Vec<_> = logged
+        .lines()
+        .filter(|line| line.contains("upload file not deleted") && line.contains(&shown))
+        .collect();
+    assert_eq!(lines.len(), 1, "{shown}\n{logged}");
+}
+
 // Positional vtref params refused before any voltage read
 #[test]
 fn probe_vtref_with_positional_params_is_refused_and_starts_no_read() {

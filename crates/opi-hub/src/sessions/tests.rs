@@ -16968,6 +16968,73 @@ fn a_reset_seen_after_a_flash_that_left_the_core_alone_clears_the_exit() {
     }
 }
 
+// A program, a verify that ran the flash algorithm or an erase that could
+// not keep the core resets the core itself: a reset its status read sees
+// is that one, so no breakpoint is set again and the target epoch stays
+#[test]
+fn a_reset_seen_after_a_flash_that_ran_is_its_own_and_sets_nothing_again() {
+    let ran: FlashEnding = |script| {
+        script.set_program_reply(WorkerReply::FlashResult {
+            bytes_written: 0,
+            outcome: opi_protocol::FlashOutcome::Verified,
+            restarted: false,
+            rtt_control_block: None,
+            lowest_address: None,
+            warnings: vec![opi_protocol::VERIFY_RAN_WARNING.to_owned()],
+            verify_effect: Some(opi_protocol::VerifyEffect::Algorithm),
+            reset_halted: false,
+        });
+    };
+    // Known on purpose: the worker says uncertain here, which rebuilds the session before this status is read
+    let ran_and_failed: FlashEnding = |script| {
+        script.set_verify_error(Some(WorkerError::Typed {
+            code: WorkerErrorCode::FlashFailed,
+            message: "verify failed".into(),
+            target_state_uncertain: TargetStateKnowledge::Known,
+            flash_unchanged: false,
+            verify_effect: Some(opi_protocol::VerifyEffect::Algorithm),
+        }));
+    };
+    let rows: [(Method, WorkerCommand, FlashEnding); 4] = [
+        (Method::FlashProgram, program_command(), |script| {
+            script.set_program_reply(flash_result(true, &[]));
+        }),
+        (Method::FlashErase, main_erase(), |script| {
+            let warning = opi_protocol::FALLBACK_ERASE_WARNING.to_owned();
+            script.set_erase_reply(WorkerReply::erased(vec![warning]));
+        }),
+        (Method::FlashVerify, verify_command(), ran),
+        (Method::FlashVerify, verify_command(), ran_and_failed),
+    ];
+    for (index, (method, command, ending)) in rows.into_iter().enumerate() {
+        let row = format!("row {index}: {method:?} {command:?}");
+        let mut hub = test_hub(vec![probe("a", Some("A"))]);
+        let owner = ConnectionCredential::issue();
+        let session = session_on_an_exit(&mut hub, &owner);
+        let set = breakpoint_set(0x0800_0100);
+        let method_set = Method::DebugSetBreakpoint;
+        test_driver::execute_command(&mut hub, session, &owner, method_set, set.clone()).unwrap();
+        let (generation, epoch) = epochs(&hub, session);
+        let script = Arc::clone(hub.workers.script());
+        ending(&script);
+        script.set_status(Ok(reset_reply(WorkerRunState::Halted)));
+        let token =
+            (method == Method::FlashErase).then(|| erase_token("STM32F072RB", FlashRegion::Main));
+        let _ = test_driver::execute_authorized(
+            &mut hub,
+            session,
+            &owner,
+            method,
+            command.clone(),
+            token.as_ref(),
+        );
+        assert!(script.commands().contains(&command), "{row}: not sent");
+        let sets_sent = script.commands().iter().filter(|c| **c == set).count();
+        assert_eq!(sets_sent, 1, "{row}");
+        assert_eq!(epochs(&hub, session), (generation, epoch), "{row}");
+    }
+}
+
 // The breakpoint set again after such a reset is lost with its worker
 // or refused: a rebuild or a set without it, and no old exit in both
 #[test]
@@ -18937,6 +19004,36 @@ fn flashed_from_a_user_halt(method: Method, answer: FlashAnswer) -> (CoreExecuti
         execution_now(&hub, session),
         hub.runtime(session).unwrap().not_run_since_reset,
     )
+}
+
+// After a reset a poll saw, the firmware may have run; a verify that only
+// read keeps the core at that reset and does not say it has not run since
+#[test]
+fn a_verify_that_kept_the_core_after_a_reset_a_poll_saw_does_not_say_it_has_not_run() {
+    let at_reset = CoreExecution::Halted {
+        stop_reason: StopReason::Reset,
+    };
+    let mut hub = test_hub(vec![probe("a", Some("A"))]);
+    let owner = ConnectionCredential::issue();
+    let session = semihosting_session(&mut hub, &owner);
+    let script = Arc::clone(hub.workers.script());
+    script.set_status(Ok(reset_reply(WorkerRunState::Halted)));
+    poll_once(&mut hub, session);
+    assert_eq!(execution_now(&hub, session), at_reset);
+    assert!(!hub.runtime(session).unwrap().not_run_since_reset);
+    script.set_status(Ok(halted_with(StopReason::Breakpoint, None)));
+    let verify = verify_command();
+    test_driver::execute_command(
+        &mut hub,
+        session,
+        &owner,
+        Method::FlashVerify,
+        verify.clone(),
+    )
+    .unwrap();
+    assert!(script.commands().contains(&verify));
+    assert_eq!(execution_now(&hub, session), at_reset);
+    assert!(!hub.runtime(session).unwrap().not_run_since_reset);
 }
 
 // Flash result whose reset-halt fact is `reset_halted`
