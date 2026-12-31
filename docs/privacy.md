@@ -1,7 +1,7 @@
 # What OPI sends, listens on and keeps
 
 This page covers the Linux install of opi-hub, opi-cli and opi-mcp at this release. It says what the
-code does. It makes no promise about later versions.
+code does. It makes no promise about later versions. On Windows the folders differ; this page names them too.
 
 ## What OPI sends
 
@@ -29,6 +29,8 @@ The hub's state folder is `$XDG_STATE_HOME/opi-hub`, or `~/.local/state/opi-hub`
 Its run folder is `$XDG_RUNTIME_DIR/opi-hub`, or `run` inside the state folder. With `--data-dir`, the state
 files and the run files both sit in the folder you give. Logs go in `logs` inside the state folder.
 
+On Windows the state folder and the run folder are both `%LOCALAPPDATA%\OPI\Hub`.
+
 | File | Folder | What it holds | Probe serial |
 | --- | --- | --- | --- |
 | `hub.log`, `hub.log.1` | logs | the hub's lines and its workers' error output, with the probe selector | yes |
@@ -47,7 +49,7 @@ files and the run files both sit in the folder you give. Logs go in `logs` insid
 | `hub.crt` | run | the hub's certificate | no |
 | `client-pins.json` | the default state folder, also with `--data-dir` | the hub keys opi-cli and opi-mcp trust | no |
 | `endpoint.json` | run | the hub's address | no |
-| `opi/targets` | `$XDG_DATA_HOME`, else `~/.local/share` | target files you add | no |
+| `opi/targets` | `$XDG_DATA_HOME`, else `~/.local/share`; on Windows `%LOCALAPPDATA%` | target files you add | no |
 
 How large the logs may grow is in [Session files and logs](session-files.md). `hub-output.log` has no size limit:
 opi-cli adds to it at each hub start.
@@ -71,4 +73,5 @@ folder itself, so do not attach that folder or an archive of it either.
 ## How to delete it all
 
 Follow the uninstall steps on the install page. Then remove the state folder, `~/.local/share/opi/` and the run
-folder, or the folder you gave with `--data-dir`.
+folder, or the folder you gave with `--data-dir`. On Windows remove `%LOCALAPPDATA%\OPI`, and the folder you gave
+with `--data-dir`. Target files in a folder you gave with `--user-target-dir` stay until you delete them.

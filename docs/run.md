@@ -26,12 +26,28 @@ A stop waits for a flash to pass its safe point. SIGKILL, a container stop after
 | `--port <n>` | `OPI_HUB_PORT` | Listen on this port. Conflicts with `--listen`. |
 | `--listen <addr:port>` | `OPI_HUB_LISTEN` | Listen on this loopback address and port. |
 | `--data-dir <path>` | `OPI_HUB_DATA_DIR` | The hub's data folder (its state folder). |
-| `--user-target-dir <path>` | `OPI_HUB_USER_TARGET_DIR` | Folder of user target files. |
+| `--user-target-dir <path>` | `OPI_HUB_USER_TARGET_DIR` | Folder of user target files, see [Your own target files](#your-own-target-files). |
 | `--allow-origin <origin>` | | Allow a browser origin. Repeatable. |
 | `--log-values` | | Session files keep memory and register values. |
 | `--allow-unattended-takeover` | | A client may take a session with no person asking, as `opi control force --yes` does. |
 
 With no port or address, the hub takes the first free port of 8391 to 8399. An empty `OPI_HUB_PORT`, `OPI_HUB_LISTEN` or `OPI_HUB_DATA_DIR` counts as unset.
+
+## Your own target files
+
+If your chip is missing or only partly supported, you can describe it in a target file: a YAML file in probe-rs's format. probe-rs's [target-gen](https://github.com/probe-rs/probe-rs/tree/v0.32.0/target-gen) makes one from the chip maker's CMSIS-Pack.
+
+1. Put the file in the folder below. OPI does not create the folder; make it yourself.
+   - Windows: `%LOCALAPPDATA%\OPI\targets`
+   - Linux: `~/.local/share/opi/targets` (`$XDG_DATA_HOME/opi/targets` if that is set)
+   - or the folder you give, as an absolute path, with `--user-target-dir` or `OPI_HUB_USER_TARGET_DIR`
+2. Restart the hub: `opi hub stop`, then `opi hub start`. It reads the folder only when it starts.
+3. Run `opi target search <chip>`. The PROVENANCE column shows `user` for a new chip and `opi_correction` for a corrected one. If it does not, the file was skipped: `hub.log`, in `logs` in the [data folder](#the-data-folder), says why.
+4. Attach with `opi session attach --target <chip>`.
+
+- The file name must end in `.yaml`, not `.yml`. Folders inside the folder are not read.
+- To correct a chip that OPI already lists, give your file the `name` of its family, as `opi target search` shows it. Chips and flash algorithms you leave out stay as they are.
+- For a chip OPI does not list, use a family `name` of your own. A file with a new family name that holds a chip of a built-in family is skipped.
 
 ## The data folder
 
