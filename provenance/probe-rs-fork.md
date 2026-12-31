@@ -16,7 +16,7 @@ are removed.
 | upstream commit | `c4171da1021f144ff385643a7b9e30ec452f31b4` (upstream `master`, an exact upstream master commit) |
 | OPI fork repo (production) | `https://github.com/Rioverz/opi-engine` |
 | OPI fork branch | `opi/main` |
-| OPI fork revision | `b00ab758864110406623724fcd65da6165274b09` |
+| OPI fork revision | `6bea7af8a09dd3a58d9c54cc91528654dae63df3` |
 | legacy vendored core (input) | `<legacy>/vendor/probe-rs-0.32.0-opi` in a local copy of the legacy OPI workspace (`.cargo_vcs_info` sha1 `48f5e4d5…`; historical input only, not the production fork) |
 
 The `origin` remote is OPI's own production fork; `upstream` names the
@@ -31,11 +31,12 @@ fork's default branch, and changes reach it by pull request and merge commit.
 
 The synchronized OPI probe-rs fork is published at
 `https://github.com/Rioverz/opi-engine`, on the fork branch named above,
-revision `b00ab7588…`, with the local and remote branch tips synchronized. It
+revision `6bea7af8a…`, with the local and remote branch tips synchronized. It
 carries the OPI patch stack on top of the pinned upstream base `c4171da10…`,
 an exact upstream master commit (the workspace version there is still 0.32.0);
-the tip is the merge commit of the last two commits. Before that merge the same
-branch, then named `opi/master-c4171da1021f`, was at `87de16f80…`. The previous
+the tip is the merge commit of row 40. Before it the branch was at
+`b00ab7588…`, the merge commit of rows 37 and 38, and before that merge,
+then named `opi/master-c4171da1021f`, at `87de16f80…`. The previous
 publication was branch `opi/master-27677f28349a` at `87e9f9a81…` (now the tag
 `v0.11.0-opi.pre.1`) on the master
 commit `27677f283…`, before it branch `opi/main` at `3c74ae57b…` (now the tag
@@ -49,9 +50,9 @@ pinned — it is not upgraded or rebased without a separate rebaseline decision.
 
 ### Downstream commit stack
 
-The fork adds exactly thirty-nine commits on top of the upstream base, in
-`git rev-list --reverse` order: thirty-eight OPI commits and the merge commit
-that took the last two:
+The fork adds exactly forty-one commits on top of the upstream base, in
+`git rev-list --reverse` order: thirty-nine OPI commits and the merge commits
+of rows 39 and 41:
 
 | Order | Commit | Patch ids | Upstream equivalent | Change |
 | --- | --- | --- | --- | --- |
@@ -94,16 +95,40 @@ that took the last two:
 | 36 | `87de16f8076a312f21c0f42f24f78e657d26663c` | OPI-ELF-SEGMENT-64BIT-ADDRESS | — | an ELF segment keeps its full 64-bit address, and a chunk past the end of the address space is refused |
 | 37 | `e2ac5423879a2cc966a85bde88b027ffcd93cc4c` | OPI-STM32G47X-256K-ALGORITHM | — | the `stm32g47x-8x_256` flash algorithm, which no variant uses since row 22, is removed |
 | 38 | `4fdfd8e558e5ce263ec1bdf54cb5a624e8c59187` | OPI-FLASH-TARGET-EFFECTS | — | a test counter in the `loader.rs` shared RAM tests is renamed `erase_all_calls`; test only |
-| 39 | `b00ab758864110406623724fcd65da6165274b09` | OPI-STM32G47X-256K-ALGORITHM, OPI-FLASH-TARGET-EFFECTS | — | the merge commit of rows 37 and 38 into `opi/main` (fork tip) |
+| 39 | `b00ab758864110406623724fcd65da6165274b09` | OPI-STM32G47X-256K-ALGORITHM, OPI-FLASH-TARGET-EFFECTS | — | the merge commit of rows 37 and 38 into `opi/main` |
+| 40 | `12dffc9354374ca79382f54e24e0728e8ada54e0` | OPI-DETACH-KEEP-TRCENA | `d33c90597e9295eab2ac39d27a173a1208d5abdb` | when a core is released, the Cortex-M core stop clears only the vector catch bits in DEMCR and keeps TRCENA |
+| 41 | `6bea7af8a09dd3a58d9c54cc91528654dae63df3` | OPI-DETACH-KEEP-TRCENA | — | the merge commit of row 40 into `opi/main` (fork tip) |
 
 The table is read by `tools/probe_rs_update.py`: full SHAs only, and every patch
 id must have its section under "Patch inventory". An upstream equivalent is an
 upstream commit carrying the same change; when the update target contains it,
 the updater skips that row as already upstream.
 
-`c4171da10…` is an ancestor of the fork tip `b00ab7588…`. The root
+`c4171da10…` is an ancestor of the fork tip `6bea7af8a…`. The root
 `Cargo.toml` pins the fork revision; no per-target hashes are kept (removed
 2026-12-01).
+
+### Merge of the detach fix that keeps TRCENA (2026-12-31)
+
+`opi/main` took one commit by pull request and merge commit `6bea7af8a…`,
+whose parents are `b00ab7588…` and `12dffc935…`. Row 40 is the core stop
+part of upstream PR 5013, `d33c90597…`. When a session ended, the core stop
+wrote 0 to DEMCR, which also cleared TRCENA, so firmware that waits on its
+own DWT cycle counter hung after a detach or a hub stop. It now clears only
+the vector catch bits. The tracing part of PR 5013 is left out, since opi-hub
+starts no tracing. Its NXP and Microchip sequence changes are left out too: in
+this tree the MCX, i.MX RT5xxS, RT6xxS, RT7xx and RW61x reset sequences and
+the MEC172x core start set TRCENA themselves, and since the session end no longer clears
+it, TRCENA can now stay on after the session on those chips. Upstream turns
+TRCENA off again after those resets if it was off before and the halt came
+from the DWT, and drops the MEC172x write. The rest of
+PR 5013 comes with the next base move. Attach turns
+TRCENA on for core 0 when it is Armv6-M or Armv7-M, to clear old watchpoints,
+and it now stays on after the session; the watchpoint comparators are still
+turned off before the core is released. opi-hub also turns TRCENA on after it
+sees a reset it did not ask for, on any Cortex-M core (`restore_after_reset`),
+and that stays on too. A base move that contains
+`d33c90597…` skips row 40 as already upstream.
 
 ### Merge of the G4 algorithm removal and a test rename (2026-12-28)
 
@@ -420,7 +445,7 @@ No other core file differs for this change; it is additive and defaults to
 | Field | Value |
 | --- | --- |
 | Fork commit | `82347daa…` |
-| Purpose | `Core` sets and clears word-sized hardware data watchpoints (read, write or access on one aligned word) through the DWT comparators on ARMv7-M cores (Cortex-M3, M4, M7); a dropped session clears every comparator in use, trace ones included. A watchpoint count read or set sets DEMCR.TRCENA and leaves it set until the session detaches; a set through `Core` reads DEMCR in the listing and again before the comparator write; clearing all disables every comparator with no listing and one flush. |
+| Purpose | `Core` sets and clears word-sized hardware data watchpoints (read, write or access on one aligned word) through the DWT comparators on ARMv7-M cores (Cortex-M3, M4, M7); a dropped session clears every comparator in use, trace ones included. A watchpoint count read or set sets DEMCR.TRCENA and leaves it set, also after the session (see OPI-DETACH-KEEP-TRCENA); a set through `Core` reads DEMCR in the listing and again before the comparator write; clearing all disables every comparator with no listing and one flush. |
 | Files | `probe-rs/src/core.rs`, `probe-rs/src/architecture/arm/core/{armv7m.rs, armv6m.rs, dwt_watchpoint.rs, mod.rs}`, `probe-rs/src/architecture/arm/component/mod.rs` and `changelog/added-armv6m-armv7m-hw-watchpoints.md` |
 | Tests | the twelve `armv7m` unit tests: `watchpoint_count_is_numcomp_with_trcena_set`, `watchpoint_count_sets_trcena_first_when_clear`, `watchpoint_set_writes_function_0_comp_mask_then_the_access_code`, `watchpoint_clear_writes_function_0`, `watchpoint_unit_is_in_use_by_function_bits_3_to_0`, `watchpoint_unaligned_is_refused_before_any_register_access`, `watchpoint_all_four_units_in_use_are_reported`, `watchpoint_fifth_address_through_core_has_no_free_unit`, `watchpoint_on_a_watched_address_through_core_reuses_its_unit`, `watchpoint_set_through_core_with_trcena_clear_enables_the_dwt`, `watchpoint_clear_all_through_core_disables_every_unit_unread`, `core_forwards_the_set_and_the_clear_all`; the four `armv6m` ones above run the shared DWT code |
 | Register values | FUNCTION 0b0101 (read), 0b0110 (write), 0b0111 (access), MASK 2, DATAVSIZE zero, TRCENA: ARMv7-M Architecture Reference Manual (DDI 0403E.e) C1.8.1 Table C1-14, C1.8.16, C1.8.17, C1.6.5; no DWT unlock from the DAP (D1.1); read on a Cortex-M7 target |
@@ -836,6 +861,19 @@ No other core file differs for this change; it is additive and defaults to
 | Upstream issue/PR | none |
 | Removal condition | remove when the production base keeps 64-bit segment addresses |
 | Kind | probe-rs bug (found by OPI): a segment above 4 GiB could be written to low flash |
+| opi-hub workaround avoided | none |
+
+### OPI-DETACH-KEEP-TRCENA — a core release keeps TRCENA in DEMCR
+
+| Field | Value |
+| --- | --- |
+| Fork commit | `12dffc93…` |
+| Purpose | When a session ended, the Cortex-M core stop wrote 0 to DEMCR. That also cleared TRCENA, so firmware that turned on the DWT cycle counter itself waited on a stopped counter until the next reset. The core stop now clears only the vector catch bits, and only when one is set. |
+| Files | `probe-rs/src/architecture/arm/sequences.rs`, `probe-rs/src/architecture/arm/core/cortex_m.rs`, `probe-rs/src/architecture/arm/core/dwt_watchpoint.rs`, `changelog/fixed-cortex-m-trace-enable-on-detach.md` |
+| Tests | unit test in `cortex_m.rs`, upstream's: `debug_core_stop_clears_only_the_vector_catches_in_demcr` |
+| Upstream issue/PR | probe-rs PR 5013, commit `d33c90597e9295eab2ac39d27a173a1208d5abdb`; only its core stop part is taken |
+| Removal condition | remove when the production base contains `d33c90597…` |
+| Kind | probe-rs bug, fixed upstream: a detach stopped the firmware's cycle counter |
 | opi-hub workaround avoided | none |
 
 ## Patch history

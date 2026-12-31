@@ -43,6 +43,7 @@ Entries are written as fragments in `changelog/` and merged here at each release
 
 ### Fixed
 
+- Detaching from a Cortex-M chip or stopping the hub no longer stops the chip's DWT cycle counter, as 0.10.0 did; firmware that waits on it keeps running, and the chip's trace unit can now stay on after the session.
 - A hardware breakpoint on a semihosting call other than an exit now stops the program there before the call is answered, reason `breakpoint`; the next run or step answers it once and goes on.
 - ELF files for Cortex-A, Cortex-R and AArch64 cores are no longer refused on a target that has such a core, and there a big-endian ELF is accepted too. An ELF segment above 4 GiB keeps its true address, where before it could be written 4 GiB lower or further; it is refused when it lies in no memory region of the target. A segment that runs past the end of the address space is refused. Of the built-in chips with such a core only the Zynq-7000 has a flash algorithm; others need a target file. On an Armv8-A core a flash algorithm that does not halt by itself must run in Thumb state.
 - A detach now resumes a core that stopped while the breakpoints and watchpoints were cleared, for example on a watchpoint hit, and no longer reports it halted.
