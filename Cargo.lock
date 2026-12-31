@@ -1606,7 +1606,7 @@ dependencies = [
 [[package]]
 name = "probe-rs"
 version = "0.32.0"
-source = "git+https://github.com/Rioverz/opi-engine?rev=b00ab758864110406623724fcd65da6165274b09#b00ab758864110406623724fcd65da6165274b09"
+source = "git+https://github.com/Rioverz/opi-engine?rev=6bea7af8a09dd3a58d9c54cc91528654dae63df3#6bea7af8a09dd3a58d9c54cc91528654dae63df3"
 dependencies = [
  "anyhow",
  "bitfield",
@@ -1641,7 +1641,7 @@ dependencies = [
 [[package]]
 name = "probe-rs-debug"
 version = "0.32.0"
-source = "git+https://github.com/Rioverz/opi-engine?rev=b00ab758864110406623724fcd65da6165274b09#b00ab758864110406623724fcd65da6165274b09"
+source = "git+https://github.com/Rioverz/opi-engine?rev=6bea7af8a09dd3a58d9c54cc91528654dae63df3#6bea7af8a09dd3a58d9c54cc91528654dae63df3"
 dependencies = [
  "addr2line",
  "bitfield",
@@ -1660,7 +1660,7 @@ dependencies = [
 [[package]]
 name = "probe-rs-gdb"
 version = "0.32.0"
-source = "git+https://github.com/Rioverz/opi-engine?rev=b00ab758864110406623724fcd65da6165274b09#b00ab758864110406623724fcd65da6165274b09"
+source = "git+https://github.com/Rioverz/opi-engine?rev=6bea7af8a09dd3a58d9c54cc91528654dae63df3#6bea7af8a09dd3a58d9c54cc91528654dae63df3"
 dependencies = [
  "probe-rs",
 ]
@@ -1668,7 +1668,7 @@ dependencies = [
 [[package]]
 name = "probe-rs-target"
 version = "0.32.0"
-source = "git+https://github.com/Rioverz/opi-engine?rev=b00ab758864110406623724fcd65da6165274b09#b00ab758864110406623724fcd65da6165274b09"
+source = "git+https://github.com/Rioverz/opi-engine?rev=6bea7af8a09dd3a58d9c54cc91528654dae63df3#6bea7af8a09dd3a58d9c54cc91528654dae63df3"
 dependencies = [
  "base64 0.23.1",
  "indexmap",

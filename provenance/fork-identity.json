@@ -3,7 +3,7 @@
   "base_is_ancestor_of_fork": true,
   "behind": 0,
   "branch": "opi/main",
-  "captured_at_utc": "2026-12-28T12:33:48Z",
+  "captured_at_utc": "2026-12-31T16:14:38Z",
   "command_results": [
     {
       "command": "git rev-parse --is-inside-work-tree",
@@ -32,8 +32,8 @@
     {
       "command": "git rev-parse HEAD",
       "exit_code": 0,
-      "result": "b00ab758864110406623724fcd65da6165274b09",
-      "stdout_sha256": "257c44ea8916e9d9bcc60d1a51aa42194d91e3429b75030ce8bfcec7c1d99393"
+      "result": "6bea7af8a09dd3a58d9c54cc91528654dae63df3",
+      "stdout_sha256": "1b953c9911288290fb508c006a9f439f5aee682f2ca451741c3fde2a2732f774"
     },
     {
       "command": "git --no-optional-locks status --porcelain",
@@ -44,8 +44,8 @@
     {
       "command": "git rev-parse --verify origin/opi/main^{commit}",
       "exit_code": 0,
-      "result": "b00ab758864110406623724fcd65da6165274b09",
-      "stdout_sha256": "257c44ea8916e9d9bcc60d1a51aa42194d91e3429b75030ce8bfcec7c1d99393"
+      "result": "6bea7af8a09dd3a58d9c54cc91528654dae63df3",
+      "stdout_sha256": "1b953c9911288290fb508c006a9f439f5aee682f2ca451741c3fde2a2732f774"
     },
     {
       "command": "git rev-list --left-right --count origin/opi/main...HEAD",
@@ -68,8 +68,8 @@
     {
       "command": "git rev-list --reverse c4171da1021f144ff385643a7b9e30ec452f31b4..HEAD",
       "exit_code": 0,
-      "result": "f8e26175a96652831c20b9cbdc2c319e373e7047\nbda9fca144cef48bb99bf5b91bbf4e410dcd5914\nf06dc8f76936fe70b271be05993225e7c01d2f49\n82347daaca566948506a895179b018eb1cc96106\n69e8f78bb5d8b5f63fee48c9c674cd216fd8755e\n27bfcc5d968b09e5089160d8f5274fa9d03b51a2\n0c52bf509788b4cfbc24313f4a9cb19cd01d0687\n32296e7620f1207ae32491ec843a77deda9fb39e\n008ef8be7baffd53d4db4394f9e43f81f6d18103\n93c921f9b7372939aea3242968a678e75c1c9012\n13fc7bbb9388f8cfc078156c61e9262e4f56834a\n9da327afc11aa8cc43c949dc3d06c9ac02dfc8aa\n4e8289a2d2e0e6a086bd6ba730751584b2513d06\na93ccc43984b5e62330466f6da8740e2846865cd\n05ea3b4e41abd3beee9c7e4ad2bfa53636d922a4\n827c3f99f031bdd2c2b563ecabbfb903c3ec4eca\nadd633cb8103ba735b7da8f0c61fd481a46bdb74\n8966d393e8c8effb322ee3e792c87f10a782299f\n9d5c408bc5fd87db6c4945307d2617aba3eddeae\n5d29b62b11e27830b161f971d1bd24941c71bfd9\n03fd028b07c4e9daf0f1e6ec2adede6247a6fd03\nd2aa459dccf9957090ba7efb798c4f152adba86f\n94940a63efda556f220ce7e7bdb39b096aac6391\nf7b4a092d643b0494bd9589a76b87a7c6a235798\n79698ce09c0125582618bab3ced8cc55858194c0\n46fd95839212d52e31412e6390c447bcbe91af41\nb557198c86f69b7e83077751535eac4b0a0ad2db\n43cbbfd219492a095ae9cee7cf85da4444bdb343\n1825d5a4abdfa443a5d235fd8496d52efc76ba28\n1f4bef23ddbb63ffd442d3e7591cc3e6556b7981\n66919c5990cfcb74bde0abd42c05b44762ef1ef8\n20c2e6e18e0c29073381eac146301c98bd17c824\na9fa792e4843ebd8f7aa9d8abca3d5b61ef967dd\n433381743718225b0a54d203e20697eff700b032\n11237df39f20a86ad8ddfde397165e0a8a8a5830\n87de16f8076a312f21c0f42f24f78e657d26663c\ne2ac5423879a2cc966a85bde88b027ffcd93cc4c\n4fdfd8e558e5ce263ec1bdf54cb5a624e8c59187\nb00ab758864110406623724fcd65da6165274b09",
-      "stdout_sha256": "efcae922054f81bec74dab7aab761f7672606ee9bb7fc88ddbc234a232330207"
+      "result": "f8e26175a96652831c20b9cbdc2c319e373e7047\nbda9fca144cef48bb99bf5b91bbf4e410dcd5914\nf06dc8f76936fe70b271be05993225e7c01d2f49\n82347daaca566948506a895179b018eb1cc96106\n69e8f78bb5d8b5f63fee48c9c674cd216fd8755e\n27bfcc5d968b09e5089160d8f5274fa9d03b51a2\n0c52bf509788b4cfbc24313f4a9cb19cd01d0687\n32296e7620f1207ae32491ec843a77deda9fb39e\n008ef8be7baffd53d4db4394f9e43f81f6d18103\n93c921f9b7372939aea3242968a678e75c1c9012\n13fc7bbb9388f8cfc078156c61e9262e4f56834a\n9da327afc11aa8cc43c949dc3d06c9ac02dfc8aa\n4e8289a2d2e0e6a086bd6ba730751584b2513d06\na93ccc43984b5e62330466f6da8740e2846865cd\n05ea3b4e41abd3beee9c7e4ad2bfa53636d922a4\n827c3f99f031bdd2c2b563ecabbfb903c3ec4eca\nadd633cb8103ba735b7da8f0c61fd481a46bdb74\n8966d393e8c8effb322ee3e792c87f10a782299f\n9d5c408bc5fd87db6c4945307d2617aba3eddeae\n5d29b62b11e27830b161f971d1bd24941c71bfd9\n03fd028b07c4e9daf0f1e6ec2adede6247a6fd03\nd2aa459dccf9957090ba7efb798c4f152adba86f\n94940a63efda556f220ce7e7bdb39b096aac6391\nf7b4a092d643b0494bd9589a76b87a7c6a235798\n79698ce09c0125582618bab3ced8cc55858194c0\n46fd95839212d52e31412e6390c447bcbe91af41\nb557198c86f69b7e83077751535eac4b0a0ad2db\n43cbbfd219492a095ae9cee7cf85da4444bdb343\n1825d5a4abdfa443a5d235fd8496d52efc76ba28\n1f4bef23ddbb63ffd442d3e7591cc3e6556b7981\n66919c5990cfcb74bde0abd42c05b44762ef1ef8\n20c2e6e18e0c29073381eac146301c98bd17c824\na9fa792e4843ebd8f7aa9d8abca3d5b61ef967dd\n433381743718225b0a54d203e20697eff700b032\n11237df39f20a86ad8ddfde397165e0a8a8a5830\n87de16f8076a312f21c0f42f24f78e657d26663c\ne2ac5423879a2cc966a85bde88b027ffcd93cc4c\n4fdfd8e558e5ce263ec1bdf54cb5a624e8c59187\nb00ab758864110406623724fcd65da6165274b09\n12dffc9354374ca79382f54e24e0728e8ada54e0\n6bea7af8a09dd3a58d9c54cc91528654dae63df3",
+      "stdout_sha256": "08ccdce02701bcb52f7417033e48ffddd5532b4b3d8d577ed600912580fe8b0c"
     },
     {
       "command": "git tag --points-at f8e26175a96652831c20b9cbdc2c319e373e7047",
@@ -306,22 +306,34 @@
       "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
-      "command": "git tag --list",
+      "command": "git tag --points-at 12dffc9354374ca79382f54e24e0728e8ada54e0",
       "exit_code": 0,
       "result": "",
       "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
+      "command": "git tag --points-at 6bea7af8a09dd3a58d9c54cc91528654dae63df3",
+      "exit_code": 0,
+      "result": "",
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "git tag --list",
+      "exit_code": 0,
+      "result": "v0.10.0-opi\nv0.10.0-opi.old.main\nv0.11.0-opi.pre.1\nv0.9.0-opi\nv0.9.0-opi.2",
+      "stdout_sha256": "07d65d4c3d68040eddc9b7572114ed02eb0c2579a8f94d74366ff6132b2faa24"
+    },
+    {
       "command": "git ls-remote --heads origin refs/heads/opi/main",
       "exit_code": 0,
-      "result": "b00ab758864110406623724fcd65da6165274b09\trefs/heads/opi/main",
-      "stdout_sha256": "b50e85c1045a38fb7ce1daa6d6990aa1f35edc836df34a4a5cfd5a18abc1e6a2"
+      "result": "6bea7af8a09dd3a58d9c54cc91528654dae63df3\trefs/heads/opi/main",
+      "stdout_sha256": "5b2686d45858c6535b3427e0c54f8575b6cfa559852e7c828b7704023199bae8"
     },
     {
       "command": "git ls-remote --tags origin",
       "exit_code": 0,
-      "result": "4 remote tags listed",
-      "stdout_sha256": "f9dd9675d590dc254319c22d89989e7a4d4b46e163a31a37a75bc42c5ab6b7ce"
+      "result": "5 remote tags listed",
+      "stdout_sha256": "df56ec16c0db2c217fae26cdad136ca7254bd75f65b1cdcc2d5480875221e3ef"
     }
   ],
   "commit_stack": [
@@ -363,15 +375,17 @@
     "87de16f8076a312f21c0f42f24f78e657d26663c",
     "e2ac5423879a2cc966a85bde88b027ffcd93cc4c",
     "4fdfd8e558e5ce263ec1bdf54cb5a624e8c59187",
-    "b00ab758864110406623724fcd65da6165274b09"
+    "b00ab758864110406623724fcd65da6165274b09",
+    "12dffc9354374ca79382f54e24e0728e8ada54e0",
+    "6bea7af8a09dd3a58d9c54cc91528654dae63df3"
   ],
-  "digest": "e6cd5f7fbcd1e05a6eb5cf74d349b8c4a3c69d76c36ccf1a155190eccfc04e69",
-  "fork_revision": "b00ab758864110406623724fcd65da6165274b09",
+  "digest": "42a3fc6153d8640cf9b1c259436cac277983382242aa62f57eeac0acf519a6d6",
+  "fork_revision": "6bea7af8a09dd3a58d9c54cc91528654dae63df3",
   "local_matches_remote": true,
   "opi_created_tags": [],
   "origin_url": "https://github.com/Rioverz/opi-engine",
   "remote_branch_ref": "refs/heads/opi/main",
-  "remote_branch_revision": "b00ab758864110406623724fcd65da6165274b09",
+  "remote_branch_revision": "6bea7af8a09dd3a58d9c54cc91528654dae63df3",
   "remote_opi_tags": [],
   "remote_tags_on_opi_commits": [],
   "remote_tracking_ref": "origin/opi/main",

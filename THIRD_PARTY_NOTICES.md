@@ -42,7 +42,7 @@ version in `Cargo.lock`, is in `crates/opi-identity/licenses/`:
 - `subtle` (`BSD-3-Clause`): `crates/opi-identity/licenses/subtle/`.
 
 The production `opi-probe-rs-worker` depends on the published OPI probe-rs fork
-at immutable revision `b00ab758864110406623724fcd65da6165274b09`
+at immutable revision `6bea7af8a09dd3a58d9c54cc91528654dae63df3`
 (upstream master base `c4171da1021f144ff385643a7b9e30ec452f31b4`).
 The chip definitions and flash algorithms come from probe-rs, under its MIT or Apache-2.0 licence.
 OPI takes probe-rs and the fork under the MIT terms (the generator takes MIT
@@ -284,13 +284,13 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 - `ppv-lite86` 0.2.21, crates.io; `MIT OR Apache-2.0`, MIT taken
   Copyright 2019 The CryptoCorrosion Contributors
   Copyright (c) 2019 The CryptoCorrosion Contributors
-- `probe-rs` 0.32.0, git https://github.com/Rioverz/opi-engine rev b00ab758; `MIT OR Apache-2.0`, MIT taken
+- `probe-rs` 0.32.0, git https://github.com/Rioverz/opi-engine rev 6bea7af8; `MIT OR Apache-2.0`, MIT taken
   https://github.com/probe-rs/probe-rs; no copyright line in the crate's licence files
-- `probe-rs-debug` 0.32.0, git https://github.com/Rioverz/opi-engine rev b00ab758; `MIT OR Apache-2.0`, MIT taken
+- `probe-rs-debug` 0.32.0, git https://github.com/Rioverz/opi-engine rev 6bea7af8; `MIT OR Apache-2.0`, MIT taken
   https://github.com/probe-rs/probe-rs; no copyright line in the crate's licence files
-- `probe-rs-gdb` 0.32.0, git https://github.com/Rioverz/opi-engine rev b00ab758; `MIT OR Apache-2.0`, MIT taken
+- `probe-rs-gdb` 0.32.0, git https://github.com/Rioverz/opi-engine rev 6bea7af8; `MIT OR Apache-2.0`, MIT taken
   https://github.com/probe-rs/probe-rs; no copyright line in the crate's licence files
-- `probe-rs-target` 0.32.0, git https://github.com/Rioverz/opi-engine rev b00ab758; `MIT OR Apache-2.0`, MIT taken
+- `probe-rs-target` 0.32.0, git https://github.com/Rioverz/opi-engine rev 6bea7af8; `MIT OR Apache-2.0`, MIT taken
   https://github.com/probe-rs/probe-rs; no copyright line in the crate's licence files
 - `radium` 0.7.0, crates.io
   Copyright (c) 2019 kneecaw (Nika Layzell)
