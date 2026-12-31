@@ -91,6 +91,7 @@ Entries are written as fragments in `changelog/` and merged here at each release
 - J-Link and FTDI probes over SWD no longer lose a write, and then fail every access, when the target answers WAIT right after it.
 - `debug.run` and `debug.step` on an Armv7-A or Armv7-R core no longer stop again at once on the hardware breakpoint the core is at. The same holds for `debug.run` on a RISC-V core that hit the breakpoint after an `ebreak`.
 - On Windows, the workers of a hub that `opi` started no longer open a console window each. Workers also no longer share the hub's console. When you stop a hub in a terminal with Ctrl+Break, the workers no longer get the key press too, so the hub can stop them in order. When you close the terminal window and the hub needs longer than about 5 s to stop, a running flash is no longer cut: it goes on until it ends or makes no more progress, and the probe stays in use until then.
+- opi-client connects again, up to twice, when a TCP connect fails because its local port is still in use, within the same 5 s.
 
 ## [0.10.0] - 2026-12-24
 

@@ -33,7 +33,9 @@ use super::{
     connect_options, ended_at, hub_config, options, spawn_tls_test_hub,
 };
 use crate::error::Fault;
-use crate::pinned::{AccessKey, NOT_A_KEY_FILE, address, refused_file};
+use crate::pinned::{
+    AccessKey, Failed, NOT_A_KEY_FILE, address, connect_again, connect_tries, refused_file,
+};
 use crate::{
     AccessError, ClientError, Options, connect_discovered_pinned, connect_key_file, connect_pinned,
     read_operator_token,
@@ -1593,4 +1595,175 @@ fn an_operator_token_others_may_read_is_not_read() {
     let error = read_operator_token(run.path()).unwrap_err();
     assert_eq!(error.path, path);
     assert_eq!(mode(&path).unwrap(), LOOSE_FILE);
+}
+
+// Connect again when the local port is still in use
+
+/// OS code of a connect refused for a local address in use
+#[cfg(windows)]
+const ADDR_IN_USE_CODE: i32 = 10048;
+#[cfg(not(windows))]
+const ADDR_IN_USE_CODE: i32 = 98;
+/// OS code of a loopback connect to a port that does not listen
+#[cfg(windows)]
+const REFUSED_CODE: i32 = 10061;
+#[cfg(not(windows))]
+const REFUSED_CODE: i32 = 111;
+/// Deadline of a scripted connect, short so a test that waits on it stays quick
+const SCRIPT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1);
+/// Time a first try takes before it fails, under the deadline
+const SLOW_TRY: std::time::Duration = std::time::Duration::from_millis(800);
+/// Room past a deadline for the runtime to wake the waiting task
+const WAKE_SLACK: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// What one scripted connect does
+enum Try {
+    Fails(i32),
+    SlowFails(i32),
+    Connects,
+    Hangs,
+}
+
+/// Result of `connect_tries` over a script, and the number of connects made
+async fn scripted(script: Vec<Try>, deadline: tokio::time::Instant) -> (Result<u8, Failed>, usize) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let script = Arc::new(Mutex::new(std::collections::VecDeque::from(script)));
+    let counted = Arc::clone(&calls);
+    let result = connect_tries(deadline, move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        let next = script.lock().unwrap().pop_front().unwrap_or(Try::Hangs);
+        async move {
+            match next {
+                Try::Fails(code) => Err(io::Error::from_raw_os_error(code)),
+                Try::SlowFails(code) => {
+                    tokio::time::sleep(SLOW_TRY).await;
+                    Err(io::Error::from_raw_os_error(code))
+                }
+                Try::Connects => Ok(7),
+                Try::Hangs => std::future::pending().await,
+            }
+        }
+    })
+    .await;
+    (result, calls.load(Ordering::SeqCst))
+}
+
+/// The raw OS code of a transport error, None for any other result
+fn os_code_of(result: &Result<u8, Failed>) -> Option<i32> {
+    match result {
+        Err(Failed::Other(ClientError::Transport(cause))) => cause
+            .downcast_ref::<io::Error>()
+            .and_then(io::Error::raw_os_error),
+        _ => None,
+    }
+}
+
+fn later(by: std::time::Duration) -> tokio::time::Instant {
+    tokio::time::Instant::now() + by
+}
+
+#[test]
+fn another_error_with_tries_left_is_not_tried_again() {
+    use io::ErrorKind::{AddrNotAvailable, TimedOut};
+    for kind in [AddrNotAvailable, TimedOut] {
+        assert!(!connect_again(&io::Error::from(kind), 2), "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_port_in_use_twice_then_free_connects_on_the_third_try() {
+    let script = vec![
+        Try::Fails(ADDR_IN_USE_CODE),
+        Try::Fails(ADDR_IN_USE_CODE),
+        Try::Connects,
+    ];
+    let (result, calls) = scripted(script, later(SCRIPT_DEADLINE)).await;
+    assert!(matches!(result, Ok(7)), "{:?}", os_code_of(&result));
+    assert_eq!(calls, 3);
+}
+
+#[tokio::test]
+async fn a_port_in_use_three_times_gives_the_transport_error_with_its_os_code() {
+    let script = vec![
+        Try::Fails(ADDR_IN_USE_CODE),
+        Try::Fails(ADDR_IN_USE_CODE),
+        Try::Fails(ADDR_IN_USE_CODE),
+        Try::Connects,
+    ];
+    let (result, calls) = scripted(script, later(SCRIPT_DEADLINE)).await;
+    assert_eq!(os_code_of(&result), Some(ADDR_IN_USE_CODE));
+    assert_eq!(calls, 3, "no fourth try");
+}
+
+#[tokio::test]
+async fn a_refused_connect_is_not_tried_again() {
+    let script = vec![Try::Fails(REFUSED_CODE), Try::Connects];
+    let (result, calls) = scripted(script, later(SCRIPT_DEADLINE)).await;
+    assert_eq!(os_code_of(&result), Some(REFUSED_CODE));
+    assert_eq!(calls, 1);
+}
+
+#[tokio::test]
+async fn the_tries_share_one_deadline() {
+    // 800 ms to fail, then a try that never ends: the deadline ends it at 1 s, not 1.8 s
+    let script = vec![Try::SlowFails(ADDR_IN_USE_CODE), Try::Hangs];
+    let started = Instant::now();
+    let (result, calls) = scripted(script, later(SCRIPT_DEADLINE)).await;
+    let took = started.elapsed();
+    assert!(
+        matches!(result, Err(Failed::Other(ClientError::Timeout))),
+        "{:?}",
+        os_code_of(&result)
+    );
+    assert_eq!(calls, 2);
+    assert!(
+        took >= SCRIPT_DEADLINE && took < SCRIPT_DEADLINE + WAKE_SLACK,
+        "took {took:?}"
+    );
+}
+
+// A real collision on Windows: the client's side still holds the pair (its
+// local port, the listener) in TIME_WAIT, and a new socket bound to that port
+// connects to the same listener. Address reuse lets the bind pass, so the
+// connect meets the held pair
+#[cfg(windows)]
+#[tokio::test]
+async fn a_connect_from_a_pair_still_in_time_wait_is_an_address_in_use() {
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpSocket;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let target = listener.local_addr().unwrap();
+    let first = TcpSocket::new_v4().unwrap();
+    first.set_reuseaddr(true).unwrap();
+    first.bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+    let mut client = first.connect(target).await.unwrap();
+    let (mut served, _) = listener.accept().await.unwrap();
+    let local = client.local_addr().unwrap();
+    // The side that sends the first FIN keeps the pair in TIME_WAIT
+    client.shutdown().await.unwrap();
+    assert_eq!(served.read(&mut [0u8; 1]).await.unwrap(), 0);
+    drop(served);
+    assert_eq!(client.read(&mut [0u8; 1]).await.unwrap(), 0);
+    drop(client);
+
+    let second = TcpSocket::new_v4().unwrap();
+    second.set_reuseaddr(true).unwrap();
+    if let Err(error) = second.bind(local) {
+        panic!(
+            "bind to {local} refused: raw os error {:?}, kind {:?}: {error}",
+            error.raw_os_error(),
+            error.kind()
+        );
+    }
+    let error = second
+        .connect(target)
+        .await
+        .expect_err("the connect from the held pair went through");
+    assert_eq!(
+        (error.raw_os_error(), error.kind()),
+        (Some(ADDR_IN_USE_CODE), io::ErrorKind::AddrInUse),
+        "{error}"
+    );
+    assert!(connect_again(&error, crate::pinned::ADDR_IN_USE_RETRIES));
 }
