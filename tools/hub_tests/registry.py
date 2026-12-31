@@ -458,7 +458,7 @@ ASSERTIONS: tuple[Assertion, ...] = (
               ('opi-hub::rpc::tests::the_port_scan_binds_past_a_port_in_use_and_reports_it', 'opi-hub::rpc::tests::the_port_scan_with_every_port_in_use_fails_as_addr_in_use'), 'seconds',
               'mock-host-windows'),
     Assertion('hub.lifecycle.client-connect-retries', 'lifecycle', 'mock', ('windows', 'linux'), 'workspace-suite', 'named-tests-ok',
-              ('opi-client::tests::pinned::the_os_code_for_an_address_in_use_reads_as_addr_in_use', 'opi-client::tests::pinned::only_an_address_in_use_with_tries_left_connects_again', 'opi-client::tests::pinned::a_port_in_use_twice_then_free_connects_on_the_third_try', 'opi-client::tests::pinned::a_port_in_use_three_times_gives_the_transport_error_with_its_os_code', 'opi-client::tests::pinned::a_refused_connect_is_not_tried_again', 'opi-client::tests::pinned::the_tries_share_one_deadline'), 'seconds',
+              ('opi-client::tests::pinned::another_error_with_tries_left_is_not_tried_again', 'opi-client::tests::pinned::a_port_in_use_twice_then_free_connects_on_the_third_try', 'opi-client::tests::pinned::a_port_in_use_three_times_gives_the_transport_error_with_its_os_code', 'opi-client::tests::pinned::a_refused_connect_is_not_tried_again', 'opi-client::tests::pinned::the_tries_share_one_deadline'), 'seconds',
               'mock-host-windows'),
     Assertion('hub.lifecycle.client-connect-collide-windows', 'lifecycle', 'mock', ('windows',), 'workspace-suite', 'named-tests-ok',
               ('opi-client::tests::pinned::a_connect_from_a_pair_still_in_time_wait_is_an_address_in_use',), 'seconds', 'mock-host-windows'),

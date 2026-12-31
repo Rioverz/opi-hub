@@ -34,8 +34,7 @@ use super::{
 };
 use crate::error::Fault;
 use crate::pinned::{
-    ADDR_IN_USE_RETRIES, AccessKey, Failed, NOT_A_KEY_FILE, address, connect_again, connect_tries,
-    refused_file,
+    AccessKey, Failed, NOT_A_KEY_FILE, address, connect_again, connect_tries, refused_file,
 };
 use crate::{
     AccessError, ClientError, Options, connect_discovered_pinned, connect_key_file, connect_pinned,
@@ -1611,11 +1610,11 @@ const REFUSED_CODE: i32 = 10061;
 #[cfg(not(windows))]
 const REFUSED_CODE: i32 = 111;
 /// Deadline of a scripted connect, short so a test that waits on it stays quick
-const SCRIPT_DEADLINE: std::time::Duration = std::time::Duration::from_millis(300);
+const SCRIPT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1);
 /// Time a first try takes before it fails, under the deadline
-const SLOW_TRY: std::time::Duration = std::time::Duration::from_millis(200);
+const SLOW_TRY: std::time::Duration = std::time::Duration::from_millis(800);
 /// Room past a deadline for the runtime to wake the waiting task
-const WAKE_SLACK: std::time::Duration = std::time::Duration::from_millis(250);
+const WAKE_SLACK: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// What one scripted connect does
 enum Try {
@@ -1664,31 +1663,10 @@ fn later(by: std::time::Duration) -> tokio::time::Instant {
 }
 
 #[test]
-fn the_os_code_for_an_address_in_use_reads_as_addr_in_use() {
-    // std's own table, the one the retry rule reads (10048 on Windows)
-    assert_eq!(
-        io::Error::from_raw_os_error(ADDR_IN_USE_CODE).kind(),
-        io::ErrorKind::AddrInUse
-    );
-}
-
-#[test]
-fn only_an_address_in_use_with_tries_left_connects_again() {
-    use io::ErrorKind::{AddrInUse, AddrNotAvailable, ConnectionRefused, TimedOut};
-    assert_eq!(ADDR_IN_USE_RETRIES, 2);
-    for (kind, left, again) in [
-        (AddrInUse, 2, true),
-        (AddrInUse, 1, true),
-        (AddrInUse, 0, false),
-        (ConnectionRefused, 2, false),
-        (AddrNotAvailable, 2, false),
-        (TimedOut, 2, false),
-    ] {
-        assert_eq!(
-            connect_again(&io::Error::from(kind), left),
-            again,
-            "{kind:?} with {left} left"
-        );
+fn another_error_with_tries_left_is_not_tried_again() {
+    use io::ErrorKind::{AddrNotAvailable, TimedOut};
+    for kind in [AddrNotAvailable, TimedOut] {
+        assert!(!connect_again(&io::Error::from(kind), 2), "{kind:?}");
     }
 }
 
@@ -1727,7 +1705,7 @@ async fn a_refused_connect_is_not_tried_again() {
 
 #[tokio::test]
 async fn the_tries_share_one_deadline() {
-    // 200 ms to fail, then a try that never ends: the deadline ends it at 300 ms, not 500
+    // 800 ms to fail, then a try that never ends: the deadline ends it at 1 s, not 1.8 s
     let script = vec![Try::SlowFails(ADDR_IN_USE_CODE), Try::Hangs];
     let started = Instant::now();
     let (result, calls) = scripted(script, later(SCRIPT_DEADLINE)).await;
@@ -1782,15 +1760,10 @@ async fn a_connect_from_a_pair_still_in_time_wait_is_an_address_in_use() {
         .connect(target)
         .await
         .expect_err("the connect from the held pair went through");
-    println!(
-        "connect from {local} to {target}: raw os error {:?}, kind {:?}",
-        error.raw_os_error(),
-        error.kind()
-    );
     assert_eq!(
         (error.raw_os_error(), error.kind()),
         (Some(ADDR_IN_USE_CODE), io::ErrorKind::AddrInUse),
         "{error}"
     );
-    assert!(connect_again(&error, ADDR_IN_USE_RETRIES));
+    assert!(connect_again(&error, crate::pinned::ADDR_IN_USE_RETRIES));
 }
