@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::fs::File;
+use std::future::Future;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,6 +37,8 @@ const KEY_ATTEMPTS: usize = 2;
 /// TCP connect wait of a pinned dial, before its connect bound starts
 /// 2.5x a Windows loopback refusal (about 2 s of retries)
 const TCP_CONNECT_BOUND: Duration = Duration::from_secs(5);
+// More TCP connects after an address in use, all inside TCP_CONNECT_BOUND (a chosen value)
+pub(crate) const ADDR_IN_USE_RETRIES: usize = 2;
 // OS error slot of a key file whose content does not read
 pub(crate) const NOT_A_KEY_FILE: &str = "not an access key file";
 // OS error slot of a key file swapped between two checks
@@ -364,7 +367,7 @@ fn not_a_key_file(path: PathBuf) -> AccessError {
 }
 
 // Why one dial failed
-enum Failed {
+pub(crate) enum Failed {
     // The key the listener showed, when it read and differed
     HubCheck(Option<Fingerprint>),
     Refused,
@@ -433,11 +436,34 @@ async fn dial(endpoint: &str, key: &AccessKey, bound: Duration) -> Result<Pinned
 
 // TCP connect under its own bound (a refusal is a transport error)
 async fn tcp_to(host: &str, port: u16) -> Result<TcpStream, Failed> {
-    match tokio::time::timeout(TCP_CONNECT_BOUND, TcpStream::connect((host, port))).await {
-        Ok(Ok(tcp)) => Ok(tcp),
-        Ok(Err(error)) => Err(Failed::Other(ClientError::transport(error))),
-        Err(_) => Err(Failed::Other(ClientError::Timeout)),
+    let deadline = tokio::time::Instant::now() + TCP_CONNECT_BOUND;
+    connect_tries(deadline, || TcpStream::connect((host, port))).await
+}
+
+// Connects until one succeeds, fails another way, or the deadline passes
+// A failed connect has sent no byte, so connecting again repeats nothing
+pub(crate) async fn connect_tries<T, F, Fut>(
+    deadline: tokio::time::Instant,
+    mut connect: F,
+) -> Result<T, Failed>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = io::Result<T>>,
+{
+    let mut tries_left = ADDR_IN_USE_RETRIES;
+    loop {
+        match tokio::time::timeout_at(deadline, connect()).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(error)) if connect_again(&error, tries_left) => tries_left -= 1,
+            Ok(Err(error)) => return Err(Failed::Other(ClientError::transport(error))),
+            Err(_) => return Err(Failed::Other(ClientError::Timeout)),
+        }
     }
+}
+
+// Local port still in use: a new socket lets the system choose again
+pub(crate) fn connect_again(error: &io::Error, tries_left: usize) -> bool {
+    tries_left > 0 && error.kind() == io::ErrorKind::AddrInUse
 }
 
 // TLS handshake over tcp that takes only the pinned key
