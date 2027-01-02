@@ -6,7 +6,7 @@ Entries are written as fragments in `changelog/` and merged here at each release
 
 ## [Unreleased]
 
-## [0.11.0] - 2026-12-29
+## [0.11.0] - 2027-01-02
 
 ### Added
 
